@@ -1,0 +1,39 @@
+# PacePal 恢復助理
+
+早上看看昨晚的睡眠與恢復狀況，晚上收到適合自己的就寢提醒。你自己的 AI 助理讀取你的 Garmin 資料，可以在聊天裡送來摘要，也可以透過 Wrist Bridge 把一張簡短的卡片送到 PacePal 錶面。日誌問答只出現在聊天。
+
+**第一次使用**，準備已同步到 Garmin Connect 的手錶，以及可執行 Python 3.9 以上、可連網、能保存祕密與執行排程的個人助理。只想先收到聊天摘要，完成第一步就可以開始。想在手錶上收卡，請先確認下載的是支援 Agent Mode 的版本。你可以複製本專案，在自己的環境用自己的 Garmin 資料執行。
+
+[複製專案](https://github.com/atomchung/pacepal-recovery) · [直接下載 ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
+
+## 1. 讓自己的助理讀取 Garmin 資料
+
+1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從個人帳戶的設定進入 **Personal API Key**，選擇 **Create Key**，閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
+2. 在自己助理的 **Secrets／祕密設定** 新增 `GARMIN_PERSONAL_API_KEY`，值填剛產生的金鑰。另設 `GARMIN_BRIEF_TZ` 為你的時區，例如 `Asia/Taipei`。金鑰留在這裡，請勿貼到聊天、GitHub 或錶面設定。
+3. 把下面這段貼給助理。如果你已下載 ZIP，先解壓，把含有 `SKILL.md` 的整個資料夾放進助理的工作空間即可。程式只用 Python 標準函式庫。
+
+> 請把 https://github.com/atomchung/pacepal-recovery 複製到我的私人工作空間，讀 SKILL.md。在專案根目錄執行 python3 scripts/brief.py check，告訴我 Garmin 是否驗證成功。請勿顯示任何金鑰。
+
+看到 `"status": "ok"` 和 `"key_verified": true` 就代表 Garmin 已接受金鑰。你可以直接告訴助理「請幫我在聊天設定晨間恢復摘要和睡前提醒」。金鑰到期或遺失時，到同一個 Garmin 設定頁重新產生，再更新 Secrets。
+
+## 2. 在手機下載並選用 PacePal 錶面
+
+1. 用手機開啟 [PacePal 的 Garmin Connect IQ 商店頁](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)。確認相容裝置清單包含你的手錶，再到手機的 Connect IQ Store 選擇該手錶，按「安裝」。已經安裝的人請先檢查是否有更新。
+2. 打開 Garmin Connect，保持手機和手錶連線並同步。在手錶的錶面選單選用 **PacePal**；看到隨步數登山的小怪獸，就已安裝成功。
+3. 要在手錶上收卡，請到手機 Connect IQ Store 裡已安裝的 **PacePal → 設定**，開啟 **Agent Mode**。已由試用團隊協助安裝的使用者，請開 **PacePal Beta** 的設定。
+
+**找不到 Agent Mode？** 旅程錶面 1.0.0 只有步行畫面。請先檢查商店是否已為你的裝置提供含 Agent Mode 的新版。若仍只有 1.0.0，你可以先使用第一步的聊天摘要，等手錶收到更新再配對。[查詢版本或回報安裝問題](https://github.com/atomchung/pacepal-recovery/issues)
+
+## 3. 透過 Wrist Bridge 配對並收到第一張卡
+
+Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
+
+1. 開啟 Agent Mode 後回到錶面，查看 **8 碼配對碼**。它只能使用一次，15 分鐘有效。
+2. 把下面這段貼到**自己的私人助理聊天**，將「手錶上的8碼」換成畫面上的碼。助理會把長期憑證保存在自己的私密目錄。
+
+   > 我的 PacePal 配對碼是「手錶上的8碼」。請在專案根目錄執行 python3 scripts/brief.py pair --code 配對碼，看到 paired 後執行 python3 scripts/brief.py check --bridge，送出第一張測試卡。只告訴我是否成功。
+
+   如果助理只能保存環境變數，改在手機開啟 [Wrist Bridge 配對頁](https://wrist-bridge-production.up.railway.app/p?lang=zh-Hant)，輸入同一組碼。把頁面顯示的 `WRIST_BRIDGE_TOKEN` 與 `WRIST_BRIDGE_URL` 存進助理的 Secrets，再請助理執行 `python3 scripts/brief.py check --bridge`。兩種方式選一種即可。
+3. 助理回傳 `test_card_ver` 有值，代表 Bridge 已接收卡片。保持手錶與手機連線，等下一次錶面同步。手錶顯示 **「連線成功」或「SETUP OK」**，長按中間能看到內容，就完成了。接著告訴助理「請依 SKILL.md 幫我設定錶面晨間卡與睡前提醒」。
+
+如果一直沒收到，先打開手機 Garmin Connect 同步，再確認手錶目前選用的是當初配對的那個 PacePal 錶面。請助理查看上一次檢查回傳的 `last_sync_at` 與預估等待分鐘 `expected_watch_sync_within_min`。配對碼過期時，在錶面設定關閉再開啟 Agent Mode 重新取碼；若先前已配對，原有憑證會失效。需要協助可以[回報問題](https://github.com/atomchung/pacepal-recovery/issues)，請只附錶款、版本和錯誤訊息，遮掉配對碼、金鑰和健康資料。

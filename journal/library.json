@@ -1,0 +1,308 @@
+{
+  "version": 1,
+  "about": "General question bank for the daily journal. Questions ask about what the watch cannot measure. The agent picks a personal set from here and may reword prompts and options to fit the user's habits; see SKILL.md.",
+  "questions": [
+    {
+      "id": "symptoms",
+      "period": "morning",
+      "category": "health",
+      "required": true,
+      "default": true,
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "身體有不舒服嗎？", "en": "Any symptoms today?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒有", "en": "None"}},
+        {"value": "sore", "label": {"zht": "肌肉痠痛", "en": "Muscle soreness"}},
+        {"value": "ill", "label": {"zht": "感冒或生病", "en": "Cold or illness"}},
+        {"value": "pain", "label": {"zht": "疼痛或其他", "en": "Pain or other"}}
+      ],
+      "usual": ["none"]
+    },
+    {
+      "id": "feel_today",
+      "period": "morning",
+      "category": "health",
+      "default": true,
+      "measures": ["hrv", "sleep"],
+      "prompt": {"zht": "今天體感 1–5？", "en": "How do you feel today (1-5)?"},
+      "options": [
+        {"value": "1", "label": {"zht": "1 很差", "en": "1 poor"}},
+        {"value": "2", "label": {"zht": "2", "en": "2"}},
+        {"value": "3", "label": {"zht": "3", "en": "3"}},
+        {"value": "4", "label": {"zht": "4", "en": "4"}},
+        {"value": "5", "label": {"zht": "5 很好", "en": "5 great"}}
+      ],
+      "usual": ["3", "4", "5"]
+    },
+    {
+      "id": "alcohol",
+      "category": "substances",
+      "default": true,
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "昨晚喝酒？", "en": "Alcohol last night?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒有", "en": "None"}},
+        {"value": "1_2", "label": {"zht": "1–2 杯", "en": "1-2 drinks"}},
+        {"value": "3_plus", "label": {"zht": "3 杯以上", "en": "3+ drinks"}}
+      ],
+      "usual": ["none"]
+    },
+    {
+      "id": "caffeine_last",
+      "category": "substances",
+      "default": true,
+      "measures": ["sleep", "hrv"],
+      "prompt": {"zht": "昨天最後一杯咖啡？", "en": "Last caffeine yesterday?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒喝", "en": "None"}},
+        {"value": "before_14", "label": {"zht": "14 點前", "en": "Before 2pm"}},
+        {"value": "14_16", "label": {"zht": "14–16 點", "en": "2-4pm"}},
+        {"value": "after_16", "label": {"zht": "16 點後", "en": "After 4pm"}}
+      ],
+      "usual": ["none", "before_14"]
+    },
+    {
+      "id": "late_meal",
+      "category": "food",
+      "default": true,
+      "measures": ["sleep", "resting_hr"],
+      "prompt": {"zht": "晚餐／宵夜？", "en": "Dinner or late snack?"},
+      "options": [
+        {"value": "normal", "label": {"zht": "正常", "en": "Normal"}},
+        {"value": "late_or_big", "label": {"zht": "晚吃或很飽", "en": "Late or heavy"}},
+        {"value": "late_snack", "label": {"zht": "有宵夜", "en": "Late snack"}}
+      ],
+      "usual": ["normal"]
+    },
+    {
+      "id": "caffeine_amount",
+      "category": "substances",
+      "measures": ["sleep", "hrv"],
+      "prompt": {"zht": "昨天喝幾杯咖啡？", "en": "Caffeinated drinks yesterday?"},
+      "options": [
+        {"value": "0", "label": {"zht": "0", "en": "0"}},
+        {"value": "1", "label": {"zht": "1 杯", "en": "1"}},
+        {"value": "2", "label": {"zht": "2 杯", "en": "2"}},
+        {"value": "3_plus", "label": {"zht": "3 杯以上", "en": "3+"}}
+      ],
+      "usual": ["0", "1"]
+    },
+    {
+      "id": "nicotine",
+      "category": "substances",
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "昨天有抽菸或尼古丁？", "en": "Nicotine yesterday?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "hydration",
+      "category": "food",
+      "measures": ["resting_hr", "hrv"],
+      "prompt": {"zht": "昨天水喝得夠嗎？", "en": "Enough water yesterday?"},
+      "options": [
+        {"value": "enough", "label": {"zht": "夠", "en": "Enough"}},
+        {"value": "low", "label": {"zht": "偏少", "en": "Too little"}}
+      ],
+      "usual": ["enough"]
+    },
+    {
+      "id": "nap",
+      "category": "sleep",
+      "measures": ["sleep"],
+      "prompt": {"zht": "昨天午睡？", "en": "Nap yesterday?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒睡", "en": "None"}},
+        {"value": "under_30", "label": {"zht": "30 分內", "en": "Under 30 min"}},
+        {"value": "over_30", "label": {"zht": "超過 30 分", "en": "Over 30 min"}}
+      ],
+      "usual": ["none", "under_30"]
+    },
+    {
+      "id": "screen_before_bed",
+      "category": "sleep",
+      "measures": ["sleep", "hrv"],
+      "prompt": {"zht": "睡前滑手機或工作？", "en": "Screens or work before bed?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒有", "en": "None"}},
+        {"value": "under_1h", "label": {"zht": "1 小時內", "en": "Under 1 hour"}},
+        {"value": "over_1h", "label": {"zht": "超過 1 小時", "en": "Over 1 hour"}}
+      ],
+      "usual": ["none", "under_1h"]
+    },
+    {
+      "id": "slept_away",
+      "category": "sleep",
+      "measures": ["sleep", "hrv", "resting_hr"],
+      "prompt": {"zht": "昨晚在外地過夜？", "en": "Slept away from home?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "shared_bed",
+      "category": "sleep",
+      "measures": ["sleep"],
+      "prompt": {"zht": "昨晚睡眠被打擾？", "en": "Sleep disturbed by others?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "stress",
+      "category": "mind",
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "昨天壓力？", "en": "Stress yesterday?"},
+      "options": [
+        {"value": "low", "label": {"zht": "低", "en": "Low"}},
+        {"value": "normal", "label": {"zht": "普通", "en": "Normal"}},
+        {"value": "high", "label": {"zht": "大", "en": "High"}}
+      ],
+      "usual": ["low", "normal"]
+    },
+    {
+      "id": "mood",
+      "category": "mind",
+      "measures": ["hrv"],
+      "prompt": {"zht": "昨天心情？", "en": "Mood yesterday?"},
+      "options": [
+        {"value": "good", "label": {"zht": "好", "en": "Good"}},
+        {"value": "ok", "label": {"zht": "普通", "en": "OK"}},
+        {"value": "low", "label": {"zht": "低落", "en": "Low"}}
+      ],
+      "usual": ["good", "ok"]
+    },
+    {
+      "id": "worked_late",
+      "category": "mind",
+      "measures": ["sleep"],
+      "prompt": {"zht": "昨晚工作到很晚？", "en": "Worked late last night?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "late_social",
+      "category": "lifestyle",
+      "measures": ["sleep", "hrv"],
+      "prompt": {"zht": "昨晚有聚會或晚歸？", "en": "Out late last night?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "travel",
+      "category": "lifestyle",
+      "measures": ["sleep", "hrv", "resting_hr"],
+      "prompt": {"zht": "昨天長途移動或跨時區？", "en": "Long travel or time zone change?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "sunlight_morning",
+      "category": "lifestyle",
+      "measures": ["sleep"],
+      "prompt": {"zht": "昨天早上有曬太陽？", "en": "Morning daylight yesterday?"},
+      "options": [
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}},
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}}
+      ],
+      "usual": ["yes"]
+    },
+    {
+      "id": "stretching",
+      "category": "recovery",
+      "measures": ["hrv", "sleep"],
+      "prompt": {"zht": "昨天有伸展或放鬆？", "en": "Stretching or mobility yesterday?"},
+      "options": [
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}},
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "heat_or_cold",
+      "category": "recovery",
+      "measures": ["hrv", "sleep"],
+      "prompt": {"zht": "昨天泡澡、三溫暖或冰浴？", "en": "Sauna, hot bath or cold plunge?"},
+      "options": [
+        {"value": "none", "label": {"zht": "沒有", "en": "None"}},
+        {"value": "heat", "label": {"zht": "熱", "en": "Heat"}},
+        {"value": "cold", "label": {"zht": "冷", "en": "Cold"}}
+      ],
+      "usual": ["none"]
+    },
+    {
+      "id": "massage",
+      "category": "recovery",
+      "measures": ["hrv"],
+      "prompt": {"zht": "昨天按摩或滾筒？", "en": "Massage or foam rolling?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "medication",
+      "category": "health",
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "昨天有吃藥或助眠品？", "en": "Medication or sleep aid?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "menstrual",
+      "period": "morning",
+      "category": "health",
+      "measures": ["hrv", "resting_hr", "sleep"],
+      "prompt": {"zht": "今天是生理期嗎？", "en": "On your period today?"},
+      "options": [
+        {"value": "no", "label": {"zht": "不是", "en": "No"}},
+        {"value": "yes", "label": {"zht": "是", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    },
+    {
+      "id": "legs_heavy",
+      "period": "morning",
+      "category": "training",
+      "measures": ["hrv", "resting_hr"],
+      "prompt": {"zht": "今天腿沉嗎？", "en": "Legs feel heavy today?"},
+      "options": [
+        {"value": "no", "label": {"zht": "不會", "en": "No"}},
+        {"value": "a_bit", "label": {"zht": "有一點", "en": "A bit"}},
+        {"value": "very", "label": {"zht": "很沉", "en": "Very"}}
+      ],
+      "usual": ["no", "a_bit"]
+    },
+    {
+      "id": "bedroom_heat",
+      "category": "sleep",
+      "measures": ["sleep"],
+      "prompt": {"zht": "昨晚房間熱到影響睡眠嗎？", "en": "Too warm to sleep last night?"},
+      "options": [
+        {"value": "no", "label": {"zht": "沒有", "en": "No"}},
+        {"value": "yes", "label": {"zht": "有", "en": "Yes"}}
+      ],
+      "usual": ["no"]
+    }
+  ]
+}

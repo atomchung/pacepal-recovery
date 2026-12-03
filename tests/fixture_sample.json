@@ -1,0 +1,465 @@
+{
+  "hrv": {
+    "hrvSummary": {
+      "calendarDate": "2026-12-01",
+      "lastNightAvg": 78,
+      "weeklyAvg": 74,
+      "baseline": {
+        "balancedLow": 65,
+        "balancedUpper": 85
+      },
+      "status": "BALANCED",
+      "createTimeStamp": "2026-12-01T00:15:00.0"
+    }
+  },
+  "sleep_nights": [
+    {
+      "calendarDate": "2026-11-18",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1794958200000,
+      "sleepEndTimestampLocal": 1794985200000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-19",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795045500000,
+      "sleepEndTimestampLocal": 1795071900000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-20",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795131300000,
+      "sleepEndTimestampLocal": 1795158300000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-21",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795218600000,
+      "sleepEndTimestampLocal": 1795245000000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-22",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795305900000,
+      "sleepEndTimestampLocal": 1795332300000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-23",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795390800000,
+      "sleepEndTimestampLocal": 1795417200000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-24",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795476600000,
+      "sleepEndTimestampLocal": 1795503600000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-25",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795564500000,
+      "sleepEndTimestampLocal": 1795590900000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-26",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795650000000,
+      "sleepEndTimestampLocal": 1795677000000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-27",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795736100000,
+      "sleepEndTimestampLocal": 1795763100000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-28",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795824600000,
+      "sleepEndTimestampLocal": 1795851000000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-29",
+      "sleepTimeSeconds": 26400,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795909800000,
+      "sleepEndTimestampLocal": 1795936200000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-11-30",
+      "sleepTimeSeconds": 27000,
+      "averageRespirationValue": 14.0,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 79
+        }
+      },
+      "sleepStartTimestampLocal": 1795995600000,
+      "sleepEndTimestampLocal": 1796022600000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    },
+    {
+      "calendarDate": "2026-12-01",
+      "sleepTimeSeconds": 27600,
+      "averageRespirationValue": 14.1,
+      "sleepNeed": {
+        "actual": 450,
+        "baseline": 450,
+        "feedback": "NO_CHANGE"
+      },
+      "nextSleepNeed": {
+        "actual": 480,
+        "baseline": 450,
+        "feedback": "INCREASED",
+        "trainingFeedback": "NO_CHANGE",
+        "hrvAdjustment": "NO_CHANGE",
+        "sleepHistoryAdjustment": "NO_CHANGE",
+        "napAdjustment": "NO_CHANGE"
+      },
+      "sleepScores": {
+        "overall": {
+          "value": 84
+        }
+      },
+      "sleepStartTimestampLocal": 1796081400000,
+      "sleepEndTimestampLocal": 1796109000000,
+      "sleepAlignment": {
+        "optimalSleepWindowEndMins": 435
+      }
+    }
+  ],
+  "heart_rate": {
+    "restingHeartRate": 49,
+    "lastSevenDaysAvgRestingHeartRate": 48
+  },
+  "spo2": {
+    "avgSleepSpO2": 97,
+    "lowestSpO2": 93
+  },
+  "summary": {
+    "data": [
+      {
+        "bodyBattery": {
+          "latestValue": 88,
+          "chargedValue": 64
+        }
+      }
+    ]
+  },
+  "activities": [
+    {
+      "activityId": 1001,
+      "activityName": "Easy Evening Run",
+      "activityType": {
+        "typeKey": "running"
+      },
+      "startTimeLocal": "2026-11-30 18:10:00",
+      "duration": 2100.0,
+      "averageHR": 142.0,
+      "activityTrainingLoad": 54.0
+    },
+    {
+      "activityId": 1002,
+      "activityName": "Midday Tempo Run",
+      "activityType": {
+        "typeKey": "running"
+      },
+      "startTimeLocal": "2026-12-01 12:15:00",
+      "duration": 2400.0,
+      "averageHR": 156.0,
+      "activityTrainingLoad": 82.0
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+.env.*
+.venv/
+_site/
+.bundle/
+.jekyll-cache/
+plan.json
+journal.json
+journal-answers.jsonl
+token.json
+sent.json
+wrist-bridge-token
+connect-personal-api-key

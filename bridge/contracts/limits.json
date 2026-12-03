@@ -1,0 +1,86 @@
+{
+  "slots": ["morning", "day", "bedtime"],
+  "states": ["rest", "breathe", "bedtime", "easy", "push", "payoff"],
+  "tones": ["alert", "caution", "calm", "easy", "good", "payoff", "neutral"],
+  "default_tone_by_state": {
+    "rest": "alert",
+    "breathe": "calm",
+    "bedtime": "calm",
+    "easy": "easy",
+    "push": "good",
+    "payoff": "payoff"
+  },
+  "tone_colors": {
+    "alert": "#FF7A6B",
+    "caution": "#E8C26A",
+    "calm": "#8BB8E8",
+    "easy": "#D7C29E",
+    "good": "#9CC28A",
+    "payoff": "#F5C542",
+    "neutral": "#F1E6D0"
+  },
+  "decays": ["seen", "window"],
+  "default_decay_by_state": {
+    "rest": "window",
+    "breathe": "window",
+    "bedtime": "window",
+    "easy": "seen",
+    "push": "seen",
+    "payoff": "seen"
+  },
+  "checkin_results": ["quiet", "not_synced", "error"],
+  "sync_events": ["temporal", "activity_completed"],
+  "watch_langs": ["eng", "zht", "zhs", "other"],
+  "notify_actions": ["ok", "snooze", "dismissed"],
+  "notify_states": ["rest", "bedtime"],
+  "text_encoding": "utf-8-bmp-printable",
+  "max_lengths": {
+    "headline": 18,
+    "sub": 26,
+    "detail": 120,
+    "plan": 72,
+    "notify_title": 20,
+    "notify_sub": 30,
+    "notify_body": 80,
+    "checkin_reason": 120,
+    "app_version": 32
+  },
+  "max_card_ttl_seconds": 64800,
+  "card_ttl_rule": "expires_at_from_now",
+  "max_sync_response_bytes": 768,
+  "pairing": {
+    "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
+    "code_length": 8,
+    "code_ttl_seconds": 900,
+    "claim_grace_seconds": 900,
+    "poll_interval_seconds": 300,
+    "max_codes_per_toggle": 3,
+    "secret_min_length": 32,
+    "secret_max_length": 256
+  },
+  "inactive_pair_ttl_days": 30,
+  "offline_threshold_seconds": 93600,
+  "webhook_cooldown_seconds": 1800,
+  "rate_limits": {
+    "pair_start_per_ip": { "limit": 10, "window_seconds": 600 },
+    "pair_start_global": { "limit": 120, "window_seconds": 600 },
+    "pair_codes_per_watch_hour": { "limit": 6, "window_seconds": 3600 },
+    "pair_poll_per_ip": { "limit": 30, "window_seconds": 600 },
+    "pair_claim_per_ip": { "limit": 10, "window_seconds": 600 },
+    "watch_sync_per_credential": { "limit": 30, "window_seconds": 3600 },
+    "agent_per_token": { "limit": 60, "window_seconds": 3600 }
+  },
+  "forbidden_watch_sync_keys": [
+    "body_battery",
+    "bodyBattery",
+    "stress",
+    "heart_rate",
+    "heartRate",
+    "hr",
+    "hrv",
+    "sleep",
+    "steps",
+    "spo2",
+    "respiration"
+  ]
+}

@@ -1,0 +1,26 @@
+name: Check assistant and guide
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          verbose: false
+      - name: Verify the guide rendered from the README
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          html = Path('_site/index.html').read_text()
+          for text in ('personalApiToken', 'WRIST_BRIDGE_TOKEN', '096df627-5c78-428b-8eda-e6dec8f78f5b', 'test_card_ver'):
+              assert text in html, text
+          assert 'include_relative' not in html
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guide-preview
+          path: _site/

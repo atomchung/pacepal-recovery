@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "lang": "zht",
+  "max_questions": 5,
+  "questions": [
+    {"id": "symptoms"},
+    {"id": "feel_today"},
+    {"id": "alcohol"},
+    {
+      "id": "caffeine_last",
+      "prompt": "第二杯咖啡幾點喝？",
+      "options": [
+        {"value": "none", "label": "沒喝第二杯"},
+        {"value": "before_14", "label": "14 點前"},
+        {"value": "14_16", "label": "14–16 點"},
+        {"value": "after_16", "label": "16 點後"}
+      ],
+      "usual": ["none", "before_14", "14_16"]
+    },
+    {"id": "late_meal"}
+  ]
+}
