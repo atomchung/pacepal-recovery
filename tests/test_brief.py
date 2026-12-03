@@ -1563,6 +1563,26 @@ class BridgeHttpTest(unittest.TestCase):
         code_bad, _ = self.call("morning", "--post", "--lang", "klingon", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=FakeBridge())
         self.assertEqual(code_bad, brief.EXIT_CONFIG)
 
+    def test_watch_status_reads_only_version_and_sync_without_garmin(self):
+        calls = []
+        payload = {"paired": True, "app_version": None, "last_sync_at": None, "cards": {"day": "private"}}
+
+        def read_status(request, timeout):
+            calls.append((request.get_method(), request.full_url))
+            return io.BytesIO(json.dumps(payload).encode())
+
+        bridge = brief.BridgeClient("https://bridge.test", "fixture", opener=read_status)
+        args = brief.parse_args(["watch-status", "--tz", "Asia/Taipei"])
+        pending = brief.run(args, bridge_factory=lambda: bridge)
+        self.assertIsNone(pending["app_version"])
+        self.assertIsNone(pending["last_sync_local"])
+        payload.update(app_version="1.1.2", last_sync_at=86400)
+        self.assertEqual(brief.run(args, bridge_factory=lambda: bridge), {
+            "kind": "watch_status", "paired": True, "app_version": "1.1.2",
+            "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
+        })
+        self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 2)
+
     def test_pair_command_claims_token_saves_0600_and_never_prints_secret(self):
         secret_token = "fixture-token"
         claimed_codes = []

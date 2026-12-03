@@ -1434,6 +1434,10 @@ def render_text(facts):
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="brief.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    status_cmd = sub.add_parser("watch-status", help="read the last version and sync time reported by the paired watch")
+    status_cmd.add_argument("--tz", help="timezone for last_sync_local (defaults to GARMIN_BRIEF_TZ or UTC)")
+    status_cmd.add_argument("--bridge-url", help="Wrist Bridge base URL")
+    status_cmd.add_argument("--token-file", help="file holding the Bridge token")
     for name in ("morning", "bedtime", "activity", "check"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
@@ -2026,6 +2030,19 @@ def run_journal(args):
     return {"kind": "journal_review", "source": source, **journal.review(questions, by_date, now.date() - dt.timedelta(days=1), days=days)}
 
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
+    if args.command == "watch-status":
+        tz = timezone(args) if args.tz or os.environ.get("GARMIN_BRIEF_TZ") else dt.timezone.utc
+        status = make_bridge(args, bridge_factory).status()
+        if not isinstance(status, dict) or status.get("paired") is not True:
+            raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm a paired watch")
+        synced = status.get("last_sync_at")
+        return {
+            "kind": "watch_status",
+            "paired": True,
+            "app_version": status.get("app_version"),
+            "last_sync_at": synced,
+            "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None,
+        }
     if args.command == "pair":
         url = bridge_url_only(args)
         token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen)

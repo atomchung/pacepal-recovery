@@ -32,7 +32,7 @@ Grok Bot 已在 Garmin FR570 上完成配對並收到恢復卡。你也可以選
 
 Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
 
-1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent Mode 開關（例如 Beta 1.1.1），直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若顯示 **已配對**，沿用原本的助理，請它執行 `python3 scripts/brief.py check --bridge`，接著看第 3 步。
+1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent Mode 開關（例如 Beta 1.1.1），直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
 2. 把下面這段貼到**自己的私人助理聊天**，將「畫面上的8碼」換成你看到的配對碼。助理會把長期憑證保存在自己的私密目錄。
 
    > 我的 PacePal 配對碼是「畫面上的8碼」。請在專案根目錄執行 `python3 scripts/brief.py pair --code <我的配對碼>`，將參數換成我提供的 8 碼。看到 paired 後執行 python3 scripts/brief.py check --bridge，送出第一張測試卡。只告訴我是否成功。
