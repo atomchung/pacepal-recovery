@@ -578,6 +578,8 @@ def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min):
 
 
 def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=False):
+    if not 0 <= lead_min <= 1440:
+        raise Outcome(EXIT_CONFIG, "error", "--lead must be between 0 and 1440 minutes")
     anchor = bedtime_anchor(now, post=post)
     if not force and state.get("bedtime") == anchor.isoformat():
         raise Outcome(EXIT_DONE, "already_sent", f"bedtime reminder for the night of {anchor} was already printed")
@@ -1224,14 +1226,10 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
     show_at = int(remind_at.replace(tzinfo=tz).timestamp())
     expires_at = int((in_bed_by + dt.timedelta(minutes=45)).replace(tzinfo=tz).timestamp())
     if expires_at <= now_ts:
-        expires_at = now_ts + 45 * 60
-    max_expires = now_ts + MAX_CARD_TTL_SECONDS
-    if expires_at > max_expires:
-        expires_at = max_expires
-        if show_at > expires_at - 45 * 60:
-            show_at = max(now_ts, expires_at - 45 * 60)
+        raise Outcome(EXIT_DONE, "expired", "tonight's bedtime reminder has ended")
+    expires_at = min(expires_at, now_ts + MAX_CARD_TTL_SECONDS)
     if show_at >= expires_at:
-        show_at = max(now_ts, expires_at - 60)
+        raise Outcome(EXIT_LATER, "later", "tonight's reminder is beyond the Bridge scheduling window; retry later")
 
     return {
         "for_date": for_date,
@@ -1457,7 +1455,9 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="after this local time, report not_synced (default 11:00)")
     sub.choices["bedtime"].add_argument("--wake", help="planned wake time HH:MM (default: Garmin's optimal sleep window end)")
     sub.choices["bedtime"].add_argument("--buffer", type=int, default=30, help="minutes to fall asleep (default 30)")
-    sub.choices["bedtime"].add_argument("--lead", type=int, default=45, help="remind this many minutes before in-bed time (default 45)")
+    sub.choices["bedtime"].add_argument("--lead", type=int, default=60, help="minutes before tonight's estimated in-bed time (default 60)")
+    sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=60,
+                                        help="minutes with no workout card before the bedtime reminder (default 60)")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
 
     fb = sub.add_parser("fallback")
@@ -1626,18 +1626,25 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         return facts
 
     if args.command == "bedtime":
+        if not 0 <= args.workout_quiet <= 1440:
+            raise Outcome(EXIT_CONFIG, "error", "--workout-quiet must be between 0 and 1440 minutes")
         try:
             facts = bedtime(garmin, tz, now, args.wake, args.buffer, args.lead, {}, force=True, post=True)
+            anchor = dt.date.fromisoformat(facts["night_of"])
+            wake_time = parse_hhmm(facts["wake"], "wake")
+            _, in_bed_by, remind_at = bedtime_schedule(
+                anchor, wake_time, facts["need_minutes"], facts["fall_asleep_buffer_minutes"], args.lead
+            )
+            card = build_bedtime_card(facts, tz, now, in_bed_by, remind_at, lang=card_lang)
         except Outcome as outcome:
             if outcome.code == EXIT_LATER:
                 bridge.check_in("bedtime", target_date, "not_synced", outcome.reason)
+            elif outcome.code == EXIT_DONE:
+                bridge.check_in("bedtime", target_date, "quiet", outcome.reason)
             raise
-        anchor = dt.date.fromisoformat(facts["night_of"])
-        wake_time = parse_hhmm(facts["wake"], "wake")
-        _, in_bed_by, remind_at = bedtime_schedule(
-            anchor, wake_time, facts["need_minutes"], facts["fall_asleep_buffer_minutes"], args.lead
-        )
-        card = build_bedtime_card(facts, tz, now, in_bed_by, remind_at, lang=card_lang)
+        card["workout_quiet_min"] = args.workout_quiet
+        cutoff = dt.datetime.fromtimestamp(card["show_at"] - args.workout_quiet * 60, tz)
+        facts["workout_until_local"] = cutoff.isoformat(timespec="minutes")
         resp = bridge.put_card("bedtime", card)
         fallback_after_ts = card["show_at"] + FALLBACK_DEFAULT_GUARD_MIN["bedtime"] * 60
         facts["bridge"] = {

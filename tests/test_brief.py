@@ -161,11 +161,11 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(out["hint"]["level"], "red")
 
     def test_bedtime_waits_then_is_due(self):
-        code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:30")
+        code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:19")
         self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
         code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:40")
         self.assertEqual(code, brief.EXIT_OK)
-        self.assertEqual((out["need_minutes"], out["in_bed_by"], out["remind_at"]), (460, "23:20", "22:35"))
+        self.assertEqual((out["need_minutes"], out["in_bed_by"], out["remind_at"]), (460, "23:20", "22:20"))
 
     def test_bedtime_after_midnight_belongs_to_previous_evening(self):
         code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-11T00:10")
@@ -768,12 +768,12 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(out["night_of"], "2026-01-10")
         slot, card = bridge.put_calls[0]
         self.assertEqual((slot, card["for_date"], card["state"], card["decay"]), ("bedtime", "2026-01-10", "bedtime", "window"))
-        expected_show = int(dt.datetime(2026, 1, 10, 22, 35, tzinfo=tz_obj).timestamp())
+        expected_show = int(dt.datetime(2026, 1, 10, 22, 20, tzinfo=tz_obj).timestamp())
         expected_exp = int(dt.datetime(2026, 1, 11, 0, 5, tzinfo=tz_obj).timestamp())
         self.assertEqual(card["show_at"], expected_show)
         self.assertEqual(card["expires_at"], expected_exp)
-        self.assertEqual(card["expires_at"] - card["show_at"], 90 * 60)
-        self.assertEqual(out["bridge"]["fallback_after"], "23:10")
+        self.assertEqual(card["expires_at"] - card["show_at"], 105 * 60)
+        self.assertEqual(out["bridge"]["fallback_after"], "22:55")
         self.assertEqual(out["bridge"]["fallback_after_ts"], expected_show + 35 * 60)
         self.assertEqual(card["notify"]["id"], "2026-01-10-bedtime")
         assert_card_valid(self, slot, card, now_ts=int(now.timestamp()))
@@ -952,19 +952,12 @@ class CloudAndMetricsTest(unittest.TestCase):
         assert_card_valid(self, "morning", bridge.put_calls[0][1])
 
     def test_bedtime_post_before_6am_and_late_night_expiry_guard_and_tones(self):
-        # Before 06:00 -> anchors to previous evening (2026-01-10 when now is 2026-01-11T01:00)
-        # Also in_bed_by (23:20) + 45m = 00:05 is ALREADY before now (01:00) -> expires_at must still be > now & > show_at!
         tz_obj = brief.ZoneInfo(TZ)
-        now = dt.datetime(2026, 1, 11, 1, 0, tzinfo=tz_obj)
         bridge = FakeBridge()
         code, out = self.call("bedtime", "--post", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-11T01:00",
                               garmin=FullFakeGarmin(), bridge=bridge)
-        self.assertEqual((code, out["night_of"]), (brief.EXIT_OK, "2026-01-10"))
-        slot, card = bridge.put_calls[0]
-        now_ts = int(now.timestamp())
-        self.assertGreater(card["expires_at"], now_ts)
-        self.assertGreater(card["expires_at"], card["show_at"])
-        assert_card_valid(self, slot, card, now_ts=now_ts)
+        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "expired"))
+        self.assertFalse(bridge.put_calls)
 
         # Missing sleepStartTimestampLocal across all nights -> usual_sleep_start & earlier_than_habit_minutes are None
         no_starts = [night(f"2026-01-{d:02d}", 440, need=450, next_need=490) for d in range(3, 11)]
@@ -1253,20 +1246,20 @@ class BridgeHttpTest(unittest.TestCase):
             brief.run(args_act, bridge_factory=lambda: bridge)
         self.assertEqual(caught.exception.code, brief.EXIT_DONE)
 
-    def test_self_review_early_bedtime_ttl_clamp_preserves_45m_window(self):
-        """Self-review: clamping late bedtime to 18h TTL must keep at least a 45m display window."""
-        tz_obj = brief.ZoneInfo(TZ)
-        now = dt.datetime(2026, 1, 10, 6, 5, tzinfo=tz_obj)
-        # wake 09:30, need 460 + buffer 30 => in_bed_by 01:20 tomorrow, remind_at 00:50 tomorrow.
-        # 18h from 06:05 is 00:05 tomorrow -> expires_at clamped to 00:05 (< remind_at 00:50!).
+    def test_late_bedtime_retries_without_moving_reminder_and_honors_quiet_minutes(self):
         bridge = FakeBridge()
-        args = brief.parse_args(["bedtime", "--post", "--tz", TZ, "--wake", "09:30", "--now", "2026-01-10T06:05"])
-        brief.run(args, garmin_factory=FullFakeGarmin, bridge_factory=lambda: bridge)
-        slot, card = bridge.put_calls[0]
-        now_ts = int(now.timestamp())
-        self.assertLessEqual(card["expires_at"] - now_ts, brief.MAX_CARD_TTL_SECONDS)
-        self.assertGreaterEqual(card["expires_at"] - card["show_at"], 45 * 60)
-        assert_card_valid(self, slot, card, now_ts=now_ts)
+        args = brief.parse_args(["bedtime", "--post", "--tz", TZ, "--wake", "10:00",
+                                 "--lead", "75", "--workout-quiet", "20", "--now", "2026-01-10T06:05"])
+        with self.assertRaises(brief.Outcome) as caught:
+            brief.run(args, garmin_factory=FullFakeGarmin, bridge_factory=lambda: bridge)
+        self.assertEqual(caught.exception.code, brief.EXIT_LATER)
+        self.assertFalse(bridge.put_calls)
+        args.now = "2026-01-10T19:00"
+        result = brief.run(args, garmin_factory=FullFakeGarmin, bridge_factory=lambda: bridge)
+        self.assertEqual(result["in_bed_by"], "01:50")
+        self.assertEqual(result["remind_at"], "00:35")
+        self.assertEqual(result["workout_until_local"], "2026-01-11T00:15+08:00")
+        self.assertEqual(bridge.put_calls[0][1]["workout_quiet_min"], 20)
 
     # --- Issue #10: watch-first unread phone fallback ---
 

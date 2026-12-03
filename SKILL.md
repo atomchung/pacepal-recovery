@@ -47,7 +47,7 @@ Options:
 - `--lang en|zht|zhs` (or env `GARMIN_BRIEF_LANG`): override watch card language. When omitted in `--post` / `check --bridge` mode, `brief.py` follows `watch_lang` reported by PacePal (`zht` -> Traditional Chinese, `zhs` -> Simplified Chinese, `eng`/`other`/missing -> English fallback).
 - `--plan FILE` (or env `GARMIN_COACH_PLAN`): optional `plan.json` in the agent's workspace. Omit (or leave the env path absent) for pure recovery mode; when present and matching today's date, `morning --post` attaches `plan` (`<= 72` chars) and uses a 16-hour TTL so evening long-press on PacePal still recalls today's workout and recovery verdict until the user trains.
 - `morning --cutoff HH:MM`: report `not_synced` (and post `SYNC WATCH` card in `--post` mode) after this local time (default `11:00`).
-- `bedtime --wake HH:MM`, `--buffer N`, `--lead N`: planned wake time (default Garmin optimal window end), fall-asleep buffer (default 30m), reminder lead time (default 45m).
+- `bedtime --wake HH:MM`, `--buffer N`, `--lead N`: planned wake time (default Garmin optimal window end), fall-asleep buffer (default 30m), personal reminder lead time (default 60m before tonight’s estimated in-bed time). With `--post`, `--workout-quiet N` ends workout cards N minutes before that reminder (default 60). Use the person’s preferred intervals when supplied and keep the same options on evening recalculation.
 - `fallback --slot morning|bedtime`, `--min-shown-min N`, `--all-states`, `--dry-run`, `--ack-ver N`: queries only Wrist Bridge (no Garmin API call), waits for the sync guard window (default 35m for `bedtime`, 80m for `morning`), skips seen/dismissed/actioned/expired/already-sent cards, and restricts `morning` to `rest` cards unless `--all-states` is set. Use `--dry-run` for non-destructive checks, or run `--dry-run` first and then `--ack-ver N` after phone delivery succeeds.
 - `--text`: print short Traditional Chinese text instead of JSON (chat-only schedulers without an LLM).
 - `--force`: run even if today's slot is already completed.
@@ -71,10 +71,10 @@ Before each morning run, read the user’s current training context, including a
 Keep session count low (5 short scheduled runs per day). All times below are local times in `GARMIN_BRIEF_TZ`; convert to the scheduler's timezone:
 - **Morning (3 runs):** `07:15`, `08:45`, `10:15` (pass `--cutoff 10:00` on the `10:15` run so an unsynced watch gets `SYNC WATCH`) — apply the context check above, then run `python3 scripts/brief.py morning --post` when cleared. If `morning --post` exits 11, use the two-step delivery below for `morning`. Unless `morning --post` exited 3 or 4, still run `python3 scripts/brief.py bedtime --post` in the same session (after `06:00`, it schedules tonight's card ahead via `show_at` and outputs `bridge.fallback_after`).
 - **Evening (1 run):** `19:00` — run `python3 scripts/brief.py bedtime --post --force` to refresh tonight's bedtime card with daytime activity load.
-- **Night unread fallback (1 run):** schedule at `in_bed_by - 5m` or later before `in_bed_by + 45m` (for example `22:25` for a `22:30` `in_bed_by`, or align dynamically to `bridge.fallback_after`; `show_at` is `in_bed_by - 45m` and the 35m sync guard opens at `in_bed_by - 10m`). Use the two-step delivery below for `bedtime`, and stay silent on exit 10 or 11.
+- **Night unread fallback (1 run):** after each successful bedtime post, set or replace tonight’s single fallback job at `bridge.fallback_after_ts`. If that time has passed, check now. Cancel the job if the check would fall at or after `bridge.card.expires_at`. Use the two-step delivery below for `bedtime` and stay silent on exit 10 or 11.
 - **Optional post-workout:** if the agent environment supports webhooks (`set_trigger_webhook`), run `python3 scripts/brief.py activity --post` on `activity_completed`.
 
-Scheduling is complete when the 5 jobs exist with timezone converted from `GARMIN_BRIEF_TZ` and a manual run of `morning --post`, `bedtime --post`, and `fallback --slot bedtime --dry-run` each exits 0, 10, or 11.
+Scheduling is complete when the four morning/evening runs and any eligible night fallback use the timezone from `GARMIN_BRIEF_TZ` and a manual run of `morning --post`, `bedtime --post`, and `fallback --slot bedtime --dry-run` each exits 0, 10, or 11.
 
 ### Chat-only mode (without `--post`)
 
