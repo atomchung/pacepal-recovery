@@ -10,11 +10,15 @@
 
 在自己的私人助理聊天貼這一段。已安裝或配對過，也用同一句接續。
 
-> 請從 https://github.com/atomchung/pacepal-recovery 開始或繼續設定我的 PacePal。先檢查已有的連線，再帶我完成配對、連接 Garmin、選每日問答與服務。我確認安排後才啟用。
+> 幫我把恢復建議和課表送到 PacePal 錶面。
+>
+> https://github.com/atomchung/pacepal-recovery
 
 <details><summary>English start message</summary>
 
-> Start or resume my PacePal setup from https://github.com/atomchung/pacepal-recovery. Check existing connections, then guide me through pairing, connecting Garmin, daily questions and services. Activate my choices after I confirm.
+> Set up recovery tips and workouts on my PacePal watch face.
+>
+> https://github.com/atomchung/pacepal-recovery
 
 </details>
 
