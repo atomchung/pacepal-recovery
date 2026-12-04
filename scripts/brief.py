@@ -1597,6 +1597,7 @@ def parse_args(argv):
         if name != "validate":
             jc.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
             jc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    j_sub.choices["today"].add_argument("--date", help="past question-set anchor date YYYY-MM-DD (default yesterday)")
     j_sub.choices["today"].add_argument("--force", action="store_true", help="print the set even if this date is already answered")
     j_sub.choices["record"].add_argument("--set-digest", help="fingerprint returned by today; reject if the set changed")
     j_sub.choices["record"].add_argument("--date", help="day the answers describe, YYYY-MM-DD (default yesterday)")
@@ -2095,7 +2096,10 @@ def run_journal(args):
     by_date = journal.read_answers(log_path)
 
     if args.journal_command == "today":
-        for_date = (now.date() - dt.timedelta(days=1)).isoformat()
+        for_date = args.date or (now.date() - dt.timedelta(days=1)).isoformat()
+        anchor = journal._parse_date(for_date)
+        if anchor is None or anchor.isoformat() != for_date or anchor >= now.date():
+            raise Outcome(EXIT_CONFIG, "error", f"--date must be a past day in YYYY-MM-DD format: {for_date}")
         answered = journal.matching_answers(by_date.get(for_date, {}), questions)
         pending = questions if args.force else [q for q in questions if q["id"] not in answered]
         if not pending:
@@ -2109,7 +2113,7 @@ def run_journal(args):
             "lang": journal.pick_lang(personal.get("lang")),
             "set_digest": digest,
             "questions": [{"id": q["id"], "prompt": q["prompt"], "options": q["options"],
-                           "observation_date": now.date().isoformat() if q["period"] == "morning" else for_date}
+                           "observation_date": (anchor + dt.timedelta(days=1)).isoformat() if q["period"] == "morning" else for_date}
                           for q in pending],
         }
 

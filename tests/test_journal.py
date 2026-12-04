@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -164,6 +165,28 @@ class CliTest(unittest.TestCase):
         self.assertEqual(run_cli(["journal", "today", "--now", now], self.env)[0], brief.EXIT_DONE)
         mode = os.stat(self.env["GARMIN_BRIEF_JOURNAL_LOG"]).st_mode & 0o777
         self.assertEqual(mode, 0o600)
+
+    def test_previous_set_across_fresh_processes(self):
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": self.tmp.name, **self.env}
+        def cli(*args):
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "brief.py"), "journal", *args],
+                                    env=env, capture_output=True, text=True, check=False)
+            return result.returncode, json.loads(result.stdout)
+        now = ["--now", "2026-12-03T09:15:00"]
+        _, first = cli("today", *now)
+        self.assertEqual(cli("record", "--answer", "alcohol=none", *now)[0], 0)
+        later = ["--now", "2026-12-04T09:15:00", "--date", first["for_date"]]
+        _, resumed = cli("today", *later)
+        questions = {q["id"]: q for q in resumed["questions"]}
+        self.assertNotIn("alcohol", questions)
+        self.assertEqual(questions["symptoms"]["observation_date"], "2026-12-03")
+        self.assertEqual(questions["late_meal"]["observation_date"], "2026-12-02")
+        code, corrected = cli("record", "--answer", "alcohol=1_2", *later)
+        self.assertEqual(code, 0)
+        self.assertTrue(corrected["corrected"])
+        stored = journal.read_answers(self.env["GARMIN_BRIEF_JOURNAL_LOG"])
+        self.assertEqual(stored[first["for_date"]]["answers"]["alcohol"], "1_2")
+        self.assertEqual(len(stored), 1)
 
     def test_dates_stale_sets_and_review(self):
         now = ["--now", "2026-12-03T09:15:00"]

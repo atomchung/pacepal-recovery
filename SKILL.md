@@ -53,7 +53,7 @@ For “what is enabled?”, read the host's current PacePal jobs for this user. 
 | `python3 scripts/brief.py coach validate --plan FILE` | `status` is `ok` with validated sessions and rendered `<= 72`-char `watch_plan` previews (offline; exits 2 on guardrail violations) |
 | `python3 scripts/brief.py journal library [--lang zht\|en]` | the question bank (`journal/library.json`) with ids, options, and default `usual` values |
 | `python3 scripts/brief.py journal validate [--journal FILE]` | `status` is `ok` for the personal set (exits 2 naming the configuration problem) |
-| `python3 scripts/brief.py journal today [--journal FILE] [--force]` | `status` is `ask` with `for_date` (yesterday) and today's questions; exit 11 when all current questions for that date are answered |
+| `python3 scripts/brief.py journal today [--journal FILE] [--date D] [--force]` | `status` is `ask` with `for_date` (yesterday) and today's questions; exit 11 when all current questions for that date are answered |
 | `python3 scripts/brief.py journal record [--date D] [--set-digest HASH] --answer id=value ... [--note TEXT]` | `status` is `recorded` with `unanswered`, `corrected`, and `symptom_reported` |
 | `python3 scripts/brief.py journal review [--days 90]` | per question `usual_days`, `unusual_days`, `comparable` (5 of each), and `no_variance` (last 14 answers all one side) |
 | `python3 scripts/brief.py check [--bridge]` | key source, timezone, and (with `--bridge`) watch sync status, `watch_lang`, expected delivery wait, and 40-minute setup test card |
@@ -116,7 +116,7 @@ Use the journal only in a relevant ongoing conversation, including when watch or
 
 1. **Build the set with the user:** run `journal library` and pick up to `max_questions` (default 5; set up to 10 only when the user asks for more). `symptoms` always stays. Prefer what the watch cannot measure and what varies for this user; skip what Garmin records (training load, steps). Keep the meaning of `symptoms=none` when rewording its label. Reword prompts and options to the user's habits and set `usual` to the options that match an ordinary day; start from `journal/example-personal.json`. Completion: `journal validate` exits 0.
    Failure example: a yes/no prompt such as "coffee more or later than usual?" that the user cannot answer; use concrete options such as clock-time bands.
-2. **Continue relevant questions:** run `journal today` to see pending questions. Ask only those useful now and omit anything already answered in this conversation. Exit 11 means the set is answered. Missing answers are unknown, not negative or normal. Today does not wait for answers.
+2. **Continue relevant questions:** run `journal today` to see pending questions. For a past set use its original `--date <for_date>`. Ask only those useful now and omit anything already answered in this conversation. Exit 11 means the set is answered. Missing answers are unknown, not negative or normal. Today does not wait for answers.
 3. **Record:** run `journal record --date <for_date> --set-digest <set_digest> --answer id=value ...` for explicit answers. Use the original `for_date` anchor on a later answer or correction: `previous_day` describes that date, while `morning` describes the following morning. Preserve each question's `period` and `observation_date`. Completion: `status` is `recorded`. Apply the safety rule below when `symptom_reported` is true. Weekly review is outside this workflow.
 
 ## Card & message writing rules
