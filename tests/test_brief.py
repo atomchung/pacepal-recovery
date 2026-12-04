@@ -1302,6 +1302,10 @@ class BridgeHttpTest(unittest.TestCase):
             brief.run(args_act, bridge_factory=lambda: bridge)
         self.assertEqual(caught.exception.code, brief.EXIT_DONE)
 
+    def test_bedtime_has_no_default_workout_gap(self):
+        args = brief.parse_args(["bedtime", "--post"])
+        self.assertEqual(args.workout_quiet, 0)
+
     def test_late_bedtime_retries_without_moving_reminder_and_honors_quiet_minutes(self):
         bridge = FakeBridge()
         args = brief.parse_args(["bedtime", "--post", "--tz", TZ, "--wake", "10:00",

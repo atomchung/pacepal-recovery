@@ -1547,8 +1547,8 @@ def parse_args(argv):
     sub.choices["bedtime"].add_argument("--wake", help="planned wake time HH:MM (default: Garmin's optimal sleep window end)")
     sub.choices["bedtime"].add_argument("--buffer", type=int, default=30, help="minutes to fall asleep (default 30)")
     sub.choices["bedtime"].add_argument("--lead", type=int, default=60, help="minutes before tonight's estimated in-bed time (default 60)")
-    sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=60,
-                                        help="minutes with no workout card before the bedtime reminder (default 60)")
+    sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=0,
+                                        help="minutes with no workout card before the bedtime reminder (default 0)")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
 
     fb = sub.add_parser("fallback")
