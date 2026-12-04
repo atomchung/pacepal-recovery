@@ -12,7 +12,6 @@ import json
 import pathlib
 import sys
 from typing import Any
-from zoneinfo import ZoneInfo
 
 MAX_HEADLINE = 18
 MAX_SUB = 26
@@ -1180,6 +1179,7 @@ def build_planned_activity_card(
     *,
     lang: str = "en",
     morning_card: dict[str, Any] | None = None,
+    timezone: dt.tzinfo | None = None,
 ) -> dict[str, Any] | None:
     """Enhance the post-workout card when the recorded sport matches a planned session."""
     lang = normalize_lang(lang)
@@ -1247,10 +1247,10 @@ def build_planned_activity_card(
     start = other.get("start_time")
     if start is not None:
         checked = activity_facts.get("checked_at")
-        if not _valid_clock(start) or not _valid_clock(checked) or start <= checked:
+        if timezone is None or not _valid_clock(start) or not _valid_clock(checked) or start <= checked:
             return card
         local_start = dt.datetime.fromisoformat(f"{for_date}T{start}")
-        card["next_plan_until"] = int(local_start.replace(tzinfo=ZoneInfo(activity_facts["timezone"])).timestamp())
+        card["next_plan_until"] = int(local_start.replace(tzinfo=timezone).timestamp())
     labels = ({"zht": "下一堂（原訂）", "zhs": "下一堂（原订）", "en": "Next planned: "} if start else
               {"zht": "今日另排：", "zhs": "今日另排：", "en": "Also planned: "})
     note = {"zht": "，強度依晨間建議", "zhs": "，强度依晨间建议", "en": " (follow morning advice)"}

@@ -309,10 +309,11 @@ class CoachCoreTests(unittest.TestCase):
         lift["start_time"] = "08:00"
         self.assertIs(coach.pick_primary_session([run, lift]), lift)
         timed = dict(facts, checked_at="18:30", timezone="Asia/Taipei")
-        card = coach.build_planned_activity_card(timed, plan, lang="zht", morning_card=morning)
+        offset = brief.timezone(brief.parse_args(["activity", "--tz", "+08:00"]))
+        card = coach.build_planned_activity_card(timed, plan, lang="zht", morning_card=morning, timezone=offset)
         self.assertIn("下一堂（原訂）19:00", card["plan"])
         self.assertEqual(card["next_plan_until"], int(dt.datetime.fromisoformat(date + "T19:00:00+08:00").timestamp()))
-        self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, morning_card=morning))
+        self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, morning_card=morning, timezone=offset))
         run["start_time"] = "7pm"
         self.assertFalse(coach.validate_plan(plan)["valid"])
 

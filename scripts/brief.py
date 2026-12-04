@@ -1734,7 +1734,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         raise
     card = (
         coach.build_planned_activity_card(facts, plan, lang=card_lang,
-                                          morning_card=_extract_slot_card(status_data, "morning"))
+                                          timezone=tz, morning_card=_extract_slot_card(status_data, "morning"))
         if plan is not None else None
     ) or build_activity_card(facts, lang=card_lang)
     if plan is not None:
