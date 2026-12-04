@@ -31,7 +31,7 @@ Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your 
 
 Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
 
-For an automatic workout recap, pair the watch first, then set up the [Grok Routine trigger](#workout-recap).
+For workout recaps, you can ask your assistant to check Garmin on a schedule. To wake Grok Bot from a watch event, pair the face and set up the [Grok Routine trigger](#workout-recap).
 
 ## What will I see with a plan?
 
@@ -43,22 +43,23 @@ A plan can include two different sports on the same day. Use local `start_time` 
 
 ## Which assistant should I open?
 
-- **Grok Bot.** Open a private chat with your own Bot. Pairing with live Garmin data and morning and bedtime cards on a Forerunner 570 have been confirmed. For an event-driven workout recap, set up a [Grok Routine](#workout-recap). Check the event receipt, Routine run, Bridge card version and recap on your watch in order. This workout-to-wrist path still awaits a live test.
+- **Grok Bot.** Open a private chat with your own Bot. Pairing with live Garmin data and morning and bedtime cards on a Forerunner 570 have been confirmed. In a manual workout-recap request, the Bot reported sending a card. The matching Bridge receipt and wrist display still await confirmation. For an event-driven workout recap, set up a [Grok Routine](#workout-recap). Check the event receipt, Routine run, Bridge card version and recap on your watch in order. This workout-to-wrist path still awaits a live test.
 - **OpenAI Dot.** Open your own Dot in ChatGPT and give it access to the authorized kit. Try “Run a workout recap with the sample activity.” A manual chat request delivered a card to an isolated Bridge and a simulated watch read it back. Before using live data, verify that the runner can store secrets privately and retrieve them in a later task. A direct external webhook for a personal Dot is unverified. For scheduled checks, inspect the job under Scheduled and a completed run in Activity. Scheduled PacePal delivery and physical watch display on Dot still await verification.
 
 ## Connect Garmin and read the first summary
 
 1. Sign in to Garmin Connect in your browser. From Profile & Account → Settings, open Personal API Key and select Create Key, read and accept the terms, choose an expiry and copy the key when it appears. [Garmin key settings](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin support](https://support.garmin.com/en-US/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
-2. Save the key as `GARMIN_PERSONAL_API_KEY` in the assistant's Secrets settings. Set `GARMIN_BRIEF_TZ` to your timezone, for example `America/New_York`. Keep keys and long-lived tokens out of chat, public issues and watch settings.
+2. Save the key as `GARMIN_PERSONAL_API_KEY` in the private secret store of the environment that runs the kit. Set `GARMIN_BRIEF_TZ` to your timezone, for example `America/New_York`. If the kit runs on your own computer, you can enter the key directly into `~/.config/garmin/connect-personal-api-key` with owner-only permissions (600). Keep keys and long-lived tokens out of chat, public issues and watch settings.
 3. From the directory containing `SKILL.md`, your assistant runs `python3 scripts/brief.py check`. With a real key, `status: ok` and `key_verified: true` confirm Garmin accepted it. For an expired key, create a replacement in Garmin and update Secrets.
 4. Your assistant runs `python3 scripts/brief.py morning --preview` and explains today's available measurements. Missing measurements are labelled individually. If you wore the device and know its upload is pending, sync to Garmin Connect and try again. This leaves today's scheduled brief available and sends no card.
 
 ## Install and pair a watch face
 
+**Already paired?** To keep your existing pairing, leave Agent Mode on. Your assistant runs `python3 scripts/brief.py watch-status` to check the pairing and last reported version and sync time. A missing or old version may need another sync. Switching Agent Mode off unpairs the face.
+
 1. Open the listing on your phone, check compatible devices and install or update PacePal in Connect IQ Store. Sync with Garmin Connect and select PacePal on your watch. You'll see the walking creature. [PacePal on Connect IQ](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)
 2. In Connect IQ Store, open the installed PacePal face's settings. The public listing checked on December 4 offers the 1.0.0 journey face. Invited testers use the Beta installation link from the trial team and open **PacePal Beta** 1.1.3. To connect a new watch, enable **Agent Mode** and save. If your installed version only shows the walking face (such as 1.0.0), check for an update or use chat until a compatible version is available.
-3. Keep the phone and watch connected. Reopen the settings for the **AI assistant pairing code**, or read it on the watch if your version only shows the switch. The eight-character code is single-use and expires in 15 minutes. In private chat, give the code to your assistant. It runs `python3 scripts/brief.py pair --code <CODE>` and saves the long-lived credential privately. If the host only stores secrets as environment variables, enter the code on the pairing page yourself and save its `WRIST_BRIDGE_TOKEN` and `WRIST_BRIDGE_URL` in Secrets. Use one pairing method. [Wrist Bridge pairing](https://wrist-bridge-production.up.railway.app/p?lang=en)
-4. For an existing pairing, leave Agent Mode on. Your assistant runs `python3 scripts/brief.py watch-status` to check the pairing and last reported version and sync time. A missing or old version may need another sync. Switching Agent Mode off unpairs the face.
+3. For a new pairing, keep the phone and watch connected. Reopen the settings for the **AI assistant pairing code**, or read it on the watch if your version only shows the switch. The eight-character code is single-use and expires in 15 minutes. In private chat, give the code to your assistant. It runs `python3 scripts/brief.py pair --code <CODE>` and saves the long-lived credential privately. If the host only stores secrets as environment variables, enter the code on the pairing page yourself and save its `WRIST_BRIDGE_TOKEN` and `WRIST_BRIDGE_URL` in Secrets. Use one pairing method. [Wrist Bridge pairing](https://wrist-bridge-production.up.railway.app/p?lang=en)
 
 Wrist Bridge receives the text sent to the watch, which can include recovery measurements. The Garmin key stays with your assistant. [Bridge privacy](https://wrist-bridge-production.up.railway.app/privacy?lang=en)
 
@@ -73,6 +74,8 @@ If it doesn't appear, check that the paired face is selected, open Garmin Connec
 ## How do I get a recap after exercise?
 
 **Choose what starts the assistant.** Ask it to check today's workouts for an on-demand recap. For a regular check, agree on a local time and verify the enabled job in your assistant's scheduler. To wake Grok Bot after exercise, first pair a PacePal face that supports Agent Mode, then follow the steps below. A webhook lets Wrist Bridge notify a Routine in your own Bot.
+
+Already using a Grok Routine? Ask your assistant to inspect the existing registration with `watch-status` and check its purpose and enabled state in Grok Routines. If it matches the Routine you want, continue at step 3.
 
 1. **Create the Routine in your Grok Bot.** Ask, “Create a webhook Routine that follows this kit's SKILL.md to check my Garmin activity and prepare a recap whenever PacePal reports a completed workout.” Open the Routine's Webhook section. Its address is labelled **POST to** on desktop and **URL** on the phone. If you add a filter, match `reason = activity_completed`. The JSON body contains only `reason` and a Unix timestamp `at`. Your assistant reads workout data privately after it wakes. [Grok's trigger guide](https://docs.grok.com/grok-bot/routine-triggers)
 2. **Register the Routine with your paired Bridge.** Enter the Routine URL in your assistant's private secret store as `PACEPAL_WAKE_URL` and its full copied Authorization header or its value starting with `Bearer ` as `PACEPAL_WAKE_AUTHORIZATION`. Have the assistant run `python3 scripts/brief.py wake register` and confirm `webhook_configured` is true with `python3 scripts/brief.py watch-status`. Keep both values out of chat, screenshots and issues.
