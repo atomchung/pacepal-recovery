@@ -6,17 +6,22 @@
 
 ## 開始或繼續設定
 
-選一段貼給自己的助理。中途離開後，把原句貼回同一個私人工作區即可接續。
+PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊天讀 Garmin 資料。想把聊天裡的建議也送上錶，再把兩者配對。
 
-**先在聊天看摘要**（免安裝 PacePal）
+| 我從哪裡開始 | 到第一份結果的路徑 |
+| --- | --- |
+| 官網找到恢復助理 | 複製下方聊天訊息 → 自己的私人助理 → 連接 Garmin → 聊天收到有日期的摘要 |
+| Connect IQ 安裝錶面 | [安裝 PacePal](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b) → 同步並選用 → 看步行旅程。想收卡且有 Agent 模式 → 複製手機設定的開始訊息 → 同一位助理引導配對、連接 Garmin → 錶面同步後確認首卡 |
+
+**先從官網或聊天開始**，複製這句：
 
 > 請依 https://github.com/atomchung/pacepal-recovery 的 SKILL.md，帶我在聊天查看第一份 Garmin 恢復摘要。
 
-**先連接 PacePal 錶面**
+**先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal（試用者選 PacePal Beta）→ 設定。Beta 1.1.3 裡，全選並複製「**給 AI 助理的開始訊息**」整欄。也可以直接複製同一句：
 
-> 幫我把恢復建議和課表送到 PacePal 錶面。
->
-> https://github.com/atomchung/pacepal-recovery
+> 幫我把恢復建議和課表送到 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
+
+貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，沿用我的課表，時區台北」。也可選睡前提醒、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
 助理會在你的私人工作區讀取 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，執行隨附的 Python 腳本。試用期間，請先確認助理有 repo 存取權，或讓它開啟已獲授權並完整解壓的試用包，再設定金鑰。[下載 ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
 
@@ -36,13 +41,14 @@
 
 ## 可以用哪個 AI 助理？
 
-Grok Bot 已在 Garmin FR570 上完成配對並收到恢復卡。你也可以選擇自己的 coding agent：它需要能在私人工作空間執行 Python 3.9 以上、透過 HTTPS 連網，並安全保存金鑰。先請它執行下方的連線檢查。想每天自動收卡，再確認它能在你離開聊天後定時執行。
+- **Grok Bot**：打開自己的 Bot 私人聊天。已有使用者用真實 Garmin 資料配對，並在 Forerunner 570 看到晨間與睡前卡。想在運動後自動收卡，需另外設定 [Grok Routine](#workout-recap)。請依序核對事件送達、Routine 執行紀錄、Bridge 卡片版本及錶上回顧。這條運動事件到真錶的完整路徑仍待驗。
+- **OpenAI Dot**：在 ChatGPT 打開自己的 Dot，讓它先從有權讀取的位置開啟試用包。可先說「用合成活動幫我試一次練後回顧」。已驗證手動聊天啟動、隔離 Bridge 收卡與模擬錶讀回。使用真實資料前，先確認執行環境可安全保存金鑰且下次仍能取用。目前尚無已驗證的個人 Dot 外部 webhook。若選定時，請在「已排程」核對工作，並在 Activity 查看一次實際執行。Dot 定時送卡與真錶顯示仍待驗。
 
 ## 連接 Garmin 資料的操作說明
 
 1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從個人帳戶的設定進入 **Personal API Key**，選擇 **Create Key**，閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
 2. 在自己助理的 **Secrets／祕密設定** 新增 `GARMIN_PERSONAL_API_KEY`，值填剛產生的金鑰。另設 `GARMIN_BRIEF_TZ` 為你的時區，例如 `Asia/Taipei`。金鑰留在這裡，請勿貼到聊天、GitHub 或錶面設定。
-3. 請助理在含有 `SKILL.md` 的專案根目錄執行 `python3 scripts/brief.py check`。程式只用 Python 標準函式庫。
+3. 請助理在含有 `SKILL.md` 的專案根目錄執行 `python3 scripts/brief.py check`。程式只用 Python 標準函式庫。助理的私人工作區需有 Python 3.9 以上及 HTTPS 網路。
 
 看到 `"status": "ok"` 和 `"key_verified": true` 就代表 Garmin 已接受金鑰。接著請助理執行 `python3 scripts/brief.py morning --preview`，在聊天解讀今天實際取得的指標。缺少的指標會標示為尚無讀值。若你昨晚有佩戴，也確認裝置尚未上傳，可與 Garmin Connect 同步後再看。這個預覽會保留今日正式晨報，也不會發錶卡。金鑰到期或遺失時，到同一個 Garmin 設定頁重新產生，再更新 Secrets。
 
@@ -50,15 +56,15 @@ Grok Bot 已在 Garmin FR570 上完成配對並收到恢復卡。你也可以選
 
 1. 用手機開啟 [PacePal 的 Garmin Connect IQ 商店頁](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)。確認相容裝置清單包含你的手錶，再到手機的 Connect IQ Store 選擇該手錶，按「安裝」。已經安裝的人請先檢查是否有更新。
 2. 打開 Garmin Connect，保持手機和手錶連線並同步。在手錶的錶面選單選用 **PacePal**；看到隨步數登山的小怪獸，就已安裝成功。
-3. 要在手錶上收卡，請到手機 Connect IQ Store 裡已安裝的 **PacePal → 設定**，開啟 **Agent Mode** 並儲存。已由試用團隊協助安裝的使用者，請開 **PacePal Beta** 的設定。
+3. 要在手錶上收卡，請到手機 Connect IQ Store 裡已安裝的 **PacePal → 設定**，開啟 **Agent 模式** 並儲存。已由試用團隊協助安裝的使用者，請開 **PacePal Beta** 的設定。
 
-**找不到 Agent Mode？** 旅程錶面 1.0.0 只有步行畫面。請先檢查商店是否已為你的裝置提供含 Agent Mode 的新版。若仍只有 1.0.0，你可以先連接 Garmin，在聊天中收摘要，等手錶收到更新再配對。[查詢版本或回報安裝問題](https://github.com/atomchung/pacepal-recovery/issues)
+**找不到 Agent 模式？** 12 月 4 日核對的正式商店版為 1.0.0，提供步行旅程。含 Agent 模式的 PacePal Beta 1.1.3 使用試用團隊提供的 Beta 安裝入口。請先檢查商店是否已為你的裝置提供含 Agent Mode 的新版。若仍只有 1.0.0，你可以先連接 Garmin，在聊天中收摘要，等手錶收到更新再配對。[查詢版本或回報安裝問題](https://github.com/atomchung/pacepal-recovery/issues)
 
 ## 透過 Wrist Bridge 配對並收到第一張卡
 
 Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
 
-1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent Mode 開關（例如 Beta 1.1.1），直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
+1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent 模式開關（例如 Beta 1.1.1），直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
 2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。設定並驗證上方的 Garmin 金鑰後，要驗收首卡再請它執行 `python3 scripts/brief.py check --bridge`。
 
    如果助理只能保存環境變數，改在手機開啟 [Wrist Bridge 配對頁](https://wrist-bridge-production.up.railway.app/p?lang=zh-Hant)，輸入同一組碼。把頁面顯示的 `WRIST_BRIDGE_TOKEN` 與 `WRIST_BRIDGE_URL` 存進助理的 Secrets，用 `python3 scripts/brief.py watch-status` 確認配對。驗證上方的 Garmin 金鑰後，可執行 `python3 scripts/brief.py check --bridge` 發測試卡。兩種方式選一種即可。
