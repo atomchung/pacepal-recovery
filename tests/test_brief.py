@@ -811,8 +811,6 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(card["show_at"], expected_show)
         self.assertEqual(card["expires_at"], expected_exp)
         self.assertEqual(card["expires_at"] - card["show_at"], 105 * 60)
-        self.assertEqual(out["bridge"]["fallback_after"], "22:55")
-        self.assertEqual(out["bridge"]["fallback_after_ts"], expected_show + 35 * 60)
         self.assertEqual(card["notify"]["id"], "2026-01-10-bedtime")
         assert_card_valid(self, slot, card, now_ts=int(now.timestamp()))
 
@@ -1318,8 +1316,8 @@ class BridgeHttpTest(unittest.TestCase):
         result = brief.run(args, garmin_factory=FullFakeGarmin, bridge_factory=lambda: bridge)
         self.assertEqual(result["in_bed_by"], "01:50")
         self.assertEqual(result["remind_at"], "00:35")
-        self.assertEqual(result["workout_until_local"], "2026-01-11T00:15+08:00")
-        self.assertEqual(bridge.put_calls[0][1]["workout_quiet_min"], 20)
+        self.assertEqual(result["workout_until_local"], "2026-01-11T00:35+08:00")
+        self.assertEqual(bridge.put_calls[0][1]["workout_quiet_min"], 0)
 
     # --- Issue #10: watch-first unread phone fallback ---
 

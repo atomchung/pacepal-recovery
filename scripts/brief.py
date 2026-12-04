@@ -1548,7 +1548,7 @@ def parse_args(argv):
     sub.choices["bedtime"].add_argument("--buffer", type=int, default=30, help="minutes to fall asleep (default 30)")
     sub.choices["bedtime"].add_argument("--lead", type=int, default=60, help="minutes before tonight's estimated in-bed time (default 60)")
     sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=0,
-                                        help="minutes with no workout card before the bedtime reminder (default 0)")
+                                        help="obsolete; accepted for compatibility and ignored")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
 
     fb = sub.add_parser("fallback")
@@ -1735,11 +1735,10 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             elif outcome.code == EXIT_DONE:
                 bridge.check_in("bedtime", target_date, "quiet", outcome.reason)
             raise
-        card["workout_quiet_min"] = args.workout_quiet
-        cutoff = dt.datetime.fromtimestamp(card["show_at"] - args.workout_quiet * 60, tz)
+        card["workout_quiet_min"] = 0
+        cutoff = dt.datetime.fromtimestamp(card["show_at"], tz)
         facts["workout_until_local"] = cutoff.isoformat(timespec="minutes")
         resp = bridge.put_card("bedtime", card)
-        fallback_after_ts = card["show_at"] + FALLBACK_DEFAULT_GUARD_MIN["bedtime"] * 60
         facts["bridge"] = {
             "action": "set_card",
             "slot": "bedtime",
@@ -1747,8 +1746,6 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             "state": card["state"],
             "ver": extract_ver(resp),
             "card_lang": card_lang,
-            "fallback_after": hhmm(dt.datetime.fromtimestamp(fallback_after_ts, tz=tz)),
-            "fallback_after_ts": fallback_after_ts,
             "card": card,
         }
         return facts

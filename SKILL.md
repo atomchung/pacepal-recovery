@@ -27,7 +27,7 @@ For a requested private reading, run `python3 scripts/brief.py morning --preview
 
 ### 2. Agree on the daily questions
 
-For ongoing journal service, follow **Daily journal** below to save the confirmed personal questions and validate the set. Read back its prompts, options and usual answers. Use the same private set and persistent answer log when the user enters a relevant conversation. Do not schedule questions or proactive follow-ups. The first summary can arrive before any answers.
+For ongoing journal service, follow **Daily journal** below to save the confirmed personal questions and validate the set. Read back its prompts, options and usual answers. Use the same private set and persistent answer log when the user enters a relevant conversation. Do not schedule questions or proactive notifications. The first summary can arrive before any answers.
 
 ### 3. Confirm the plan and delivery
 
@@ -63,7 +63,7 @@ Options:
 - `--lang en|zht|zhs` (or env `GARMIN_BRIEF_LANG`): override watch card language. When omitted in `--post` / `check --bridge` mode, `brief.py` follows `watch_lang` reported by PacePal (`zht` -> Traditional Chinese, `zhs` -> Simplified Chinese, `eng`/`other`/missing -> English fallback).
 - `--plan FILE` (or env `GARMIN_COACH_PLAN`): optional `plan.json` in the agent's workspace. Omit (or leave the env path absent) for pure recovery mode; when present and matching today's date, `morning --post` attaches `plan` (`<= 72` chars) and uses a 16-hour TTL so evening long-press on PacePal still recalls today's workout and recovery verdict until the user trains.
 - `morning --cutoff HH:MM`: report `not_synced` (and post `SYNC WATCH` card in `--post` mode) after this local time (default `11:00`).
-- `bedtime --wake HH:MM`, `--buffer N`, `--lead N`: planned wake time (default Garmin optimal window end), fall-asleep buffer (default 30m), personal reminder lead time (default 60m before tonight’s estimated in-bed time). Do not use `--workout-quiet` or fallback parameters for this workflow.
+- `bedtime --wake HH:MM`, `--buffer N`, `--lead N`: planned wake time (default Garmin optimal window end), fall-asleep buffer (default 30m), personal reminder lead time (default 60m before tonight’s estimated in-bed time). The obsolete `--workout-quiet` value is ignored. Do not use phone fallback parameters.
 - `--text`: print short Traditional Chinese text instead of JSON (chat-only schedulers without an LLM).
 - `--force`: explicitly refresh a completed slot when required, such as the evening bedtime recalculation. For activity processing, use the normal command and its delivery receipts.
 
@@ -97,7 +97,7 @@ Publish the reviewed activity with `python3 scripts/brief.py activity --post --a
 
 After a successful post or chat acknowledgment, read its `remaining_activities`. If positive, start the next activity with a fresh preview in the same channel. Serialize the runs and omit `--force`. On exit 10 or 11 end the current run silently. This count is the backlog of synced records awaiting delivery, not the number of workouts the user has left to do. Zero describes only this check. When `activities_complete` is false, report incomplete coverage if discussing remaining workouts. The watch has one day slot. If several cards arrive before the next watch sync, only the last posted card may be visible.
 
-**When Garmin data arrives late.** A watch event can precede the Garmin record and has no activity ID. Do not invent analysis. Review late records when the user returns or an already authorized internal wake occurs; do not create a follow-up or notification schedule. A late earlier workout must not replace a later known activity on the watch.
+**When Garmin data arrives late.** A watch event can precede the Garmin record and has no activity ID. Do not invent analysis. Review late records when the user returns or an already authorized internal wake occurs; an already authorized internal silent sync or catch-up may check again; do not create user notifications or question schedules. A late earlier workout must not replace a later known activity on the watch.
 
 ## Per-run execution order (watch-face mode)
 
@@ -107,7 +107,7 @@ Read the private context and relevant journal entries first. Run the requested p
 
 1. **Inspect history:** run `python3 scripts/brief.py coach history --days 28` to read actual run volume, strength frequency, and recent sessions. Completion: exit 0 with `"status": "ready"`.
 2. **Draft, validate and accept the plan.** For an existing plan, confirm which sessions the user wants to retain. For a new plan, use the history and ask only for missing goals, availability and constraints. Use optional local `start_time` (24-hour `HH:MM`) only for session times the user confirms. Two known times determine their order. The field does not schedule a notification. Write a separate private draft with `sessions[]` containing `date`, `sport` (`run`/`strength`/`cross`/`rest`), `intensity` (`rest`/`easy`/`moderate`/`quality`), `title`, and either `watch_plan` (`<= 72` printable UTF-8 BMP chars) or structured `steps` plus optional `easy_fallback`. Run `python3 scripts/brief.py coach validate --plan <draft-path>`. Show the dated sessions, invite edits and revalidate changes. Only after explicit acceptance, save that version to the active plan path and set `GARMIN_COACH_PLAN`. Completion: the user accepted the displayed version and validation returned `"valid": true` (enforces no back-to-back quality runs, max 3 quality sessions per 7 days, recovery day floor, and watch text limits).
-3. **Weekly review:** run `python3 scripts/brief.py coach reconcile --plan "$GARMIN_COACH_PLAN"` to compare planned vs actual sessions before drafting next week. Completion: exit 0 with `"kind": "coach_reconcile"`.
+3. **When revising a plan:** run `python3 scripts/brief.py coach reconcile --plan "$GARMIN_COACH_PLAN"` to compare planned vs actual sessions. Routine weekly reviews remain deferred. Completion: exit 0 with `"kind": "coach_reconcile"`.
 4. **Selected watch services.** For an enabled morning service use the approved plan for `morning --post`. The morning card contains today's recovery decision and plan. For an enabled workout service, after a saved activity follow **Processing synced activities**. Count a session as completed only when the recorded workout can be matched. If several activities could fit, leave the assignment for review. Completion: verify the morning `bridge.card.plan` or the separate activity response. A successful watch post needs no additional long chat summary.
 
 ## Daily journal (chat only)
