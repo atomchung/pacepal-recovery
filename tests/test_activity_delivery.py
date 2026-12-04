@@ -43,6 +43,21 @@ class ActivityDeliveryTest(unittest.TestCase):
             self.run_activity("20:10")
         self.assertEqual(skipped.exception.code, brief.EXIT_DONE)
 
+    def test_chat_failed_send_can_retry_and_confirm_the_exact_activity(self):
+        first = self.run_activity("20:00", "--preview")
+        self.assertEqual((first["status"], first["activity"]["id"]), ("preview", 101))
+        retry = self.run_activity("20:01", "--preview")
+        self.assertEqual(retry["activity"]["id"], 101)
+        self.garmin._acts.append(workout(100, "07:00", "walking"))
+        confirmed = self.run_activity("20:02", "--activity-id", "101")
+        self.assertEqual(confirmed["activity"]["id"], 101)
+        with self.assertRaises(brief.Outcome) as duplicate:
+            self.run_activity("20:03", "--activity-id", "101")
+        self.assertEqual(duplicate.exception.code, brief.EXIT_DONE)
+        self.assertEqual(self.run_activity("20:04", "--preview")["activity"]["id"], 100)
+        with self.assertRaises(brief.Outcome):
+            self.run_activity("20:05", "--activity-id", "102", "--coach-detail", "watch only")
+
     def test_older_bridge_does_not_forward_workout_next_session_as_morning_plan(self):
         bridge = fixtures.FakeBridge()
         with patch.object(brief, "load_optional_plan", return_value={"sessions": []}), patch.object(

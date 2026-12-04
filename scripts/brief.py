@@ -42,6 +42,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import coach  # noqa: E402
 import journal  # noqa: E402
+import services  # noqa: E402
 
 ORIGIN = "https://personal.connectapi.garmin.com"
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
@@ -732,12 +733,16 @@ def local_activity(args, garmin, tz, now):
             db.commit()
             db.execute("BEGIN IMMEDIATE")
             delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
-        facts = activity(garmin, tz, now, delivered, latest=args.force, legacy_before=legacy_before)
+        facts = activity(garmin, tz, now, delivered, latest=args.force, legacy_before=legacy_before,
+                         requested_id=args.activity_id)
         if plan is not None:
             session = coach.find_activity_session(plan, facts)
             if session is not None:
                 facts["planned_session"] = session
-        db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, str(facts["activity"]["id"])))
+        if args.preview:
+            facts["status"] = "preview"
+        else:
+            db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, str(facts["activity"]["id"])))
     return facts
 
 
@@ -1506,12 +1511,14 @@ def render_text(facts):
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="brief.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    services.add_commands(sub.add_parser("services", help="select services and check host jobs"))
     wake_cmd = sub.add_parser("wake", help="register or remove the post-workout wake-up endpoint")
     wake_cmd.add_argument("operation", choices=("register", "remove"),
                           help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets")
     if argv[:1] == ["wake"] and argv[1:] not in (["register"], ["remove"], ["--help"], ["-h"]):
         parser.error("use wake register or wake remove; store endpoint credentials in host Secrets")
     status_cmd = sub.add_parser("watch-status", help="read the last version and sync time reported by the paired watch")
+    status_cmd.add_argument("--receipts", action="store_true", help="include card versions, views, and per-date workout counts without card text")
     status_cmd.add_argument("--tz", help="timezone for last_sync_local (defaults to GARMIN_BRIEF_TZ or UTC)")
     status_cmd.add_argument("--bridge-url", help="Wrist Bridge base URL")
     status_cmd.add_argument("--token-file", help="file holding the Bridge token")
@@ -1531,7 +1538,7 @@ def parse_args(argv):
         if name in ("morning", "activity"):
             cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
     activity_cmd = sub.choices["activity"]
-    activity_cmd.add_argument("--preview", action="store_true", help="with --post, inspect an unposted activity without sending a card")
+    activity_cmd.add_argument("--preview", action="store_true", help="inspect the next activity without marking it delivered in the selected channel")
     activity_cmd.add_argument("--activity-id", help="select this Garmin activity for the local date")
     activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
@@ -2184,6 +2191,36 @@ def wake_status_fields(status):
             "webhook_delivery": public}
 
 
+def watch_receipts(status):
+    """Read receipt metadata for this pairing without exposing card copy or activity keys."""
+    cards = status.get("cards")
+    versions = None
+    if cards is not None:
+        if not isinstance(cards, dict):
+            raise Outcome(EXIT_NETWORK, "error", "invalid card receipts from Wrist Bridge")
+        versions = {}
+        for slot in ("morning", "day", "bedtime"):
+            card = cards.get(slot)
+            if card is None:
+                continue
+            if (not isinstance(card, dict) or type(card.get("ver")) is not int
+                    or card["ver"] < 1 or type(card.get("views")) is not int or card["views"] < 0):
+                raise Outcome(EXIT_NETWORK, "error", "invalid card receipt from Wrist Bridge")
+            versions[slot] = {key: card.get(key) for key in ("for_date", "ver", "views")}
+    receipts = status.get("activity_receipts")
+    counts = None
+    if receipts is not None:
+        if not isinstance(receipts, list):
+            raise Outcome(EXIT_NETWORK, "error", "invalid workout receipt list from Wrist Bridge")
+        counts = {}
+        for receipt in receipts:
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("for_date"), str):
+                raise Outcome(EXIT_NETWORK, "error", "invalid workout receipt from Wrist Bridge")
+            day = receipt["for_date"]
+            counts[day] = counts.get(day, 0) + 1
+    return {"card_receipts": versions, "activity_receipts_by_date": counts}
+
+
 def configure_wake(args, bridge_factory):
     """Register a wake endpoint from host secrets, or explicitly remove it."""
     register = args.operation == "register"
@@ -2222,6 +2259,11 @@ def configure_wake(args, bridge_factory):
 
 
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
+    if args.command == "services":
+        try:
+            return services.run(args, state_dir() / "services.json", write_private, timezone)
+        except (OSError, ValueError) as err:
+            raise Outcome(EXIT_CONFIG, "error", str(err)) from None
     if args.command == "wake":
         return configure_wake(args, bridge_factory)
     if args.command == "watch-status":
@@ -2232,6 +2274,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             "kind": "watch_status",
             "paired": True,
             **wake_status_fields(status),
+            **(watch_receipts(status) if args.receipts else {}),
             "app_version": status.get("app_version"),
             "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None,
@@ -2320,13 +2363,13 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         return result
 
     if args.command == "activity" and (args.preview or args.activity_id is not None or args.coach_detail is not None):
-        if not args.post or args.force or args.text:
-            raise Outcome(EXIT_CONFIG, "error", "activity review requires --post without --force or --text")
+        if args.force or args.text:
+            raise Outcome(EXIT_CONFIG, "error", "activity review cannot use --force or --text")
         if args.activity_id is not None and not re.fullmatch(r"[1-9][0-9]*", args.activity_id):
             raise Outcome(EXIT_CONFIG, "error", "--activity-id must be a positive Garmin activity ID")
         if args.coach_detail is not None:
             detail = args.coach_detail.strip()
-            if args.preview or not args.activity_id:
+            if args.preview or not args.post or not args.activity_id:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires --activity-id and a final post")
             if not detail or len(detail) > MAX_DETAIL or not coach.is_printable_watch_text(args.coach_detail):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires 1–120 printable BMP characters")

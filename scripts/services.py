@@ -1,0 +1,76 @@
+"""Private service preferences and read-only reconciliation with host scheduler rows."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+
+NAMES = ("morning", "bedtime", "activity", "journal")
+CHANNELS = ("chat", "watch")
+
+
+def add_commands(parser):
+    sub = parser.add_subparsers(dest="operation", required=True)
+    select = sub.add_parser("select", help="save the complete agreed selection without changing any host jobs")
+    select.add_argument("services", nargs="+", choices=NAMES)
+    select.add_argument("--channel", required=True, choices=CHANNELS,
+                        help="destination for recovery cards; journal always goes to private chat")
+    select.add_argument("--tz", help="user's timezone or GARMIN_BRIEF_TZ")
+    status = sub.add_parser("status", help="show saved preferences and optionally compare a fresh host job listing")
+    status.add_argument("--jobs", metavar="FILE", help="current host rows in JSON, or - for stdin")
+
+
+def preference(data):
+    if (not isinstance(data, dict) or data.get("channel") not in CHANNELS
+            or not isinstance(data.get("timezone"), str) or not data["timezone"]
+            or not isinstance(data.get("services"), list) or not data["services"]
+            or any(name not in NAMES for name in data["services"])):
+        raise ValueError("invalid saved service selection")
+    return {key: data[key] for key in ("channel", "timezone", "services")}
+
+
+def host_job(row):
+    """Accept just scheduler metadata; do not propagate host prompts, URLs or credentials."""
+    if not isinstance(row, dict):
+        raise ValueError("expected a host job object")
+    job_id = row.get("id")
+    if not isinstance(job_id, str) or not job_id.strip() or "://" in job_id:
+        raise ValueError("provide a non-secret host job identifier")
+    trigger = row.get("trigger")
+    if (row.get("service") not in NAMES or row.get("channel") not in CHANNELS
+            or type(row.get("enabled")) is not bool or trigger not in ("schedule", "webhook")
+            or (trigger == "webhook" and row["service"] != "activity")):
+        raise ValueError("invalid service, channel, enabled state or trigger in host listing")
+    next_run = row.get("next_run")
+    if trigger == "schedule" and row["enabled"]:
+        try:
+            when = dt.datetime.fromisoformat(next_run.replace("Z", "+00:00"))
+            if when.utcoffset() is None:
+                raise ValueError
+        except (AttributeError, ValueError):
+            raise ValueError("an enabled schedule needs next_run with a UTC offset") from None
+    else:
+        next_run = None
+    return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
+
+
+def run(args, path, write_private, timezone):
+    """Selecting is atomic. Reading never schedules, pairs, posts, or verifies a host run."""
+    if args.operation == "select":
+        selected = {"channel": args.channel, "timezone": str(timezone(args)),
+                    "services": list(dict.fromkeys(args.services))}
+        write_private(path, selected)
+        return {"kind": "service_selection", "selection": selected}
+    try:
+        selected = preference(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        selected = None
+    jobs = None
+    if args.jobs:
+        raw = sys.stdin.read() if args.jobs == "-" else Path(args.jobs).read_text(encoding="utf-8")
+        rows = json.loads(raw)
+        if not isinstance(rows, list):
+            raise ValueError("host job listing must be a JSON array")
+        jobs = [host_job(row) for row in rows]
+    return {"kind": "service_status", "selection": selected, "host_jobs": jobs}
