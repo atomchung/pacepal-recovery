@@ -26,6 +26,14 @@ Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/bl
 2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date and can compare them with Garmin measurements once enough records accumulate.
 3. **Confirm my plan and service.** Choose recovery only, bring your existing plan, or ask for a draft based on your recent training, goals and available time. Review it before activation. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
 
+## What will I see with a plan?
+
+The morning recommendation brings today's session together with last night's recovery and yesterday's activity. For example, “You slept an hour less after yesterday's long run, so keep today's planned jog easy.” Your assistant uses the measurements Garmin actually recorded.
+
+After exercise, your assistant checks what you did, any feedback you shared, the morning's recovery context and what else you have planned. It uses those facts to write one useful sentence. If you lifted this morning and want to run tonight, it can suggest when to reassess how your legs feel. It gives a rest range only when the evidence supports one. Without a coach's message the card shows the workout record.
+
+A plan can include two different sports on the same day. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. A Bridge with per-activity support can accept separate cards for multiple workouts, but the watch has one daytime slot and may only display the last one. Your assistant checks the connected service's capability.
+
 ## Connect Garmin and read the first summary
 
 1. Sign in to Garmin Connect in your browser. Open Personal API Key, select Create Key, read and accept the terms, choose an expiry and copy the key when it appears. [Garmin key settings](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin support](https://support.garmin.com/en-US/?faq=HfTwLfw1Gn2A7WS1GdAMH8)

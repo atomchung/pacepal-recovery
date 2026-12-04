@@ -12,6 +12,7 @@ import json
 import pathlib
 import sys
 from typing import Any
+from zoneinfo import ZoneInfo
 
 MAX_HEADLINE = 18
 MAX_SUB = 26
@@ -403,6 +404,12 @@ def _validate_steps(steps: Any, prefix: str, errors: list[str]) -> None:
                         errors.append(f"{sp}.target.bpm must be between 90 and 220")
 
 
+def _valid_clock(value: Any) -> bool:
+    return (isinstance(value, str) and len(value) == 5 and value[2] == ":"
+            and value[:2].isascii() and value[:2].isdigit() and int(value[:2]) < 24
+            and value[3:].isascii() and value[3:].isdigit() and int(value[3:]) < 60)
+
+
 def validate_plan(plan: Any) -> dict[str, Any]:
     """Validate plan.json schema and training-safety guardrails deterministically."""
     errors: list[str] = []
@@ -455,6 +462,9 @@ def validate_plan(plan: Any) -> dict[str, Any]:
         title = sess.get("title")
         if not isinstance(title, str) or not title.strip() or not is_printable_watch_text(title.strip()):
             errors.append(f"{prefix}.title must be a non-empty printable UTF-8 BMP string")
+
+        if "start_time" in sess and not _valid_clock(sess["start_time"]):
+            errors.append(f"{prefix}.start_time must be a local HH:MM time")
 
         dur = sess.get("duration_min")
         if dur is not None and (not isinstance(dur, (int, float)) or isinstance(dur, bool) or not (0 < dur <= 480)):
@@ -641,13 +651,13 @@ def reconcile_plan(
     today: dt.date,
 ) -> dict[str, Any]:
     """Reconcile planned sessions in plan.json against actual Garmin Personal API activities."""
-    actual_by_date: dict[str, list[dict[str, Any]]] = {}
+    unmatched_by_date: dict[str, list[dict[str, Any]]] = {}
     for item in raw_activities:
         if not isinstance(item, dict):
             continue
         act = normalize_coach_activity(item)
         if act.get("date"):
-            actual_by_date.setdefault(act["date"], []).append(act)
+            unmatched_by_date.setdefault(act["date"], []).append(act)
 
     sessions = plan.get("sessions") if isinstance(plan, dict) else []
     planned_dates: set[str] = set()
@@ -656,6 +666,7 @@ def reconcile_plan(
         "planned_past_or_today": 0,
         "completed": 0,
         "completed_different_sport": 0,
+        "needs_review": 0,
         "missed": 0,
         "rest_honored": 0,
         "trained_on_rest": 0,
@@ -672,40 +683,33 @@ def reconcile_plan(
             continue
         planned_dates.add(date_str)
         sport = str(sess.get("sport") or "").strip().lower()
-        actuals = actual_by_date.get(date_str, [])
-        matched = [a for a in actuals if a["sport"] == sport]
-
+        available = unmatched_by_date.get(date_str, [])
+        matched = []
         if day > today:
             status = "upcoming"
-            counts["upcoming"] += 1
-        elif sport == "rest":
-            counts["planned_past_or_today"] += 1
-            if actuals:
-                status = "trained_on_rest"
-                counts["trained_on_rest"] += 1
-            elif day == today:
-                status = "pending_today"
-                counts["pending_today"] += 1
-            else:
-                status = "rest_honored"
-                counts["rest_honored"] += 1
+        elif sport == "rest" and available:
+            status = "trained_on_rest"
         else:
-            counts["planned_past_or_today"] += 1
-            if matched:
+            candidates = [act for act in available if session_matches_activity(sess, act)]
+            if len(candidates) == 1:
+                matched = candidates
+                available.remove(matched[0])
                 status = "completed"
-                counts["completed"] += 1
-            elif actuals:
-                status = "completed_different_sport"
-                counts["completed_different_sport"] += 1
+            elif candidates:
+                status = "needs_review"
             elif day == today:
                 status = "pending_today"
-                counts["pending_today"] += 1
+            elif sport == "rest":
+                status = "rest_honored"
             else:
                 status = "missed"
-                counts["missed"] += 1
+
+        counts[status] += 1
+        if day <= today:
+            counts["planned_past_or_today"] += 1
 
         planned_min = sess.get("duration_min")
-        actual_min = sum(int(a["minutes"] or 0) for a in (matched or actuals)) if (matched or actuals) else None
+        actual_min = matched[0]["minutes"] if matched else None
         dur_ratio = (
             round(actual_min / float(planned_min), 2)
             if (planned_min and actual_min is not None and float(planned_min) > 0)
@@ -722,7 +726,7 @@ def reconcile_plan(
             "actual_minutes": actual_min,
             "duration_ratio": dur_ratio,
             "status": status,
-            "matched_activities": matched or actuals,
+            "matched_activities": matched,
         })
 
     items.sort(key=lambda x: x["date"])
@@ -731,8 +735,8 @@ def reconcile_plan(
     unplanned: list[dict[str, Any]] = []
     if planned_dates:
         min_d, max_d = min(planned_dates), min(max(planned_dates), today.isoformat())
-        for d_str, acts in sorted(actual_by_date.items()):
-            if min_d <= d_str <= max_d and d_str not in planned_dates:
+        for d_str, acts in sorted(unmatched_by_date.items()):
+            if min_d <= d_str <= max_d and acts:
                 unplanned.append({"date": d_str, "activities": acts})
 
     return {
@@ -760,6 +764,8 @@ def find_today_sessions(plan: dict[str, Any] | None, target_date: str) -> list[d
 def pick_primary_session(sessions: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not sessions:
         return None
+    if all(_valid_clock(s.get("start_time")) for s in sessions):
+        return min(sessions, key=lambda s: s["start_time"])
     priority = {"quality": 3, "moderate": 2, "easy": 1, "rest": 0}
     return max(
         sessions,
@@ -770,67 +776,75 @@ def pick_primary_session(sessions: list[dict[str, Any]]) -> dict[str, Any] | Non
     )
 
 
+def session_matches_activity(session: dict[str, Any], activity: dict[str, Any]) -> bool:
+    """Match explicit Garmin types. A generic cross-training plan has no recorded modality."""
+    sport = str(session.get("sport") or "").strip().lower()
+    kind = _activity_type_key(activity)
+    if sport == "run":
+        return kind in _RUN_TYPES or kind == "run"
+    if sport == "strength":
+        return kind in ("strength", "strength_training", "functional_strength_training")
+    return False
+
+
 def find_activity_session(plan: dict[str, Any] | None, activity_facts: dict[str, Any]) -> dict[str, Any] | None:
-    """Match a recorded activity to its planned date and sport family."""
-    sport = sport_family(_activity_type_key(activity_facts["activity"]))
-    return next((
-        session for session in find_today_sessions(plan, activity_facts["date"])
-        if str(session.get("sport") or "").strip().lower() == sport
-    ), None)
+    actual = activity_facts["activity"]
+    matches = [s for s in find_today_sessions(plan, activity_facts["date"])
+               if session_matches_activity(s, actual)]
+    if len(matches) != 1:
+        return None
+    recorded = activity_facts.get("today_activities") or []
+    if sum(session_matches_activity(matches[0], item) for item in recorded) > 1:
+        return None
+    return matches[0]
 
 
-def _recovery_summary_prefix(facts: dict[str, Any], lang: str = "en") -> str:
+def recovery_summary_prefix(facts: dict[str, Any], lang: str = "en") -> str:
+    """Use the same measured recovery evidence whether or not the user has a plan."""
     lang = normalize_lang(lang)
-    hint = facts.get("hint") or {}
-    reasons = hint.get("reasons") or []
-    reason_signals = {r.get("signal") for r in reasons}
+    zh = lang in ("zht", "zhs")
+    signals = {r.get("signal") for r in (facts.get("hint") or {}).get("reasons", [])}
     hrv = facts.get("hrv") or {}
     rhr = facts.get("resting_hr") or {}
     sleep = facts.get("sleep") or {}
     resp = facts.get("respiration") or {}
-    debt = facts.get("sleep_debt_7d_minutes") or 0
-
-    hrv_below = "hrv_below_balanced_range" in reason_signals
-    rhr_elevated = "resting_hr_above_7d_avg" in reason_signals
-    resp_elevated = "respiration_above_7d_avg" in reason_signals
-
-    parts: list[str] = []
-    if lang == "zht":
-        if hrv.get("last_night") is not None:
-            parts.append(f"HRV {hrv['last_night']}偏低" if hrv_below else f"HRV {hrv['last_night']}")
-        if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-            parts.append(f"靜息心率 +{rhr['today'] - rhr['avg_7d']}")
-        if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-            parts.append(f"呼吸 +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
-        if sleep.get("minutes") is not None:
-            parts.append(f"睡{watch_duration(int(sleep['minutes']), lang)}")
-        if debt >= 120:
-            parts.append(f"7天欠睡{watch_duration(int(debt), lang)}")
-        return "、".join(parts)
-    if lang == "zhs":
-        if hrv.get("last_night") is not None:
-            parts.append(f"HRV {hrv['last_night']}偏低" if hrv_below else f"HRV {hrv['last_night']}")
-        if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-            parts.append(f"静息心率 +{rhr['today'] - rhr['avg_7d']}")
-        if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-            parts.append(f"呼吸 +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
-        if sleep.get("minutes") is not None:
-            parts.append(f"睡{watch_duration(int(sleep['minutes']), lang)}")
-        if debt >= 120:
-            parts.append(f"7天欠睡{watch_duration(int(debt), lang)}")
-        return "、".join(parts)
-
+    parts = []
     if hrv.get("last_night") is not None:
-        parts.append(f"HRV {hrv['last_night']} (low)" if hrv_below else f"HRV {hrv['last_night']}")
-    if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-        parts.append(f"RHR +{rhr['today'] - rhr['avg_7d']}")
-    if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-        parts.append(f"resp +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
+        low = "hrv_below_balanced_range" in signals
+        suffix = ("偏低" if zh else " (low)") if low else ""
+        parts.append(f"HRV {hrv['last_night']}{suffix}")
     if sleep.get("minutes") is not None:
-        parts.append(f"sleep {watch_duration(int(sleep['minutes']), lang)}")
+        prefix = "睡" if zh else "sleep "
+        parts.append(prefix + watch_duration(sleep["minutes"], lang))
+    if "resting_hr_above_7d_avg" in signals and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
+        label = {"zht": "靜息心率", "zhs": "静息心率"}.get(lang, "RHR")
+        parts.append(f"{label} +{rhr['today'] - rhr['avg_7d']}")
+    if "respiration_above_7d_avg" in signals and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
+        label = "呼吸" if zh else "resp"
+        parts.append(f"{label} +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
+    debt = facts.get("sleep_debt_7d_minutes") or 0
     if debt >= 120:
-        parts.append(f"7d debt {watch_duration(int(debt), lang)}")
-    return ", ".join(parts)
+        parts.append(("7天欠睡" if zh else "7d debt ") + watch_duration(debt, lang))
+    yesterday = facts.get("yesterday_workout_minutes")
+    if yesterday and facts.get("activities_complete", True):
+        parts.append({"zht": f"昨練{yesterday}分", "zhs": f"昨练{yesterday}分"}.get(lang, f"{yesterday}min workout yesterday"))
+    return ("、" if zh else ", ").join(parts)
+
+
+def morning_sentence(evidence: str, action: str, lang: str) -> str:
+    zh = lang in ("zht", "zhs")
+    delimiter = "、" if zh else ", "
+    connector = "，" if zh else ", "
+    ending = "。" if zh else "."
+    action = action.strip().rstrip("。.")
+    lead = "" if zh else "With "
+    kept = []
+    for reading in evidence.split(delimiter):
+        if reading and len(lead + delimiter.join(kept + [reading]) + connector + action + ending) <= MAX_DETAIL:
+            kept.append(reading)
+    if not kept:
+        return clean_watch_text(action[:1].upper() + action[1:] + ending, MAX_DETAIL)
+    return lead + delimiter.join(kept) + connector + action + ending
 
 
 def adapt_today_plan(
@@ -932,7 +946,7 @@ def adapt_today_plan(
         else:
             easy_swap = "25min light mobility or easy sets"
 
-    prefix = _recovery_summary_prefix(facts, lang=lang)
+    prefix = recovery_summary_prefix(facts, lang=lang)
     hrv_val = hrv.get("last_night")
 
     # 1. Planned rest day
@@ -940,15 +954,15 @@ def adapt_today_plan(
         if is_rest:
             if is_zht:
                 headline, sub = "休息補水", "休息日，身體偏累"
-                detail = clean_watch_text(f"{prefix}。今日排定休息日，補水早睡。" if prefix else "訊號偏低，今日排定休息日，補水早睡。", MAX_DETAIL)
+                detail = morning_sentence(prefix, "今天按計畫休息", lang)
                 n_sub, n_body = "今天休息補水", "今日排定休息日且恢復偏低，早點休息。"
             elif is_zhs:
                 headline, sub = "休息补水", "休息日，身体偏累"
-                detail = clean_watch_text(f"{prefix}。今日排定休息日，补水早睡。" if prefix else "信号偏低，今日排定休息日，补水早睡。", MAX_DETAIL)
+                detail = morning_sentence(prefix, "今天按计划休息", lang)
                 n_sub, n_body = "今天休息补水", "今日排定休息日且恢复偏低，早点休息。"
             else:
                 headline, sub = "REST & HYDRATE", "Rest day, body off"
-                detail = clean_watch_text(f"{prefix}. Rest day confirmed. Hydrate, rest early." if prefix else "Signals off. Rest day confirmed; hydrate early.", MAX_DETAIL)
+                detail = morning_sentence(prefix, "keep your planned rest day", lang)
                 n_sub, n_body = "Rest & hydrate today", "Planned rest day and recovery signals are off. Rest early."
             card = {
                 "for_date": for_date,
@@ -973,15 +987,15 @@ def adapt_today_plan(
         if is_zht:
             headline = "休息日"
             sub = f"HRV {hrv_val}，計畫休息日" if hrv_val is not None else "按計畫休息恢復"
-            detail = clean_watch_text(f"{prefix}。今日排定休息日，散步或伸展。" if prefix else "今日排定休息日，散步或輕鬆伸展。", MAX_DETAIL)
+            detail = morning_sentence(prefix, "今天按計畫休息", lang)
         elif is_zhs:
             headline = "休息日"
             sub = f"HRV {hrv_val}，计划休息日" if hrv_val is not None else "按计划休息恢复"
-            detail = clean_watch_text(f"{prefix}。今日排定休息日，散步或拉伸。" if prefix else "今日排定休息日，散步或轻松拉伸。", MAX_DETAIL)
+            detail = morning_sentence(prefix, "今天按计划休息", lang)
         else:
             headline = "REST DAY"
             sub = f"HRV {hrv_val}, planned rest" if hrv_val is not None else "Recovery on plan"
-            detail = clean_watch_text(f"{prefix}. Planned rest day. Walk or mobility." if prefix else "Planned rest day. Walk or light mobility.", MAX_DETAIL)
+            detail = morning_sentence(prefix, "keep your planned rest day", lang)
         card = {
             "for_date": for_date,
             "state": "easy",
@@ -1002,21 +1016,21 @@ def adapt_today_plan(
             headline = "停練休息"
             skip_plan = clean_watch_text(f"跳過{title}，多補水早睡", MAX_PLAN)
             sub = clean_watch_text(f"跳過{title}，狀態偏低", MAX_SUB)
-            detail = clean_watch_text(f"{prefix}。訊號偏低，跳過{title}早點休息。" if prefix else f"身體訊號偏低，今天先跳過{title}休息。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天跳過{title}，先休息", lang)
             n_sub = clean_watch_text(f"今天跳過{title}", 30)
             n_body = clean_watch_text(f"身體訊號偏低，先跳過{title}，多補水早睡。", MAX_NOTIFY_BODY)
         elif is_zhs:
             headline = "停练休息"
             skip_plan = clean_watch_text(f"跳过{title}，多补水早睡", MAX_PLAN)
             sub = clean_watch_text(f"跳过{title}，状态偏低", MAX_SUB)
-            detail = clean_watch_text(f"{prefix}。信号偏低，跳过{title}早点休息。" if prefix else f"身体信号偏低，今天先跳过{title}休息。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天跳过{title}，先休息", lang)
             n_sub = clean_watch_text(f"今天跳过{title}", 30)
             n_body = clean_watch_text(f"身体信号偏低，先跳过{title}，多补水早睡。", MAX_NOTIFY_BODY)
         else:
             headline = "SKIP & REST"
             skip_plan = clean_watch_text(f"Skip {title}. Hydrate & sleep early", MAX_PLAN)
             sub = clean_watch_text(f"Skip {title}, body off", MAX_SUB)
-            detail = clean_watch_text(f"{prefix}. Signals off; skip {title}, rest early." if prefix else f"Signals off today; skip {title} and rest early.", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"skip {title} and rest today", lang)
             n_sub = clean_watch_text(f"Skip {title} today", 30)
             n_body = clean_watch_text(f"Body signals off. Skip {title}, hydrate, rest early.", MAX_NOTIFY_BODY)
         card = {
@@ -1044,16 +1058,13 @@ def adapt_today_plan(
         if not is_caution:
             if is_zht:
                 sub = f"HRV {hrv_val}，綠燈開練" if hrv_val is not None else "綠燈，可按課表執行"
-                verdict_tail = "恢復良好，可按原課表執行。" if is_strong else "恢復穩定，照目標配速推進。"
-                detail = clean_watch_text(f"{prefix}。{verdict_tail}" if prefix else verdict_tail, MAX_DETAIL)
+                detail = morning_sentence(prefix, f"今天依原訂安排做{title}", lang)
             elif is_zhs:
                 sub = f"HRV {hrv_val}，绿灯开练" if hrv_val is not None else "绿灯，可按课表执行"
-                verdict_tail = "恢复良好，可按原课表执行。" if is_strong else "恢复稳定，照目标配速推进。"
-                detail = clean_watch_text(f"{prefix}。{verdict_tail}" if prefix else verdict_tail, MAX_DETAIL)
+                detail = morning_sentence(prefix, f"今天依原订安排做{title}", lang)
             else:
                 sub = f"HRV {hrv_val}, green light" if hrv_val is not None else "Green light today"
-                verdict_tail = "Green light for today's session." if is_strong else "Steady recovery; stick to target pace."
-                detail = clean_watch_text(f"{prefix}. {verdict_tail}" if prefix else verdict_tail, MAX_DETAIL)
+                detail = morning_sentence(prefix, f"follow your planned {title} session", lang)
             card = {
                 "for_date": for_date,
                 "state": "push",
@@ -1074,19 +1085,19 @@ def adapt_today_plan(
             reason_short = "昨練負荷高" if heavy_yesterday else ("睡眠債偏高" if debt >= 120 else "恢復偏低")
             sub = clean_watch_text(f"{reason_short}，跳過強度", MAX_SUB)
             swap_plan = clean_watch_text(f"{easy_swap}（改自{title}）", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}。今天把{title}改輕鬆。" if prefix else f"恢復偏低，把{title}改為輕鬆跑。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天把{title}改為{easy_swap}", lang)
         elif is_zhs:
             headline = "改轻松跑" if sport == "run" else "改轻松练"
             reason_short = "昨练负荷高" if heavy_yesterday else ("睡眠债偏高" if debt >= 120 else "恢复偏低")
             sub = clean_watch_text(f"{reason_short}，跳过强度", MAX_SUB)
             swap_plan = clean_watch_text(f"{easy_swap}（改自{title}）", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}。今天把{title}改轻松。" if prefix else f"恢复偏低，把{title}改为轻松跑。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天把{title}改为{easy_swap}", lang)
         else:
             headline = "SWAP TO EASY"
             reason_short = "heavy load" if heavy_yesterday else ("sleep debt" if debt >= 120 else "recovery low")
             sub = clean_watch_text(f"Ease off, {reason_short}", MAX_SUB)
             swap_plan = clean_watch_text(f"{easy_swap} (was {title})", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}. Swap {title} to easy today." if prefix else f"Recovery is down. Swap {title} to easy today.", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"replace {title} with {easy_swap}", lang)
         card = {
             "for_date": for_date,
             "state": "easy",
@@ -1107,17 +1118,17 @@ def adapt_today_plan(
             headline = "減量輕鬆練"
             sub = clean_watch_text(f"縮短{title}強度", MAX_SUB)
             trim_plan = clean_watch_text(f"減量：{easy_swap}", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}。把{title}縮短並放輕鬆。" if prefix else f"恢復偏低，把{title}縮短放輕鬆。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天把{title}改為{easy_swap}", lang)
         elif is_zhs:
             headline = "减量轻松练"
             sub = clean_watch_text(f"缩短{title}强度", MAX_SUB)
             trim_plan = clean_watch_text(f"减量：{easy_swap}", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}。把{title}缩短并放轻松。" if prefix else f"恢复偏低，把{title}缩短放轻松。", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"今天把{title}改为{easy_swap}", lang)
         else:
             headline = "KEEP IT SHORT"
             sub = clean_watch_text(f"Trim {title} today", MAX_SUB)
             trim_plan = clean_watch_text(f"Trim: {easy_swap}", MAX_PLAN)
-            detail = clean_watch_text(f"{prefix}. Keep {title} short and easy." if prefix else f"Recovery low. Keep {title} short and easy.", MAX_DETAIL)
+            detail = morning_sentence(prefix, f"replace {title} with {easy_swap}", lang)
         card = {
             "for_date": for_date,
             "state": "easy",
@@ -1136,20 +1147,18 @@ def adapt_today_plan(
     tone = "good" if level == "green" else "easy"
     if is_zht:
         sub = f"HRV {hrv_val}，按課表執行" if hrv_val is not None else ("狀態正常，按課表練" if level == "green" else "保持穩定輕鬆")
-        tail = "按原課表執行，控制好強度。" if intensity == "easy" else "狀態適合訓練，依原訂負荷進行。"
-        detail = clean_watch_text(f"{prefix}。{tail}" if prefix else tail, MAX_DETAIL)
+        detail = morning_sentence(prefix, f"今天依原訂安排做{title}", lang)
     elif is_zhs:
         sub = f"HRV {hrv_val}，按课表执行" if hrv_val is not None else ("状态正常，按课表练" if level == "green" else "保持稳定轻松")
-        tail = "按原课表执行，控制好强度。" if intensity == "easy" else "状态适合训练，依原订负荷进行。"
-        detail = clean_watch_text(f"{prefix}。{tail}" if prefix else tail, MAX_DETAIL)
+        detail = morning_sentence(prefix, f"今天依原订安排做{title}", lang)
     else:
         sub = (
             f"HRV {hrv_val}, on plan"
             if hrv_val is not None
             else ("Good to train today" if level == "green" else "Keep effort steady")
         )
-        tail = "On plan today. Keep effort controlled." if intensity == "easy" else "Good to train; stick to planned load."
-        detail = clean_watch_text(f"{prefix}. {tail}" if prefix else tail, MAX_DETAIL)
+
+        detail = morning_sentence(prefix, f"follow your planned {title} session", lang)
     card = {
         "for_date": for_date,
         "state": state,
@@ -1170,6 +1179,7 @@ def build_planned_activity_card(
     plan: dict[str, Any] | None,
     *,
     lang: str = "en",
+    morning_card: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Enhance the post-workout card when the recorded sport matches a planned session."""
     lang = normalize_lang(lang)
@@ -1184,60 +1194,68 @@ def build_planned_activity_card(
     planned_min = primary.get("duration_min")
     heavy = (mins is not None and mins >= 60) or (load is not None and load >= 120)
 
+    title = clean_watch_text(primary.get("title"), 28)
+    sport = sport_family(_activity_type_key(act))
     if lang in ("zht", "zhs"):
-        title = clean_watch_text(primary.get("title") or ("訓練" if lang == "zht" else "训练"), 14, uppercase=True)
-        headline = clean_watch_text(f"{title} 完成", MAX_HEADLINE, uppercase=True)
-        if mins is not None and planned_min:
-            sub = clean_watch_text(
-                f"{mins}分／原訂{int(round(float(planned_min)))}分"
-                if lang == "zht"
-                else f"{mins}分/原订{int(round(float(planned_min)))}分",
-                MAX_SUB,
-            )
-        elif mins is not None:
-            sub = clean_watch_text(f"已完成 {mins}分課表" if lang == "zht" else f"已完成 {mins}分课表", MAX_SUB)
-        else:
-            sub = "今日課表已完成" if lang == "zht" else "今日课表已完成"
-        sport_zh = (
-            {"run": "跑步", "strength": "肌力", "cross": "交叉", "other": "訓練"}
-            if lang == "zht"
-            else {"run": "跑步", "strength": "力量", "cross": "交叉", "other": "训练"}
-        )[sport_family(act.get("type") or "")]
-        parts = [f"{mins}分{sport_zh}" if mins is not None else ("已記錄訓練" if lang == "zht" else "已记录训练")]
+        label = {"run": "跑步", "strength": "肌力" if lang == "zht" else "力量"}[sport]
+        headline = label + ("已記錄" if lang == "zht" else "已记录")
+        planned = "原訂" if lang == "zht" else "原订"
+        sub = f"{planned}{title}"
+        if mins is not None:
+            sub = f"{mins}分／{planned}{planned_min}分" if planned_min else f"{label}{mins}分"
+        parts = [f"{mins}分{label}" if mins is not None else headline]
         if avg_hr is not None:
             parts.append(f"均心率 {round(avg_hr)}")
         if load is not None:
-            parts.append(f"負荷 {round(load)}" if lang == "zht" else f"负荷 {round(load)}")
-        if lang == "zht":
-            suffix = "記得補水補給，好好恢復。" if heavy else "記得補水補給。"
-        else:
-            suffix = "记得补水补给，好好恢复。" if heavy else "记得补水补给。"
-        detail = clean_watch_text(f"{'、'.join(parts)}。{suffix}", MAX_DETAIL)
+            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(round(load)))
+        detail = "、".join(parts) + f"。{planned}：{title}。"
     else:
-        title = clean_watch_text(primary.get("title") or "WORKOUT", 13, uppercase=True)
-        headline = clean_watch_text(f"{title} DONE", MAX_HEADLINE, uppercase=True)
-        if mins is not None and planned_min:
-            sub = clean_watch_text(f"{mins}min vs {int(round(float(planned_min)))}min plan", MAX_SUB)
-        elif mins is not None:
-            sub = clean_watch_text(f"{mins}min logged on plan", MAX_SUB)
-        else:
-            sub = "Planned session done"
-        parts = [f"{mins}min {sport_family(act.get('type') or '')}" if mins is not None else "Workout logged"]
+        headline = sport.upper() + " LOGGED"
+        sub = f"Plan: {title}"
+        if mins is not None:
+            sub = f"{mins}min vs {planned_min}min plan" if planned_min else f"{mins}min logged"
+        parts = [f"{mins}min {sport}" if mins is not None else f"{sport.capitalize()} logged"]
         if avg_hr is not None:
             parts.append(f"avg HR {round(avg_hr)}")
         if load is not None:
             parts.append(f"load {round(load)}")
-        suffix = "Hydrate, refuel, recover." if heavy else "Hydrate and refuel."
-        detail = clean_watch_text(f"{', '.join(parts)}. {suffix}", MAX_DETAIL)
+        detail = ", ".join(parts) + f". Planned: {title}."
 
-    return {
+    card = {
         "for_date": for_date,
         "state": "payoff",
         "tone": "easy" if heavy else "good",
         "headline": headline,
-        "sub": sub,
-        "detail": detail,
+        "sub": clean_watch_text(sub, MAX_SUB),
+        "detail": clean_watch_text(detail, MAX_DETAIL),
         "decay": "seen",
         "show_in_min": 0,
         "expires_in_min": 180,
     }
+    # Only identify a remaining session against a complete snapshot of today's activities.
+    recorded = activity_facts.get("today_activities") or []
+    sessions = find_today_sessions(plan, for_date)
+    if (not activity_facts.get("activities_complete") or not recorded or len(sessions) != 2
+            or not morning_card or morning_card.get("for_date") != for_date
+            or morning_card.get("state") not in ("easy", "push")
+            or morning_card.get("tone") not in ("good", "easy", "caution")):
+        return card
+    other = next((s for s in sessions if s is not primary), None)
+    if (not other or other.get("sport") not in ("strength", "run")
+            or not all(session_matches_activity(primary, item) for item in recorded)):
+        return card
+    start = other.get("start_time")
+    if start is not None:
+        checked = activity_facts.get("checked_at")
+        if not _valid_clock(start) or not _valid_clock(checked) or start <= checked:
+            return card
+        local_start = dt.datetime.fromisoformat(f"{for_date}T{start}")
+        card["next_plan_until"] = int(local_start.replace(tzinfo=ZoneInfo(activity_facts["timezone"])).timestamp())
+    labels = ({"zht": "下一堂（原訂）", "zhs": "下一堂（原订）", "en": "Next planned: "} if start else
+              {"zht": "今日另排：", "zhs": "今日另排：", "en": "Also planned: "})
+    note = {"zht": "，強度依晨間建議", "zhs": "，强度依晨间建议", "en": " (follow morning advice)"}
+    prefix = labels[lang] + (start + " " if start else "")
+    suffix = note[lang] if morning_card["state"] == "easy" else ""
+    title = clean_watch_text(other.get("title"), MAX_PLAN - len(prefix) - len(suffix))
+    card["plan"] = prefix + title + suffix
+    return card

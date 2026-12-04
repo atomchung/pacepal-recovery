@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import closing
 import datetime as dt
 import hashlib
+import hmac
 import json
 import math
 import os
 import pathlib
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -655,24 +658,86 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
 
 # ---------- post-workout activity ----------
 
-def activity(garmin, tz, now, state, force):
+def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None):
+    """Return one undelivered activity and dated evidence for the rest of today's plan."""
     today = now.date().isoformat()
-    if not force and state.get("activity") == today:
-        raise Outcome(EXIT_DONE, "already_sent", f"activity brief for {today} was already printed")
-    fn = getattr(garmin, "activities", None)
-    if not callable(fn):
-        raise Outcome(EXIT_LATER, "later", "Garmin client does not provide activities")
-    raw_items = activities_list(fn(today, today, start=0, limit=ACTIVITY_PAGE_LIMIT))
-    today_items = [
-        item for item in raw_items
-        if (activity_local_date(item) is None or activity_local_date(item) == today)
-    ]
-    if not today_items:
-        raise Outcome(EXIT_LATER, "later", "no completed activity synced for today yet")
-    today_items.sort(key=lambda item: str(item.get("startTimeLocal") or ""), reverse=True)
-    latest = normalize_activity(today_items[0], include_meta=True)
-    return {"kind": "activity", "status": "ready", "date": today, "timezone": str(tz),
-            "activity": latest, "requests": garmin.requests}
+    rows, complete = fetch_activities_range(garmin, today, today)
+    records = []
+    known_ids = set()
+    for row in rows:
+        item = normalize_activity(row, include_meta=True)
+        try:
+            start = dt.datetime.fromisoformat(item["start_local"])
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=tz)
+        except (TypeError, ValueError):
+            complete = False
+            continue
+        if start > now or start.astimezone(tz).date() != now.date():
+            continue
+        if not str(item["id"] or "").isdigit():
+            complete = False
+            continue
+        identity = str(item["id"])
+        if identity not in known_ids:
+            records.append((start, item))
+            known_ids.add(identity)
+    records.sort(key=lambda record: (record[0], str(record[1]["id"])))
+    if not records:
+        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet")
+    pending = [item for start, item in records
+               if key_for_id(item["id"]) not in delivered and
+               (legacy_before is None or start.timestamp() + (item["minutes"] or 0) * 60 > legacy_before)]
+    if requested_id is not None:
+        selected = next((item for _, item in records if str(item["id"]) == requested_id), None)
+        if selected is None:
+            raise Outcome(EXIT_LATER, "later", "the requested activity is not available for this local date")
+        if selected not in pending:
+            raise Outcome(EXIT_DONE, "already_sent", "the requested activity was already processed")
+        pending = [selected] + [item for item in pending if item is not selected]
+    if latest:
+        pending = [pending[0] if requested_id is not None else records[-1][1]]
+    if not pending:
+        raise Outcome(EXIT_DONE, "already_sent", f"all identified activities for {today} were already processed")
+    return {"kind": "activity", "status": "ready", "date": today, "timezone": str(tz), "checked_at": hhmm(now),
+            "activity": pending[0], "remaining_activities": len(pending) - 1, "activities_complete": complete,
+            "today_activities": [{k: item[k] for k in ("id", "type", "start_local", "minutes")} for _, item in records],
+            "requests": garmin.requests}
+
+
+def local_activity(args, garmin, tz, now):
+    """Keep local activity receipts separate from the morning and bedtime markers."""
+    plan = load_optional_plan(args)
+    root = state_dir()
+    path = root / "activities.sqlite3"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    today = now.date().isoformat()
+    with closing(sqlite3.connect(path, timeout=60)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS receipts (day TEXT, id TEXT, PRIMARY KEY(day, id))")
+        db.execute("DELETE FROM receipts WHERE day <> ?", (today,))
+        delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
+        # Date-only markers from older clients have no ID. Preserve their last known delivery time.
+        marker = root / "sent.json"
+        legacy_before = None
+        for receipt in delivered:
+            if receipt.startswith("before:"):
+                legacy_before = float(receipt[7:])
+                break
+        if legacy_before is None and (read_json(marker) or {}).get("activity") == today:
+            legacy_before = marker.stat().st_mtime
+            db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, f"before:{legacy_before}"))
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
+        facts = activity(garmin, tz, now, delivered, latest=args.force, legacy_before=legacy_before)
+        if plan is not None:
+            session = coach.find_activity_session(plan, facts)
+            if session is not None:
+                facts["planned_session"] = session
+        db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, str(facts["activity"]["id"])))
+    return facts
 
 
 # ---------- Wrist Bridge client & rule cards ----------
@@ -990,9 +1055,7 @@ def build_morning_card(facts, *, lang="en"):
     reasons = hint.get("reasons") or []
     reason_signals = {r["signal"] for r in reasons}
     hrv = facts.get("hrv") or {}
-    rhr = facts.get("resting_hr") or {}
     sleep = facts.get("sleep") or {}
-    resp = facts.get("respiration") or {}
     debt = facts.get("sleep_debt_7d_minutes") or 0
     y_mins = facts.get("yesterday_workout_minutes")
     y_acts = facts.get("yesterday_activities") or []
@@ -1015,49 +1078,7 @@ def build_morning_card(facts, *, lang="en"):
     else:
         hrv_upper_half = hrv.get("status") == "BALANCED"
 
-    parts = []
-    if is_zht:
-        if hrv.get("last_night") is not None:
-            parts.append(f"HRV {hrv['last_night']}偏低" if hrv_below else f"HRV {hrv['last_night']}")
-        if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-            parts.append(f"靜息心率 +{rhr['today'] - rhr['avg_7d']}")
-        if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-            parts.append(f"呼吸 +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
-        if sleep.get("minutes") is not None:
-            parts.append(f"睡{coach.watch_duration(sleep['minutes'], lang)}")
-        if debt >= 120:
-            parts.append(f"7天欠睡{coach.watch_duration(debt, lang)}")
-        elif heavy_yesterday and y_mins:
-            parts.append(f"昨練{y_mins}分")
-        summary_prefix = "、".join(parts)
-    elif is_zhs:
-        if hrv.get("last_night") is not None:
-            parts.append(f"HRV {hrv['last_night']}偏低" if hrv_below else f"HRV {hrv['last_night']}")
-        if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-            parts.append(f"静息心率 +{rhr['today'] - rhr['avg_7d']}")
-        if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-            parts.append(f"呼吸 +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
-        if sleep.get("minutes") is not None:
-            parts.append(f"睡{coach.watch_duration(sleep['minutes'], lang)}")
-        if debt >= 120:
-            parts.append(f"7天欠睡{coach.watch_duration(debt, lang)}")
-        elif heavy_yesterday and y_mins:
-            parts.append(f"昨练{y_mins}分")
-        summary_prefix = "、".join(parts)
-    else:
-        if hrv.get("last_night") is not None:
-            parts.append(f"HRV {hrv['last_night']} (low)" if hrv_below else f"HRV {hrv['last_night']}")
-        if rhr_elevated and rhr.get("today") is not None and rhr.get("avg_7d") is not None:
-            parts.append(f"RHR +{rhr['today'] - rhr['avg_7d']}")
-        if resp_elevated and resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
-            parts.append(f"resp +{round(resp['last_night'] - resp['avg_prev_7'], 1)}")
-        if sleep.get("minutes") is not None:
-            parts.append(f"sleep {coach.watch_duration(sleep['minutes'], lang)}")
-        if debt >= 120:
-            parts.append(f"7d debt {coach.watch_duration(debt, lang)}")
-        elif heavy_yesterday and y_mins:
-            parts.append(f"{y_mins}min workout yesterday")
-        summary_prefix = ", ".join(parts)
+    summary_prefix = coach.recovery_summary_prefix(facts, lang)
 
     is_rest = (
         (hrv_below and (rhr_elevated or resp_elevated or sleep_red))
@@ -1066,15 +1087,15 @@ def build_morning_card(facts, *, lang="en"):
     if is_rest:
         if is_zht:
             headline, sub = "休息補水", "身體訊號偏低"
-            detail = f"{summary_prefix}。今天放輕鬆，多補水早休息。" if summary_prefix else "今天身體訊號偏低，放輕鬆多補水早睡。"
+            detail = coach.morning_sentence(summary_prefix, "今天放輕鬆，多補水早休息。", lang)
             n_sub, n_body = "今天休息補水", "身體訊號偏低，今天放輕鬆早點休息。"
         elif is_zhs:
             headline, sub = "休息补水", "身体信号偏低"
-            detail = f"{summary_prefix}。今天放轻松，多补水早休息。" if summary_prefix else "今天身体信号偏低，放轻松多补水早睡。"
+            detail = coach.morning_sentence(summary_prefix, "今天放轻松，多补水早休息。", lang)
             n_sub, n_body = "今天休息补水", "身体信号偏低，今天放轻松早点休息。"
         else:
             headline, sub = "REST & HYDRATE", "Body feels off today"
-            detail = f"{summary_prefix}. Go light, hydrate, rest early." if summary_prefix else "Signals off today. Go light, hydrate, rest early."
+            detail = coach.morning_sentence(summary_prefix, "keep today light and rest early.", lang)
             n_sub, n_body = "Rest & hydrate today", "Signals off today. Go light and rest early."
         return {
             "for_date": for_date,
@@ -1106,7 +1127,7 @@ def build_morning_card(facts, *, lang="en"):
                 sub = "今天以輕鬆恢復為主"
             else:
                 sub = "先保留體力"
-            detail = f"{summary_prefix}。今天放輕鬆，專心恢復。" if summary_prefix else "今天放輕鬆，保留體力恢復。"
+            detail = coach.morning_sentence(summary_prefix, "今天放輕鬆，專心恢復。", lang)
         elif is_zhs:
             headline = "今天放轻松"
             if heavy_yesterday:
@@ -1117,7 +1138,7 @@ def build_morning_card(facts, *, lang="en"):
                 sub = "今天以轻松恢复为主"
             else:
                 sub = "先保留体力"
-            detail = f"{summary_prefix}。今天放轻松，专心恢复。" if summary_prefix else "今天放轻松，保留体力恢复。"
+            detail = coach.morning_sentence(summary_prefix, "今天放轻松，专心恢复。", lang)
         else:
             headline = "GO LIGHT TODAY"
             if heavy_yesterday:
@@ -1128,7 +1149,7 @@ def build_morning_card(facts, *, lang="en"):
                 sub = "Take it easy today"
             else:
                 sub = "Save fuel for later"
-            detail = f"{summary_prefix}. Keep effort easy and recover." if summary_prefix else "Keep effort easy today and save fuel."
+            detail = coach.morning_sentence(summary_prefix, "keep effort easy and recover.", lang)
         return {
             "for_date": for_date,
             "state": "easy",
@@ -1144,13 +1165,13 @@ def build_morning_card(facts, *, lang="en"):
     if level == "green" and hrv_upper_half and sleep_near_need and debt < 120 and not heavy_yesterday:
         if is_zht:
             headline, sub = "今天適合推進", "恢復狀態極佳"
-            detail = f"{summary_prefix}。恢復充分，適合安排品質課表。" if summary_prefix else "恢復充分且睡眠債低，適合推進品質課表。"
+            detail = coach.morning_sentence(summary_prefix, "今天恢復良好，可按平常強度活動。", lang)
         elif is_zhs:
             headline, sub = "今天适合推进", "恢复状态极佳"
-            detail = f"{summary_prefix}。恢复充分，适合安排质量课表。" if summary_prefix else "恢复充分且睡眠债低，适合推进质量课表。"
+            detail = coach.morning_sentence(summary_prefix, "今天恢复良好，可按平常强度活动。", lang)
         else:
             headline, sub = "GOOD DAY TO PUSH", "Fully recharged"
-            detail = f"{summary_prefix}. Strong recovery. Go for quality work." if summary_prefix else "Strong recovery and low sleep debt. Go for quality work."
+            detail = coach.morning_sentence(summary_prefix, "you can take on quality work today.", lang)
         return {
             "for_date": for_date,
             "state": "push",
@@ -1165,13 +1186,13 @@ def build_morning_card(facts, *, lang="en"):
 
     if is_zht:
         headline, sub = "今天放輕鬆", "先保留體力"
-        detail = f"{summary_prefix}。保持穩定節奏，保留體力。" if summary_prefix else "保持穩定節奏，保留體力。"
+        detail = coach.morning_sentence(summary_prefix, "保持穩定節奏，保留體力。", lang)
     elif is_zhs:
         headline, sub = "今天放轻松", "先保留体力"
-        detail = f"{summary_prefix}。保持稳定节奏，保留体力。" if summary_prefix else "保持稳定节奏，保留体力。"
+        detail = coach.morning_sentence(summary_prefix, "保持稳定节奏，保留体力。", lang)
     else:
         headline, sub = "GO LIGHT TODAY", "Save fuel for later"
-        detail = f"{summary_prefix}. Keep effort steady and save fuel." if summary_prefix else "Keep effort steady today and save fuel."
+        detail = coach.morning_sentence(summary_prefix, "keep effort steady and save fuel.", lang)
     return {
         "for_date": for_date,
         "state": "easy",
@@ -1332,37 +1353,34 @@ def build_activity_card(facts, *, lang="en"):
 
     if lang == "zht":
         label = _ACTIVITY_LABELS_ZHT.get(raw_type) or "訓練"
-        headline = "好好恢復" if heavy else "訓練完成"
+        headline = "訓練完成"
         sub = ascii_clean(f"已記錄 {mins}分{label}" if mins is not None else f"已完成{label}", MAX_SUB)
         parts = [f"{mins}分{label}" if mins is not None else label]
         if avg_hr is not None:
             parts.append(f"均心率 {round(avg_hr)}")
         if load is not None:
             parts.append(f"負荷 {round(load)}")
-        suffix = "補水補給，保持輕鬆。" if heavy else "記得補水補給。"
-        detail = ascii_clean(f"{'、'.join(parts)}。{suffix}", MAX_DETAIL)
+        detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
     elif lang == "zhs":
         label = _ACTIVITY_LABELS_ZHS.get(raw_type) or "训练"
-        headline = "好好恢复" if heavy else "训练完成"
+        headline = "训练完成"
         sub = ascii_clean(f"已记录 {mins}分{label}" if mins is not None else f"已完成{label}", MAX_SUB)
         parts = [f"{mins}分{label}" if mins is not None else label]
         if avg_hr is not None:
             parts.append(f"均心率 {round(avg_hr)}")
         if load is not None:
             parts.append(f"负荷 {round(load)}")
-        suffix = "补水补给，保持轻松。" if heavy else "记得补水补给。"
-        detail = ascii_clean(f"{'、'.join(parts)}。{suffix}", MAX_DETAIL)
+        detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
     else:
         label = _ACTIVITY_LABELS.get(raw_type) or ascii_clean(raw_type.replace("_", " "), 12) or "workout"
-        headline = "RECOVER WELL" if heavy else "WORKOUT DONE"
+        headline = "WORKOUT DONE"
         sub = ascii_clean(f"{mins}min {label} logged" if mins is not None else f"{label.capitalize()} logged", MAX_SUB)
         parts = [f"{mins}min {label}" if mins is not None else label]
         if avg_hr is not None:
             parts.append(f"avg HR {round(avg_hr)}")
         if load is not None:
             parts.append(f"load {round(load)}")
-        suffix = "Hydrate, refuel, stay light." if heavy else "Hydrate and refuel."
-        detail = ascii_clean(f"{', '.join(parts)}. {suffix}", MAX_DETAIL)
+        detail = ascii_clean(f"{', '.join(parts)}.", MAX_DETAIL)
     return {
         "for_date": for_date,
         "state": "payoff",
@@ -1484,6 +1502,10 @@ def parse_args(argv):
             cmd.add_argument("--post", action="store_true", help="stateless cloud mode: post rule card or check-in to Wrist Bridge")
         if name in ("morning", "activity"):
             cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
+    activity_cmd = sub.choices["activity"]
+    activity_cmd.add_argument("--preview", action="store_true", help="with --post, inspect an unposted activity without sending a card")
+    activity_cmd.add_argument("--activity-id", help="select this Garmin activity for the local date")
+    activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="after this local time, report not_synced (default 11:00)")
@@ -1599,9 +1621,10 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
 
     status_data = None
     has_explicit_lang = bool((getattr(args, "lang", None) or "").strip() or os.environ.get("GARMIN_BRIEF_LANG", "").strip())
-    if not args.force or not has_explicit_lang:
+    if args.command == "activity" or not args.force or not has_explicit_lang:
         status_data = bridge.status() or {}
-    if not args.force:
+    per_activity = args.command == "activity" and isinstance(status_data.get("activity_receipts"), list)
+    if not args.force and not per_activity:
         done, reason = bridge_slot_done(status_data, slot, target_date)
         if done:
             raise Outcome(EXIT_DONE, "already_sent", reason)
@@ -1695,26 +1718,56 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         return facts
 
     plan = load_optional_plan(args)
+    receipts = (status_data or {}).get("activity_receipts", [])
+    delivered = {r["delivery_key"] for r in receipts if r["for_date"] == target_date}
+    legacy_before = ((status_data or {}).get("activity_legacy_before") or {}).get(target_date)
+
+    def key_for_id(activity_id):
+        return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
     try:
-        facts = activity(garmin, tz, now, {}, force=True)
+        facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
+                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
     except Outcome as outcome:
-        if outcome.code == EXIT_LATER:
+        if outcome.code == EXIT_LATER and not args.preview and args.activity_id is None:
             bridge.check_in("day", target_date, "not_synced", outcome.reason)
         raise
     card = (
-        coach.build_planned_activity_card(facts, plan, lang=card_lang) if plan is not None else None
+        coach.build_planned_activity_card(facts, plan, lang=card_lang,
+                                          morning_card=_extract_slot_card(status_data, "morning"))
+        if plan is not None else None
     ) or build_activity_card(facts, lang=card_lang)
     if plan is not None:
         primary = coach.find_activity_session(plan, facts)
         if primary is not None:
             facts["planned_session"] = primary
-    resp = bridge.put_card("day", card)
+    if args.coach_detail is not None:
+        card["detail"] = args.coach_detail.strip()
+    if not per_activity:
+        card.pop("plan", None)  # Older Bridges forward this as a morning plan on older watches.
+        card.pop("next_plan_until", None)
+    if args.preview:
+        morning_context = _extract_slot_card(status_data, "morning")
+        facts["morning_context"] = None
+        if morning_context and morning_context.get("for_date") == target_date:
+            facts["morning_context"] = {k: morning_context[k] for k in ("state", "tone", "detail", "plan")
+                                        if morning_context.get(k) is not None}
+        facts["status"] = "preview"
+        facts["bridge"] = {"action": "preview", "per_activity": per_activity, "card_lang": card_lang, "card": card}
+        return facts
+    payload = {**card, "activity_key": key_for_id(facts["activity"]["id"])} if per_activity else card
+    resp = bridge.put_card("day", payload)
+    if per_activity and (type(extract_ver(resp)) is not int or extract_ver(resp) < 1):
+        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm this activity card")
+    if per_activity and isinstance(resp, dict) and resp.get("duplicate") is True:
+        raise Outcome(EXIT_DONE, "already_sent", "the Bridge already accepted this activity")
     facts["bridge"] = {
         "action": "set_card",
         "slot": "day",
         "for_date": target_date,
         "state": card["state"],
         "ver": extract_ver(resp),
+        "per_activity": per_activity,
         "card_lang": card_lang,
         "card": card,
     }
@@ -2173,7 +2226,18 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             })
         return result
 
-    if getattr(args, "preview", False):
+    if args.command == "activity" and (args.preview or args.activity_id is not None or args.coach_detail is not None):
+        if not args.post or args.force or args.text:
+            raise Outcome(EXIT_CONFIG, "error", "activity review requires --post without --force or --text")
+        if args.activity_id is not None and not re.fullmatch(r"[1-9][0-9]*", args.activity_id):
+            raise Outcome(EXIT_CONFIG, "error", "--activity-id must be a positive Garmin activity ID")
+        if args.coach_detail is not None:
+            detail = args.coach_detail.strip()
+            if args.preview or not args.activity_id:
+                raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires --activity-id and a final post")
+            if not detail or len(detail) > MAX_DETAIL or not coach.is_printable_watch_text(args.coach_detail):
+                raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires 1–120 printable BMP characters")
+    if args.command == "morning" and args.preview:
         if args.post or args.hold or args.force or args.plan:
             raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold, --force or --plan")
         return morning_preview(make_garmin(args, garmin_factory), tz, now)
@@ -2183,6 +2247,11 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         return run_post(args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
 
     garmin = make_garmin(args, garmin_factory)
+    if args.command == "activity":
+        try:
+            return local_activity(args, garmin, tz, now)
+        except (sqlite3.Error, OSError):
+            raise Outcome(EXIT_CONFIG, "error", "cannot access private activity receipts; check the state directory") from None
     marker = state_dir() / "sent.json"
     state = read_json(marker) or {}
     if args.command == "morning":
@@ -2197,14 +2266,6 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     elif args.command == "bedtime":
         facts = bedtime(garmin, tz, now, args.wake, args.buffer, args.lead, state, args.force)
         state["bedtime"] = facts["night_of"]
-    else:
-        plan = load_optional_plan(args)
-        facts = activity(garmin, tz, now, state, args.force)
-        if plan is not None:
-            primary = coach.find_activity_session(plan, facts)
-            if primary is not None:
-                facts["planned_session"] = primary
-        state["activity"] = facts["date"]
     write_private(marker, state)
     return facts
 

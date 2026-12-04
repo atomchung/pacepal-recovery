@@ -261,11 +261,60 @@ class CoachCoreTests(unittest.TestCase):
         lift = dict(plan["sessions"][1], date=date)
         plan["sessions"].append(lift)
         facts = {"date": date, "activity": {"type": "strength_training", "minutes": 40}}
-        for lang, expected in (("en", "UPPER LIFT DONE"), ("zht", "UPPER LIFT 完成"), ("zhs", "UPPER LIFT 完成")):
+        for lang, expected in (("en", "STRENGTH LOGGED"), ("zht", "肌力已記錄"), ("zhs", "力量已记录")):
             with self.subTest(lang=lang):
                 card = coach.build_planned_activity_card(facts, plan, lang=lang)
                 self.assertEqual(card["headline"], expected)
                 assert_card_matches_contract(self, card)
+
+    def test_morning_recovery_evidence_is_shared_with_optional_plan(self):
+        facts = make_morning_facts(debt=125, y_mins=62)
+        for lang, yesterday in (("zht", "昨練62分"), ("zhs", "昨练62分"), ("en", "62min workout yesterday")):
+            with self.subTest(lang=lang):
+                _, planned = coach.adapt_today_plan(make_sample_plan(), facts, lang=lang)
+                recovery_only = brief.build_morning_card(facts, lang=lang)
+                prefix = coach.recovery_summary_prefix(facts, lang)
+                self.assertIn(yesterday, prefix)
+                self.assertIn("HRV 80", prefix)
+                self.assertIn(prefix, planned["detail"])
+                self.assertIn(prefix, recovery_only["detail"])
+                self.assertTrue(planned["plan"])
+                self.assertNotIn("plan", recovery_only)
+                assert_card_matches_contract(self, planned)
+
+    def test_next_plan_requires_complete_unambiguous_activity_evidence(self):
+        date = "2026-12-02"
+        plan = make_sample_plan()
+        lift = dict(plan["sessions"][1], date=date)
+        plan["sessions"].append(lift)
+        first = {"type": "strength_training", "minutes": 22, "id": 10}
+        second = {"type": "running", "minutes": 43, "id": 11}
+        facts = {"date": date, "activity": first, "activities_complete": True, "today_activities": [first]}
+        morning = {"state": "easy", "tone": "caution", "for_date": date}
+        card = coach.build_planned_activity_card(facts, plan, lang="zht", morning_card=morning)
+        self.assertIn("今日另排", card["plan"])
+        self.assertIn("強度依晨間建議", card["plan"])
+        self.assertIn("22分肌力", card["detail"])
+        self.assertIn("原訂：", card["detail"])
+        self.assertNotIn("完成", card["headline"])
+        for snapshot in (dict(facts, activities_complete=False), dict(facts, today_activities=[first, second])):
+            self.assertNotIn("plan", coach.build_planned_activity_card(snapshot, plan, morning_card=morning))
+        self.assertIsNone(coach.build_planned_activity_card(dict(facts, today_activities=[first, dict(first, id=12)]), plan))
+        self.assertIsNone(coach.build_planned_activity_card(dict(facts, activity={"type": "indoor_cardio"}), plan))
+
+        self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan, morning_card=dict(morning, state="rest")))
+        self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan))
+        run = next(s for s in plan["sessions"] if s["date"] == date and s["sport"] == "run")
+        run["start_time"] = "19:00"
+        lift["start_time"] = "08:00"
+        self.assertIs(coach.pick_primary_session([run, lift]), lift)
+        timed = dict(facts, checked_at="18:30", timezone="Asia/Taipei")
+        card = coach.build_planned_activity_card(timed, plan, lang="zht", morning_card=morning)
+        self.assertIn("下一堂（原訂）19:00", card["plan"])
+        self.assertEqual(card["next_plan_until"], int(dt.datetime.fromisoformat(date + "T19:00:00+08:00").timestamp()))
+        self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, morning_card=morning))
+        run["start_time"] = "7pm"
+        self.assertFalse(coach.validate_plan(plan)["valid"])
 
     def test_summarize_training_history_28d_buckets(self):
         acts = [
@@ -413,7 +462,7 @@ class CoachCoreTests(unittest.TestCase):
         }
         act_card_zht = coach.build_planned_activity_card(act_facts, plan, lang="zht")
         self.assertEqual(act_card_zht["state"], "payoff")
-        self.assertIn("完成", act_card_zht["headline"])
+        self.assertEqual("跑步已記錄", act_card_zht["headline"])
         assert_card_matches_contract(self, act_card_zht)
 
 
@@ -568,7 +617,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(code3, 0)
             self.assertIn("planned_session", out3)
-            self.assertEqual(fb3.posted[0][1]["headline"], "TEMPO 20M DONE")
+            self.assertEqual(fb3.posted[0][1]["headline"], "RUN LOGGED")
             self.assertIn("42min vs 40min plan", fb3.posted[0][1]["sub"])
             assert_card_matches_contract(self, fb3.posted[0][1])
 
