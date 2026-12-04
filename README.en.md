@@ -29,6 +29,8 @@ Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your 
 2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date and can compare them with Garmin measurements once enough records accumulate.
 3. **Confirm my plan and service.** Choose recovery only, bring your existing plan, or ask for a draft based on your recent training, goals and available time. Review it before activation. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
 
+Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
+
 For an automatic workout recap, pair the watch first, then set up the [Grok Routine trigger](#workout-recap).
 
 ## What will I see with a plan?
@@ -46,7 +48,7 @@ A plan can include two different sports on the same day. Use local `start_time` 
 
 ## Connect Garmin and read the first summary
 
-1. Sign in to Garmin Connect in your browser. Open Personal API Key, select Create Key, read and accept the terms, choose an expiry and copy the key when it appears. [Garmin key settings](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin support](https://support.garmin.com/en-US/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
+1. Sign in to Garmin Connect in your browser. From Profile & Account → Settings, open Personal API Key and select Create Key, read and accept the terms, choose an expiry and copy the key when it appears. [Garmin key settings](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin support](https://support.garmin.com/en-US/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
 2. Save the key as `GARMIN_PERSONAL_API_KEY` in the assistant's Secrets settings. Set `GARMIN_BRIEF_TZ` to your timezone, for example `America/New_York`. Keep keys and long-lived tokens out of chat, public issues and watch settings.
 3. From the directory containing `SKILL.md`, your assistant runs `python3 scripts/brief.py check`. With a real key, `status: ok` and `key_verified: true` confirm Garmin accepted it. For an expired key, create a replacement in Garmin and update Secrets.
 4. Your assistant runs `python3 scripts/brief.py morning --preview` and explains today's available measurements. Missing measurements are labelled individually. If you wore the device and know its upload is pending, sync to Garmin Connect and try again. This leaves today's scheduled brief available and sends no card.

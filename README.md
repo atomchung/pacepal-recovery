@@ -29,6 +29,8 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 2. **建立我的每日問答組。** 想持續記錄時，跟助理選好題目、選項與哪些答案代表平常狀況。預設五題，包含身體有沒有不舒服。日後在聊天回答，助理會按日期保存，累積足夠紀錄後可與 Garmin 數據對照。
 3. **確認我的課表與服務。** 可只收恢復建議、沿用自己的課表，或請助理依近期訓練、目標和可用時間擬一份。先看內容，再決定是否採用。想定時收到時，助理會核對排程的時區與下次執行時間，說明會收到什麼，以及如何更改或暫停。也可以隨時手動詢問。
 
+隨時可問「我開了哪些服務？下一次什麼時候、在哪裡收到？」助理會核對 Grok 的 Routines 或 Dot 的「已排程」，列出已啟用、已暫停及仍待設定的服務。定時服務列當地時間，運動事件列觸發條件。讀不到排程時會標為未知。
+
 想在運動結束後自動收到回顧，可在配對後設定[運動事件與 Grok Routine](#workout-recap)。
 
 ## 有課表時會收到什麼？
@@ -46,7 +48,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 ## 連接 Garmin 資料的操作說明
 
-1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從個人帳戶的設定進入 **Personal API Key**，選擇 **Create Key**，閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
+1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從右上角「基本資料和帳號」進入 **個人 API 金鑰**（Personal API Key），選 **建立金鑰**（Create Key），閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
 2. 在自己助理的 **Secrets／祕密設定** 新增 `GARMIN_PERSONAL_API_KEY`，值填剛產生的金鑰。另設 `GARMIN_BRIEF_TZ` 為你的時區，例如 `Asia/Taipei`。金鑰留在這裡，請勿貼到聊天、GitHub 或錶面設定。
 3. 請助理在含有 `SKILL.md` 的專案根目錄執行 `python3 scripts/brief.py check`。程式只用 Python 標準函式庫。助理的私人工作區需有 Python 3.9 以上及 HTTPS 網路。
 
