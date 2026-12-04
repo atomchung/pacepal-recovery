@@ -106,6 +106,44 @@ class BriefTest(unittest.TestCase):
         path.write_text("fake-key-for-tests\n", encoding="utf-8")
         return str(path)
 
+    def test_preview_is_on_demand_and_preserves_daily_delivery(self):
+        args = ("--tz", TZ, "--now", "2026-01-10T08:00")
+        marker = pathlib.Path(self.tmp.name) / "sent.json"
+        code, preview = self.call("morning", "--preview", *args)
+        self.assertEqual(code, brief.EXIT_OK)
+        self.assertEqual(preview, {
+            "kind": "morning_preview", "status": "ready", "date": "2026-01-10", "timezone": TZ,
+            "sleep_minutes": 360, "hrv_ms": 70, "resting_hr_bpm": 50,
+        })
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.call("morning", *args)[0], brief.EXIT_OK)
+        sent = marker.read_bytes()
+        self.assertEqual(self.call("morning", "--preview", *args), (brief.EXIT_OK, preview))
+        self.assertEqual(marker.read_bytes(), sent)
+        self.assertEqual(self.call("morning", *args)[0], brief.EXIT_DONE)
+
+    def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
+        stale = {"hrvSummary": dict(READY_HRV["hrvSummary"], calendarDate="2026-01-09")}
+        for nights, sleep, rhr in [(NIGHTS, 360, {"restingHeartRate": 50}), (NIGHTS_BEFORE_SYNC, None, {})]:
+            with self.subTest(sleep=sleep):
+                garmin = FullFakeGarmin(hrv=stale, nights=nights, rhr=rhr)
+                code, preview = self.call("morning", "--preview", "--tz", TZ, "--now", "2026-01-10T08:00",
+                                          garmin=garmin)
+                self.assertEqual((code, preview["sleep_minutes"], preview["hrv_ms"], preview["resting_hr_bpm"]),
+                                 (brief.EXIT_OK, sleep, None, rhr.get("restingHeartRate")))
+                message = brief.render_text(preview)
+                self.assertIn("昨晚 HRV：無可用紀錄", message)
+                self.assertNotIn("同步", message)
+                self.assertNotIn("None", message)
+
+    def test_preview_rejects_delivery_and_training_flags_before_contacting_services(self):
+        for flags in [("--post",), ("--hold",), ("--force",), ("--plan", "unused.json")]:
+            with self.subTest(flags=flags):
+                code, result = self.call("morning", "--preview", "--tz", TZ, *flags)
+                self.assertEqual(code, brief.EXIT_CONFIG)
+                self.assertIn("--preview", result["reason"])
+        self.assertFalse((pathlib.Path(self.tmp.name) / "sent.json").exists())
+
     def test_morning_waits_before_cutoff(self):
         missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
         code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T08:00", garmin=missing)

@@ -503,10 +503,8 @@ def load_optional_plan(args):
         raise Outcome(EXIT_CONFIG, "error", f"invalid plan file {p}: {err}") from None
 
 
-def morning(garmin, tz, now, cutoff, state, force):
-    today = now.date()
-    if not force and state.get("morning") == today.isoformat():
-        raise Outcome(EXIT_DONE, "already_sent", f"morning brief for {today} was already printed")
+def overnight_readings(garmin, tz, today):
+    """Return date-checked HRV and sleep records for this local morning."""
     summary = ((garmin.hrv(today.isoformat()) or {}).get("hrvSummary")) or {}
     arrived = gmt(summary["createTimeStamp"]).astimezone(tz) if summary.get("createTimeStamp") else None
     hrv_arrived = summary.get("calendarDate") == today.isoformat() and arrived is not None and arrived.date() == today
@@ -514,8 +512,33 @@ def morning(garmin, tz, now, cutoff, state, force):
         summary, arrived = {}, None  # no HRV for last night (not synced, stale, or a device without overnight HRV)
     nights = nights_list(garmin.sleep_nights((today - dt.timedelta(days=7)).isoformat(), today.isoformat()))
     last = next((n for n in nights if n["calendarDate"] == today.isoformat()), {})
+    return summary, arrived, nights, last
+
+
+def morning_preview(garmin, tz, now):
+    """Summarize currently available readings for a private, on-demand chat preview."""
+    today = now.date()
+    summary, _, _, last = overnight_readings(garmin, tz, today)
+    slept = last.get("sleepTimeSeconds")
+    heart = garmin.heart_rate(today.isoformat()) or {}
+    return {
+        "kind": "morning_preview",
+        "status": "ready",
+        "date": today.isoformat(),
+        "timezone": str(tz),
+        "sleep_minutes": round(slept / 60) if slept else None,
+        "hrv_ms": summary.get("lastNightAvg"),
+        "resting_hr_bpm": heart.get("restingHeartRate"),
+    }
+
+
+def morning(garmin, tz, now, cutoff, state, force):
+    today = now.date()
+    if not force and state.get("morning") == today.isoformat():
+        raise Outcome(EXIT_DONE, "already_sent", f"morning brief for {today} was already printed")
+    summary, arrived, nights, last = overnight_readings(garmin, tz, today)
     sleep_arrived = bool(last.get("sleepTimeSeconds") or last.get("sleepEndTimestampLocal"))
-    if not (hrv_arrived or sleep_arrived):
+    if not (arrived or sleep_arrived):
         if now.time() < cutoff:
             raise Outcome(EXIT_LATER, "later", "last night's HRV and sleep have not reached Garmin yet")
         return {"kind": "morning", "status": "not_synced", "date": today.isoformat(), "timezone": str(tz),
@@ -1394,6 +1417,16 @@ def duration(minutes):
 
 
 def render_text(facts):
+    if facts["kind"] == "morning_preview":
+        sleep = facts["sleep_minutes"]
+        hrv = facts["hrv_ms"]
+        heart = facts["resting_hr_bpm"]
+        return "\n".join([
+            f"{facts['date']} 恢復摘要",
+            "昨晚睡眠：" + (duration(sleep) if sleep is not None else "無可用紀錄"),
+            "昨晚 HRV：" + (f"{hrv} ms" if hrv is not None else "無可用紀錄"),
+            "今日靜息心率：" + (f"{heart} bpm" if heart is not None else "無可用紀錄"),
+        ])
     if facts["kind"] == "morning" and facts["status"] == "held":
         return "已暫停今日訓練建議。"
     if facts["kind"] == "morning" and facts["status"] == "not_synced":
@@ -1451,6 +1484,7 @@ def parse_args(argv):
             cmd.add_argument("--post", action="store_true", help="stateless cloud mode: post rule card or check-in to Wrist Bridge")
         if name in ("morning", "activity"):
             cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
+    sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="after this local time, report not_synced (default 11:00)")
     sub.choices["bedtime"].add_argument("--wake", help="planned wake time HH:MM (default: Garmin's optimal sleep window end)")
@@ -2139,6 +2173,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             })
         return result
 
+    if getattr(args, "preview", False):
+        if args.post or args.hold or args.force or args.plan:
+            raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold, --force or --plan")
+        return morning_preview(make_garmin(args, garmin_factory), tz, now)
     if getattr(args, "hold", False) and not args.post:
         raise Outcome(EXIT_CONFIG, "error", "--hold requires morning --post")
     if getattr(args, "post", False):

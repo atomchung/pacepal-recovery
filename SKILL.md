@@ -1,26 +1,33 @@
 ---
 name: pacepal-recovery
-description: WHOOP-style daily recovery brief, bedtime reminder, optional weekly training plan adaptation, and PacePal watch-face cards from the user's own Garmin data through Garmin's Personal API, run on the user's own cloud or local agent. Use when the user wants daily recovery cards on PacePal, wants today's workout adapted to sleep and HRV in the watch long-press bubble, or wants their agent to analyze 28-day Garmin history and maintain a weekly plan. Also use to set up, ask, or change the short daily journal questions asked in chat after the morning brief. Does not push structured workouts into Garmin Connect calendar (Personal API is read-only) and does not provide medical advice.
+description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime reminders, private daily journal questions, or an optional weekly plan adapted to recovery.
 ---
 
 # Garmin recovery brief
 
 `scripts/brief.py` and `scripts/coach.py` read the user's own Garmin Personal API data and print JSON facts. Without a plan file, `--post` delivers pure recovery direction (`push` / `easy` / `rest` / `bedtime`); with an optional `plan.json` in the agent's persistent workspace, `--post` adapts today's workout to recovery and attaches a concise `plan` line to the PacePal long-press bubble so the whole daily check happens on the watch.
 
-## Cloud setup (phone-only capable)
+## Start or resume from the guide
 
-Every step below works from a phone browser and a cloud agent app—no always-on computer is needed.
+Use the language and delivery channel the user chose. Open the complete project in their private workspace. Check that the scripts can run with `python3 scripts/brief.py --help` (Python 3.9+). Verify access to secret storage and outbound HTTPS to `personal.connectapi.garmin.com`. For watch delivery also check access to the user's Wrist Bridge. If the repo is inaccessible, ask for the authorized package before guiding the user to enter credentials. A host that can only read links can explain setup but cannot run this assistant.
 
-Required agent environment capabilities:
-- Python 3.9+ (standard library only; no third-party packages)
-- Outbound HTTPS to `personal.connectapi.garmin.com` and, for watch mode, the Wrist Bridge domain (some cloud sandboxes allow only package registries by default and need both domains allowlisted)
-- Secret environment variables and recurring scheduled runs
+On return, read the user's private setup note and existing configuration, then verify the relevant receipt below. Save the selected mode, confirmed milestones, next unfinished step and any scheduler job identifiers in their private assistant workspace, outside the repo. Keep codes, credentials, journal answers and health measurements out of the setup note. Resume at the first unfinished step. For example, a new version check only needs `watch-status`.
 
-1. **Garmin key.** The user creates a Personal API key in Garmin Connect web at Settings > Personal API Key (`https://connect.garmin.com/app/settings/personalApiToken`) and stores it as secret env var `GARMIN_PERSONAL_API_KEY` (or local `~/.config/garmin/connect-personal-api-key`, mode 600). Step 4 confirms it.
-   Never ask for the key or Bridge token in chat. Failure example: "paste your key or token here and I will save it". If pasted anyway, tell the user to revoke the Garmin key and re-pair PacePal (`agentMode` off then on).
-2. **Pair PacePal (watch-face mode only).** For chat-only setup skip pairing and proceed to Step 3. For an existing pairing, run `python3 scripts/brief.py watch-status` (or MCP `get_watch_status`) first. Report the last synced version and time together. A missing value means the watch has yet to report it. Keep the current pairing and cards when checking an update. For a new pairing, the user turns on Agent Mode in the installed PacePal settings in the mobile Connect IQ Store and gives you the 8-character single-use pairing code shown on the watch in a private chat (treat the code as sensitive until claimed or expired after 15 minutes; keep it out of public issues and logs). Run `python3 scripts/brief.py pair --code "<CODE>"` (uses the default Wrist Bridge URL unless `WRIST_BRIDGE_URL` is set); it exchanges the code via `POST /v1/pair/claim` and saves the token silently to `~/.config/garmin/wrist-bridge-token` (mode 600) without printing it. For stateless sandboxes without a persistent filesystem, the user can claim at `<bridge>/p` and store `WRIST_BRIDGE_TOKEN` in secret env settings. After the watch next syncs it can show `Paired`. A successful `watch-status` confirms Bridge access. For a first-card test, verify delivery on the watch in Step 4.
-3. **Timezone.** Set `GARMIN_BRIEF_TZ` to an IANA name such as `Asia/Taipei` or a fixed offset such as `+08:00`. `scripts/brief.py` exits 2 if missing; Step 4 confirms it.
-4. **Verify the connection.** Use `python3 scripts/brief.py check` to verify the Garmin key (`key_verified: true`). For a requested first-card test, `check --bridge` also writes a 40-minute card to the day slot. A returned `test_card_ver` confirms the Bridge accepted it. Ask whether it appeared on the watch. When continuing setup, check the selected service and its actual schedule separately.
+### 1. Connect the assistant
+
+- **Chat first.** Skip Bridge and the watch face. Set the user's timezone and verify Garmin, then deliver the private preview below. Stop here if the user only wants one summary.
+- **Watch first.** For an existing pairing, run `python3 scripts/brief.py watch-status` first. Report `paired`, the last reported version and sync time. If the watch has yet to report its version, leave it pending. For a new pairing, first confirm Agent Mode is available on the installed face. Follow the pairing steps in the [English guide](README.en.md) or [繁體中文指南](README.md). On an installation without Agent Mode offer the chat path. Verify Garmin independently. When testing the first card, use `python3 scripts/brief.py check --bridge` once. It writes a 40-minute test card to the day slot. A positive `test_card_ver` confirms Bridge acceptance. Record watch receipt only after the user sees SETUP OK or 連線成功 and can open the card.
+- **Garmin.** Set `GARMIN_BRIEF_TZ` to the user's timezone. Guide the user to [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken). Have them enter the key in their host's Secrets as `GARMIN_PERSONAL_API_KEY` or directly into a local mode-600 `~/.config/garmin/connect-personal-api-key`. Run `python3 scripts/brief.py check`. Require `key_verified: true` for a live key. Fixture checks do not produce this receipt. Never ask for the Garmin key or long-lived Bridge token in chat. If exposed, advise replacing the affected credential: revoke and replace an exposed Garmin key, or re-pair a watch whose Bridge token was exposed.
+
+For a requested private reading, run `python3 scripts/brief.py morning --preview`. Report the date and available sleep duration, overnight HRV and resting heart rate in the user's language. Label missing readings. If all are missing, report that and invite context. Suggest syncing and retrying when the user wore the device and knows its upload is pending. The preview leaves the daily send marker untouched.
+
+### 2. Agree on the daily questions
+
+For ongoing journal service, follow **Daily journal** below to save the confirmed personal questions and validate the set. Read back its prompts, options and usual answers. Wire the morning question and reply handler to the same private set and persistent answer log. The first summary can arrive before any answers.
+
+### 3. Confirm the plan and delivery
+
+Ask which service the user wants: recovery only, an existing plan, or a new plan. Recovery only skips plan creation. For either plan path, use **Optional coach workflow** below. Confirm which messages, channel, times and timezone the user wants. Offer on-demand operation if the host cannot schedule or deliver while idle. Enable automatic service only after the user accepts the arrangement. Use the **Schedule** section to verify jobs, then tell the user the next local delivery time, what they will receive, and how to ask the assistant to edit or pause it. On a pause, disable the selected host jobs including outstanding fallback jobs, verify their state and preserve pairing.
 
 ## Commands
 
@@ -74,7 +81,7 @@ Keep session count low (5 short scheduled runs per day). All times below are loc
 - **Night unread fallback (1 run):** after each successful bedtime post, set or replace tonight’s single fallback job at `bridge.fallback_after_ts`. If that time has passed, check now. Cancel the job if the check would fall at or after `bridge.card.expires_at`. Use the two-step delivery below for `bedtime` and stay silent on exit 10 or 11.
 - **Optional post-workout:** if the agent environment supports webhooks (`set_trigger_webhook`), run `python3 scripts/brief.py activity --post` on `activity_completed`.
 
-Scheduling is complete when the four morning/evening runs and any eligible night fallback use the timezone from `GARMIN_BRIEF_TZ` and a manual run of `morning --post`, `bedtime --post`, and `fallback --slot bedtime --dry-run` each exits 0, 10, or 11.
+Read back the identifiers, enabled state, delivery channel, and next run from the host scheduler. A proposed schedule is still pending. Scheduling is complete when the four morning/evening runs and any eligible night fallback use the timezone from `GARMIN_BRIEF_TZ` and a manual run of `morning --post`, `bedtime --post`, and `fallback --slot bedtime --dry-run` each exits 0, 10, or 11.
 
 ### Chat-only mode (without `--post`)
 
@@ -83,7 +90,7 @@ Keep the state directory persistent between runs (`GARMIN_BRIEF_STATE_DIR` or th
 - Morning: every 15 minutes from `06:30` to `11:00`, run `morning`; deliver only on exit 0.
 - Bedtime: every 15 minutes from `20:00` to `01:00`, run `bedtime`; deliver only on exit 0.
 
-Scheduling is complete when both jobs exist and a manual run of each exits 0, 10, or 11.
+Read back both enabled jobs, delivery channel and next local run from the host scheduler. Confirm the jobs use the selected timezone and a manual run of each exits 0, 10, or 11. Deliver any due chat message from that run so its sent marker corresponds to a real delivery attempt.
 
 ## Per-run execution order (watch-face mode)
 
@@ -96,17 +103,17 @@ Scheduling is complete when both jobs exist and a manual run of each exits 0, 10
 ## Optional coach workflow (when user wants a weekly plan)
 
 1. **Inspect history:** run `python3 scripts/brief.py coach history --days 28` to read actual run volume, strength frequency, and recent sessions. Completion: exit 0 with `"status": "ready"`.
-2. **Draft and validate `plan.json`:** write `plan.json` in the agent's persistent workspace (set `GARMIN_COACH_PLAN` to its path) with `sessions[]` containing `date`, `sport` (`run`/`strength`/`cross`/`rest`), `intensity` (`rest`/`easy`/`moderate`/`quality`), `title`, and either `watch_plan` (`<= 72` printable UTF-8 BMP chars) or structured `steps` plus optional `easy_fallback`. Run `python3 scripts/brief.py coach validate --plan "$GARMIN_COACH_PLAN"` before saving or updating. Completion: exit 0 with `"valid": true` (enforces no back-to-back quality runs, max 3 quality sessions per 7 days, recovery day floor, and watch text limits).
+2. **Draft, validate and accept the plan.** For an existing plan, confirm which sessions the user wants to retain. For a new plan, use the history and ask only for missing goals, availability and constraints. Write a separate private draft with `sessions[]` containing `date`, `sport` (`run`/`strength`/`cross`/`rest`), `intensity` (`rest`/`easy`/`moderate`/`quality`), `title`, and either `watch_plan` (`<= 72` printable UTF-8 BMP chars) or structured `steps` plus optional `easy_fallback`. Run `python3 scripts/brief.py coach validate --plan <draft-path>`. Show the dated sessions, invite edits and revalidate changes. Only after explicit acceptance, save that version to the active plan path and set `GARMIN_COACH_PLAN`. Completion: the user accepted the displayed version and validation returned `"valid": true` (enforces no back-to-back quality runs, max 3 quality sessions per 7 days, recovery day floor, and watch text limits).
 3. **Weekly review:** run `python3 scripts/brief.py coach reconcile --plan "$GARMIN_COACH_PLAN"` to compare planned vs actual sessions before drafting next week. Completion: exit 0 with `"kind": "coach_reconcile"`.
 4. **Watch-first daily loop:** once `GARMIN_COACH_PLAN` is set, scheduled `morning --post` and `activity --post` runs adapt today's session automatically and send the full workout + recovery verdict to PacePal's watch face and long-press bubble—do not send a separate long chat summary when the watch card succeeds. Failure example: sending a multi-paragraph Chinese workout message to phone chat after `morning --post` already updated the watch. Completion: `morning --post` exits 0 with `"today_plan"` and `"bridge.card.plan"` populated.
 
 ## Daily journal (chat only)
 
-Ask the journal in chat after the morning brief, never on the watch. Putting journal questions in a morning watch card breaks this rule. The bank is `journal/library.json`. The user's set is `journal.json` in the agent's persistent workspace (set `GARMIN_BRIEF_JOURNAL`); keep answers in a persistent log via `GARMIN_BRIEF_JOURNAL_LOG`. The default is the state directory. An existing log beside the personal file is also supported. Without a set file, `journal` commands use the library's five defaults.
+Ask the journal in chat at the user's chosen morning time, including days without a watch card or Garmin readings. Keep questions off the watch. The bank is `journal/library.json`. The user's set is `journal.json` in the agent's persistent workspace (set `GARMIN_BRIEF_JOURNAL`); keep answers in a persistent log via `GARMIN_BRIEF_JOURNAL_LOG`. The default is the state directory. An existing log beside the personal file is also supported. Without a set file, `journal` commands use the library's five defaults.
 
 1. **Build the set with the user:** run `journal library` and pick up to `max_questions` (default 5; set up to 10 only when the user asks for more). `symptoms` always stays. Prefer what the watch cannot measure and what varies for this user; skip what Garmin records (training load, steps). Keep the meaning of `symptoms=none` when rewording its label. Reword prompts and options to the user's habits and set `usual` to the options that match an ordinary day; start from `journal/example-personal.json`. Completion: `journal validate` exits 0.
    Failure example: a yes/no prompt such as "coffee more or later than usual?" that the user cannot answer; use concrete options such as clock-time bands.
-2. **Ask each morning:** after `morning` exits 0, run `journal today`. On exit 11 stay silent. On exit 0 ask exactly the returned questions and options in one chat message, using the observation date for each question. The set file is the only copy of the questions. Failure example: a scheduler prompt that lists its own questions and sends an older version.
+2. **Ask each morning:** run `journal today` at the agreed time independently of the morning brief. On exit 11 the set is answered. On exit 0 use only the returned pending questions, options and observation dates. For automatic delivery, use one private chat message per local morning with a delivery deduplication key scoped to the user, journal, and `asked_on`. Count a send only after the host confirms delivery. If the host cannot safely retry a send, offer the questions when the user returns to chat. For a resumed conversation run `journal today` again to find the remaining answers.
 3. **Record:** run `journal record --date <for_date> --set-digest <set_digest> --answer id=value ...` with the user's choices and any note. Completion: `status` is `recorded`. When `symptom_reported` is true, apply the safety red-flag rule below.
 4. **Weekly review:** run `journal review`. Use each group's `metric_mornings` to match the user's morning Garmin readings by local date. For `period: morning`, the answer describes that same morning. For `previous_day`, it describes the day before. Compare a metric only with five measured mornings in each group after excluding missing values, and describe an association. Failure example: "alcohol lowered your HRV"; write "on the 6 mornings after drinking, HRV averaged 8 lower than on the 9 mornings without". For optional questions with `no_variance: true`, offer to replace the question. Report the two measured counts and averages, or state which group lacks data. Change the set by editing `journal.json` and running `journal validate`.
 

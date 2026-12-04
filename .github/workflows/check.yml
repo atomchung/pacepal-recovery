@@ -15,10 +15,12 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          html = Path('_site/index.html').read_text()
-          for text in ('personalApiToken', 'WRIST_BRIDGE_TOKEN', '096df627-5c78-428b-8eda-e6dec8f78f5b', 'test_card_ver'):
-              assert text in html, text
-          assert 'include_relative' not in html
+          for page in ('index.html', 'en/index.html'):
+              html = (Path('_site') / page).read_text()
+              for text in ('personalApiToken', 'WRIST_BRIDGE_TOKEN', '096df627-5c78-428b-8eda-e6dec8f78f5b',
+                           'morning --preview', 'watch-status', 'test_card_ver', '/blob/main/SKILL.md'):
+                  assert text in html, (page, text)
+              assert 'include_relative' not in html
           PY
       - uses: actions/upload-artifact@v4
         with:
