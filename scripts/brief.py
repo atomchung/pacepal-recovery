@@ -2036,12 +2036,18 @@ def run_journal(args):
     days = max(7, min(int(args.days), 365))
     return {"kind": "journal_review", "source": source, **journal.review(questions, by_date, now.date() - dt.timedelta(days=1), days=days)}
 
+def paired_watch_status(bridge):
+    """Require the Bridge to confirm this agent's pairing before reporting success."""
+    status = bridge.status()
+    if not isinstance(status, dict) or status.get("paired") is not True:
+        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm a paired watch")
+    return status
+
+
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     if args.command == "watch-status":
         tz = timezone(args) if args.tz or os.environ.get("GARMIN_BRIEF_TZ") else dt.timezone.utc
-        status = make_bridge(args, bridge_factory).status()
-        if not isinstance(status, dict) or status.get("paired") is not True:
-            raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm a paired watch")
+        status = paired_watch_status(make_bridge(args, bridge_factory))
         synced = status.get("last_sync_at")
         return {
             "kind": "watch_status",
@@ -2102,12 +2108,14 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             result["key_verified"] = True
         if args.bridge:
             bridge = make_bridge(args, bridge_factory)
-            status_data = bridge.status() or {}
+            status_data = paired_watch_status(bridge)
             today_str = now.date().isoformat()
             day_already_done, _ = bridge_slot_done(status_data, "day", today_str)
             card_lang = resolve_card_lang(args, status_data)
             test_card = build_check_test_card(today_str, lang=card_lang)
-            put_resp = bridge.put_card("day", test_card) or {}
+            version = extract_ver(bridge.put_card("day", test_card))
+            if type(version) is not int or version < 1:
+                raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not return a valid setup card version")
             # Avoid poisoning today's `day` check-in with result="card" from the setup test card,
             # so a real post-workout `activity --post` later today is never skipped.
             if not day_already_done:
@@ -2117,11 +2125,11 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             expires_min = test_card["expires_in_min"]
             result.update({
                 "bridge_status": status_data,
-                "paired": bool(status_data.get("paired", True)),
+                "paired": True,
                 "last_sync_at": last_sync_at,
                 "watch_lang": status_data.get("watch_lang"),
                 "card_lang": card_lang,
-                "test_card_ver": extract_ver(put_resp),
+                "test_card_ver": version,
                 "test_card_expires_in_min": expires_min,
                 "expected_watch_sync_within_min": wait_min,
                 "watch_delivery_note": (

@@ -868,6 +868,24 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(out2["expected_watch_sync_within_min"], 5)
         self.assertIn("5", out2["watch_delivery_note"])
 
+    def test_first_card_requires_pairing_and_version_receipts(self):
+        os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
+        for status in ({}, {"paired": False}, {"paired": "true"}):
+            with self.subTest(status=status):
+                bridge = FakeBridge()
+                bridge.status = lambda: status
+                code, result = self.call("check", "--bridge", "--tz", TZ, bridge=bridge)
+                self.assertEqual((code, result["status"]), (brief.EXIT_NETWORK, "error"))
+                self.assertEqual(bridge.put_calls, [])
+        for receipt in ({}, {"ver": None}, {"card": {"ver": 0}}, {"ver": True}):
+            with self.subTest(receipt=receipt):
+                bridge = FakeBridge()
+                bridge.put_card = lambda slot, card: receipt
+                code, result = self.call("check", "--bridge", "--tz", TZ, bridge=bridge)
+                self.assertEqual((code, result["status"]), (brief.EXIT_NETWORK, "error"))
+                self.assertNotIn("test_card_ver", result)
+                self.assertEqual(bridge.checkin_calls, [])
+
     def test_bearer_token_tolerates_unwritable_state_dir(self):
         ro_dir = pathlib.Path(self.tmp.name) / "readonly"
         ro_dir.mkdir(mode=0o500)
