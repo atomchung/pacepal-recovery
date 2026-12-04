@@ -18,7 +18,9 @@ jobs:
           for page in ('index.html', 'en/index.html'):
               html = (Path('_site') / page).read_text()
               for text in ('personalApiToken', 'WRIST_BRIDGE_TOKEN', '096df627-5c78-428b-8eda-e6dec8f78f5b',
-                           'morning --preview', 'watch-status', 'test_card_ver', '/blob/main/SKILL.md'):
+                           'morning --preview', 'watch-status', 'test_card_ver', '/blob/main/SKILL.md',
+                           'wake register', 'wake remove', 'PACEPAL_WAKE_AUTHORIZATION', 'webhook_delivery',
+                           'docs.grok.com/grok-bot/routine-triggers'):
                   assert text in html, (page, text)
               assert 'include_relative' not in html
           PY

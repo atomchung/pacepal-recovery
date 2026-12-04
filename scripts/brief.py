@@ -22,6 +22,7 @@ from contextlib import closing
 import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -780,7 +781,7 @@ def bridge_url_only(args):
     url = (getattr(args, "bridge_url", None) or os.environ.get("WRIST_BRIDGE_URL") or DEFAULT_BRIDGE_URL).strip().rstrip("/")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise Outcome(EXIT_CONFIG, "error", f"invalid Wrist Bridge URL {url!r}; expected http(s)://...")
+        raise Outcome(EXIT_CONFIG, "error", "invalid Wrist Bridge URL; expected http(s)://...")
     return url
 
 
@@ -888,7 +889,7 @@ class BridgeClient:
         self.retries = retries
         self.sleep = sleep
 
-    def request(self, method, path, payload=None, *, status_outcomes=None):
+    def request(self, method, path, payload=None, *, status_outcomes=None, private_response=False, retry=True):
         url = self.base_url + path
         headers = {
             "Authorization": "Bearer " + self.token,
@@ -899,9 +900,10 @@ class BridgeClient:
         if payload is not None:
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        for attempt in range(self.retries + 1):
-            req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        retries = self.retries if retry else 0
+        for attempt in range(retries + 1):
             try:
+                req = urllib.request.Request(url, data=data, method=method, headers=headers)
                 with self.opener(req, timeout=self.timeout) as resp:
                     raw = resp.read()
                 if not raw:
@@ -914,7 +916,7 @@ class BridgeClient:
                 err_detail = ""
                 try:
                     err_body = err.read()
-                    if err_body:
+                    if err_body and not private_response:
                         parsed = json.loads(err_body.decode("utf-8", errors="replace"))
                         if isinstance(parsed, dict):
                             err_detail = str(parsed.get("detail") or parsed.get("error") or parsed.get("message") or "")
@@ -932,21 +934,42 @@ class BridgeClient:
                     suffix = f": {err_detail}" if err_detail else "; retry later"
                     raise Outcome(EXIT_RATE, "error", f"Wrist Bridge rate limit (HTTP 429){suffix}") from None
                 if 500 <= err.code < 600:
-                    if attempt < self.retries:
+                    if attempt < retries:
                         self.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
                         continue
                     suffix = f": {err_detail}" if err_detail else ""
                     raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned HTTP {err.code} for {path}{suffix}") from None
                 suffix = f": {err_detail}" if err_detail else ""
                 raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge rejected request (HTTP {err.code}) for {path}{suffix}") from None
+            except ValueError:
+                raise Outcome(EXIT_CONFIG, "error", "invalid Wrist Bridge URL or credential settings") from None
             except (urllib.error.URLError, TimeoutError, OSError):
-                if attempt < self.retries:
+                if attempt < retries:
                     self.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
                     continue
                 raise Outcome(EXIT_NETWORK, "error", "network error reaching Wrist Bridge") from None
 
     def status(self):
-        return self.request("GET", "/v1/agent/status")
+        return self.request("GET", "/v1/agent/status", private_response=True)
+
+    def set_wake(self, url, authorization):
+        # The payload contains the receiver credential, and the request header contains the Bridge token.
+        target = urllib.parse.urlsplit(self.base_url)
+        host = target.hostname
+        loopback = host == "localhost"
+        if target.scheme == "http" and host and not loopback:
+            try:
+                loopback = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                loopback = False
+        if not host or target.username is not None or (target.scheme != "https" and not (target.scheme == "http" and loopback)):
+            raise Outcome(EXIT_CONFIG, "error", "wake configuration requires an HTTPS Bridge or HTTP on loopback")
+        # A repeated registration rotates the receiver's signing secret.
+        return self.request(
+            "PUT", "/v1/agent/webhook", {"url": url, "auth_header": authorization},
+            private_response=True, retry=False,
+            status_outcomes={422: lambda _: Outcome(EXIT_CONFIG, "error", "Wrist Bridge rejected the wake settings (HTTP 422)")},
+        )
 
     def put_card(self, slot, card):
         return self.request("PUT", f"/v1/agent/cards/{slot}", card)
@@ -1483,6 +1506,11 @@ def render_text(facts):
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="brief.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    wake_cmd = sub.add_parser("wake", help="register or remove the post-workout wake-up endpoint")
+    wake_cmd.add_argument("operation", choices=("register", "remove"),
+                          help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets")
+    if argv[:1] == ["wake"] and argv[1:] not in (["register"], ["remove"], ["--help"], ["-h"]):
+        parser.error("use wake register or wake remove; store endpoint credentials in host Secrets")
     status_cmd = sub.add_parser("watch-status", help="read the last version and sync time reported by the paired watch")
     status_cmd.add_argument("--tz", help="timezone for last_sync_local (defaults to GARMIN_BRIEF_TZ or UTC)")
     status_cmd.add_argument("--bridge-url", help="Wrist Bridge base URL")
@@ -2131,7 +2159,71 @@ def paired_watch_status(bridge):
     return status
 
 
+def wake_status_fields(status):
+    """Return only the Bridge's registration and most recent HTTP delivery evidence."""
+    if "webhook_configured" not in status and "webhook_delivery" not in status:
+        return {}  # Keep the legacy watch-status shape; missing fields are unknown.
+    configured = status.get("webhook_configured")
+    if configured is not None and type(configured) is not bool:
+        raise Outcome(EXIT_NETWORK, "error", "invalid webhook registration status from Wrist Bridge")
+    receipt = status.get("webhook_delivery")
+    public = None
+    if receipt is not None:
+        known = {"pending", "http_accepted", "http_error", "network_error", "blocked", "cooldown", "internal_error"}
+        if (not isinstance(receipt, dict) or not isinstance(receipt.get("result"), str)
+                or receipt["result"] not in known or type(receipt.get("at")) is not int or receipt["at"] < 0):
+            raise Outcome(EXIT_NETWORK, "error", "invalid webhook delivery receipt from Wrist Bridge")
+        public = {"at": receipt["at"], "result": receipt["result"]}
+        if receipt["result"] in ("http_accepted", "http_error"):
+            code = receipt.get("http_status")
+            if (type(code) is not int or not 100 <= code <= 599
+                    or (200 <= code <= 299) != (receipt["result"] == "http_accepted")):
+                raise Outcome(EXIT_NETWORK, "error", "invalid webhook HTTP receipt from Wrist Bridge")
+            public["http_status"] = code
+    return {"webhook_configured": configured, "webhook_delivery_supported": "webhook_delivery" in status,
+            "webhook_delivery": public}
+
+
+def configure_wake(args, bridge_factory):
+    """Register a wake endpoint from host secrets, or explicitly remove it."""
+    register = args.operation == "register"
+    url, auth = "", None
+    if register:
+        url = os.environ.get("PACEPAL_WAKE_URL", "").strip()
+        raw = os.environ.get("PACEPAL_WAKE_AUTHORIZATION", "")
+        if not url or not raw.strip():
+            raise Outcome(EXIT_CONFIG, "error", "set both PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION in host Secrets")
+        if "\r" in raw or "\n" in raw:
+            raise Outcome(EXIT_CONFIG, "error", "wake authorization must be a single header value")
+        auth = re.sub(r"^Authorization:[ \t]*", "", raw.strip(), count=1, flags=re.I)
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._+-]* [!-~][ -~]*", auth):
+            raise Outcome(EXIT_CONFIG, "error", "wake authorization requires a complete scheme and credential")
+        auth = "Authorization: " + auth  # The Bridge accepts named headers and splits at the first colon.
+        if len(auth) > 1024:
+            raise Outcome(EXIT_CONFIG, "error", "the full wake authorization header exceeds 1024 characters")
+    try:
+        result = make_bridge(args, bridge_factory).set_wake(url, auth)
+    except (ValueError, OSError):
+        raise Outcome(EXIT_CONFIG, "error", "check the private Wrist Bridge connection settings") from None
+    if not isinstance(result, dict) or result.get("configured") is not register:
+        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm the requested wake configuration")
+    output = {"kind": "wake", "webhook_configured": register}
+    signing_path = os.environ.get("PACEPAL_WAKE_SIGNING_SECRET_FILE", "").strip()
+    if register and signing_path:
+        signing_secret = result.get("signing_secret")
+        if not isinstance(signing_secret, str) or not signing_secret.strip():
+            raise Outcome(EXIT_NETWORK, "partial", "wake registered but no signing secret was returned")
+        try:
+            write_private_text(signing_path, signing_secret)
+        except (OSError, ValueError):
+            raise Outcome(EXIT_CONFIG, "partial", "wake registered but its signing secret could not be saved") from None
+        output["signing_secret_saved"] = True
+    return output
+
+
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
+    if args.command == "wake":
+        return configure_wake(args, bridge_factory)
     if args.command == "watch-status":
         tz = timezone(args) if args.tz or os.environ.get("GARMIN_BRIEF_TZ") else dt.timezone.utc
         status = paired_watch_status(make_bridge(args, bridge_factory))
@@ -2139,6 +2231,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         return {
             "kind": "watch_status",
             "paired": True,
+            **wake_status_fields(status),
             "app_version": status.get("app_version"),
             "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None,

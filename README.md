@@ -24,6 +24,8 @@
 2. **建立我的每日問答組。** 想持續記錄時，跟助理選好題目、選項與哪些答案代表平常狀況。預設五題，包含身體有沒有不舒服。日後在聊天回答，助理會按日期保存，累積足夠紀錄後可與 Garmin 數據對照。
 3. **確認我的課表與服務。** 可只收恢復建議、沿用自己的課表，或請助理依近期訓練、目標和可用時間擬一份。先看內容，再決定是否採用。想定時收到時，助理會核對排程的時區與下次執行時間，說明會收到什麼，以及如何更改或暫停。也可以隨時手動詢問。
 
+想在運動結束後自動收到回顧，可在配對後設定[運動事件與 Grok Routine](#workout-recap)。
+
 ## 有課表時會收到什麼？
 
 晨間建議會根據昨晚的恢復和昨天的活動，把今天的訓練放進一句話，例如「昨天長跑後，昨晚比平常少睡一小時，今天原訂的慢跑就放輕鬆。」助理只引用 Garmin 實際量到的指標。
@@ -63,3 +65,16 @@ Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片�
 3. 助理回傳 `test_card_ver` 有值，代表 Bridge 已接收卡片。保持手錶與手機連線，等下一次錶面同步。手錶顯示 **「連線成功」或「SETUP OK」**，長按中間能看到內容，即確認手錶收到首卡。測試卡會寫入日間卡位，有效 40 分鐘。定時晨報或睡前提醒要在上方第三步另行啟用。
 
 如果一直沒收到，先打開手機 Garmin Connect 同步，再確認手錶目前選用的是當初配對的那個 PacePal 錶面。請助理查看上一次檢查回傳的 `last_sync_at` 與預估等待分鐘 `expected_watch_sync_within_min`。配對碼過期時，保持連線，等錶面出現下一組碼後重開手機設定。若錶面明確顯示「配對已暫停」，才依錶上提示重試。已配對的人請保持 Agent Mode 開啟；關閉會解除配對。需要協助可以[回報問題](https://github.com/atomchung/pacepal-recovery/issues)，請只附錶款、版本和錯誤訊息，遮掉配對碼、金鑰和健康資料。
+
+<a id="workout-recap"></a>
+
+## 運動後如何自動收到回顧？
+
+**先選擇怎麼啟動助理。** 隨時在聊天說「幫我看看今天的運動」就能手動查詢。想固定時間回顧，可和助理約定時區與時間，請它讀回已啟用的排程。若想運動結束後自動喚起 Grok Bot，請先配對支援 Agent Mode 的 PacePal 錶面，再設定下面的 webhook。它是一個讓 Wrist Bridge 通知你自己的 Grok Routine 開始工作的網址。
+
+1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，依這份試用包的 SKILL.md 查我的 Garmin 紀錄，準備運動後回顧。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。若設定事件篩選，請用 `reason = activity_completed`。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
+2. **讓配對好的 Bridge 知道要通知哪個 Routine。** 在私人 Secrets 設定 `PACEPAL_WAKE_URL` 為 Routine URL，`PACEPAL_WAKE_AUTHORIZATION` 可直接貼入該頁複製的完整 Authorization 標頭，也可使用以 `Bearer ` 開頭的值。請直接在 Secrets 輸入這兩項，再讓助理執行 `python3 scripts/brief.py wake register`，用 `python3 scripts/brief.py watch-status` 確認 `webhook_configured` 為 true。請勿把 URL 或授權貼到聊天、截圖或 issue。
+3. **運動後分段查結果。** 錶面下次將運動完成事件同步給 Bridge 後，請助理用 `watch-status` 讀取 `webhook_delivery` 的時間、結果與可用的 HTTP 狀態。收到 HTTP 200 表示 Grok 接受請求；事件篩選未匹配時也可能回 200。打開自己的 Grok Bot 聊天，看這次 Routine 的執行紀錄與結果，才能確認助理真的執行。支援版本可依 SKILL.md 取回實績，預覽後送出指定活動的錶卡。Bridge 回傳卡片版本後，還要等手錶同步並看到該次回顧，才確認錶上顯示。若 `webhook_delivery_supported` 為 false 或狀態沒有該欄位，送達狀態未知。支援回執但 `webhook_delivery` 為 null 時，目前沒有可讀的結果。
+4. **已觸發，Garmin 尚無新紀錄？** Bridge 對同一配對的事件有 30 分鐘冷卻期；狀態為 `cooldown` 時，這次不會再通知 Grok。先讓手錶同步到 Garmin Connect。可在同一個聊天手動重查，或讓已獲你同意的宿主排一個約 10 分鐘後、同一當地日內的補查。每人只保留一個待執行的補查，執行後就結束。若另有已啟用的當日運動檢查，可在那次接續。助理用實際取得的 Garmin 活動 ID 去重，不能從 webhook 的時間推定是哪一堂；讀不到紀錄時先不發卡。若宿主無法安排稍後執行，助理會告訴你如何手動再查。請在宿主讀回下次執行時間，才把補查視為已安排。
+
+要停用運動事件，請助理執行 `python3 scripts/brief.py wake remove` 並用 `watch-status` 確認，再暫停 Grok Routine 與為它建立的補查。晨報、睡前提醒和手錶配對可分別管理。
