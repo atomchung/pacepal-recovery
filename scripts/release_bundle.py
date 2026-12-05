@@ -32,6 +32,13 @@ def build(repo, revision, dest):
     commit = git(repo, 'rev-parse', '--verify', revision + '^{commit}').decode().strip()
     if dest.exists() and any(dest.iterdir()):
         raise ValueError('destination must be empty')
+    # The target must ship this exact exporter and verifier, including its list.
+    try:
+        target_exporter = git(repo, 'show', commit + ':scripts/release_bundle.py')
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('target commit has no release exporter; use a compatible committed exporter') from exc
+    if target_exporter != Path(__file__).read_bytes():
+        raise ValueError('exporter differs from target commit; run the exporter from that commit')
     # Read only the explicit list from the commit, never the working tree.
     content = {name: git(repo, 'show', commit + ':' + name) for name in FILES}
     dest.mkdir(parents=True, exist_ok=True)
