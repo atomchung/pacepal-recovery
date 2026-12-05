@@ -4,7 +4,7 @@
 
 Ask your own AI assistant how you slept and which recovery signals your Garmin recorded. You can read your first summary in chat with any device that syncs the relevant measurements to Garmin Connect. To see a short card or today's workout on your wrist, add a compatible PacePal watch face with Agent Mode. Journal answers stay in your private assistant workspace.
 
-Garmin supplies measurements and personal baselines. Your assistant uses overnight recovery, your recorded training loads and how you feel to estimate a recovery score out of 100 and a target range in Garmin activity-load units. It explains how the plan fits today and leaves unsupported numbers out. After pairing, asking in chat returns the published morning assessment. The bedtime card uses Garmin’s sleep need for tonight, including its history adjustment. Workout recaps use that same bedtime.
+Garmin supplies measurements and personal baselines. Your assistant uses overnight recovery, your recorded training loads and how you feel to estimate a recovery score out of 100 and a target range in Garmin activity-load units. It uses familiar activities from your history to suggest an option or intensity for today. Unsupported numbers are omitted. Only private morning questions are personalized by default. Suggestions and workout reviews work without a plan. Choosing another sport does not count as a missed session. After pairing, asking in chat returns the published morning assessment. The bedtime card uses Garmin’s sleep need for tonight, including its history adjustment. Workout recaps use that same bedtime.
 
 ## Start or resume setup
 
@@ -19,11 +19,11 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 > Use the SKILL.md at https://github.com/atomchung/pacepal-recovery to help me see my first Garmin recovery summary in chat.
 
-**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → the installed PacePal face (PacePal Beta for testers) → Settings. In Beta 1.1.3, select and copy the entire **Start message for your AI assistant** field. Here is the same message:
+**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → the installed PacePal face (PacePal Beta for testers) → Settings. In Beta 1.1.6, select and copy the entire **Start message for your AI assistant** field. Here is the same message:
 
-> Set up recovery tips and workouts on my PacePal watch face. https://github.com/atomchung/pacepal-recovery
+> Set up morning questions in chat and daily advice on my PacePal watch face. https://github.com/atomchung/pacepal-recovery
 
-Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, journal questions in chat, and my existing training plan.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
+Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, morning questions in chat.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
 Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. Give your assistant access to this Git repository. In an existing checkout, run `git pull --ff-only origin main` to update and keep the existing pairing, credentials and schedules.
 
@@ -31,7 +31,7 @@ Legacy `fallback` calls accept `--lang` and skip delivery without reading or cha
 
 1. **Connect my assistant.** In chat, verify your Garmin key and read the first available measurements. For watch delivery, check the installed face and pairing first, then verify Garmin and confirm the test card on your wrist. You can stop after a one-time summary.
 2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date so you can review and correct them later.
-3. **Confirm my plan and service.** Choose recovery only, bring your existing plan, or ask for a draft based on your recent training, goals and available time. Review it before activation. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
+3. **Confirm delivery.** Existing accepted plans stay active. A new plan is drafted only on request and activated after your acceptance. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
 
 Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
 
@@ -39,7 +39,7 @@ For workout recaps, you can ask your assistant to check Garmin on a schedule. To
 
 ## What happens between bedtime and the next day?
 
-The bedtime card appears at the agreed time. Once its action time has passed, the watch hides the timed instruction, keeps the last night card and shows “Syncing”. The next daytime card takes over when your assistant has finished the recommendation and the watch receives it. You can ask about progress in private chat.
+At the agreed time the bedtime card appears. After the target time, the received goal stays visible. Hold to read its date and full details until a later morning card arrives. A workout can temporarily take priority. Withdrawn cards are removed.
 
 The assistant can work with complete, partial or missing overnight measurements and explains the evidence available. Routine syncs and rereads keep the same recommendation. You can give the assistant new information and ask it to revise or withdraw advice. The watch applies that change on its next successful sync. Updates are silent, with no vibration, phone follow-up or morning replay. You can ask the assistant to list, correct or remove its saved context. Recovery keeps its own private context and plan, separate from Long Run Hybrid Coach.
 
@@ -49,7 +49,7 @@ The morning recommendation brings today's session together with last night's rec
 
 After exercise, your assistant checks what you did, any feedback you shared, the morning's recovery context and what else you have planned. It uses those facts to write one useful sentence. If you lifted this morning and want to run tonight, it can suggest when to reassess how your legs feel. It gives a rest range only when the evidence supports one. When there is no new action, the assistant can keep just the activity record.
 
-A plan can include two different sports on the same day. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. Each saved workout has its own receipt. When two recaps arrive before one watch sync, the single day slot shows the latest useful workout by its actual completion time.
+A plan can include two different sports on the same day. After exercise the agent confirms any remaining session against the morning assessment and actuals. Cancelled or uncertain arrangements are omitted. The same night's unexpired sleep target carries across midnight. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. Each saved workout has its own receipt. When two recaps arrive before one watch sync, the single day slot shows the latest useful workout by its actual completion time.
 
 ## Which assistant should I open?
 
@@ -68,7 +68,7 @@ A plan can include two different sports on the same day. Use local `start_time` 
 **Already paired?** To keep your existing pairing, leave Agent Mode on. Your assistant runs `python3 scripts/brief.py watch-status` to check the pairing and last reported version and sync time. A missing or old version may need another sync. Switching Agent Mode off unpairs the face.
 
 1. Open the listing on your phone, check compatible devices and install or update PacePal in Connect IQ Store. Sync with Garmin Connect and select PacePal on your watch. You'll see the walking creature. [PacePal on Connect IQ](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)
-2. In Connect IQ Store, open the installed PacePal face's settings. The public listing checked on December 4 offers the 1.0.0 journey face. Invited testers use the Beta installation link from the trial team and open **PacePal Beta** 1.1.3. To connect a new watch, enable **Agent Mode** and save. If your installed version only shows the walking face (such as 1.0.0), check for an update or use chat until a compatible version is available.
+2. In Connect IQ Store, open the installed PacePal face's settings. The public listing checked on December 4 offers the 1.0.0 journey face. Invited testers use the Beta installation link from the trial team and open **PacePal Beta** 1.1.6. To connect a new watch, enable **Agent Mode** and save. If your installed version only shows the walking face (such as 1.0.0), check for an update or use chat until a compatible version is available.
 3. For a new pairing, keep the phone and watch connected. Reopen the settings for the **AI assistant pairing code**, or read it on the watch if your version only shows the switch. The eight-character code is single-use and expires in 15 minutes. In private chat, give the code to your assistant. It runs `python3 scripts/brief.py pair --code <CODE>` and saves the long-lived credential privately. If the host only stores secrets as environment variables, enter the code on the pairing page yourself and save its `WRIST_BRIDGE_TOKEN` and `WRIST_BRIDGE_URL` in Secrets. Use one pairing method. [Wrist Bridge pairing](https://wrist-bridge-production.up.railway.app/p?lang=en)
 
 Wrist Bridge receives the text sent to the watch, which can include recovery measurements. The Garmin key stays with your assistant. [Bridge privacy](https://wrist-bridge-production.up.railway.app/privacy?lang=en)

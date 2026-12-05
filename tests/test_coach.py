@@ -245,18 +245,19 @@ class CoachCoreTests(unittest.TestCase):
         second = {"type": "running", "minutes": 43, "id": 11}
         facts = {"date": date, "activity": first, "activities_complete": True, "today_activities": [first]}
         morning = {"state": "easy", "tone": "caution", "for_date": date}
-        card = coach.build_planned_activity_card(facts, plan, lang="zht", morning_card=morning)
+        self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan, morning_card=morning))
+        card = coach.build_planned_activity_card(facts, plan, lang="zht", coach_plan="輕鬆跑", morning_card=morning)
         self.assertIn("今日另排", card["plan"])
-        self.assertIn("強度依晨間建議", card["plan"])
+        self.assertIn("輕鬆跑", card["plan"])
         self.assertIn("22分肌力", card["detail"])
         self.assertIn("原訂：", card["detail"])
         self.assertNotIn("完成", card["headline"])
         for snapshot in (dict(facts, activities_complete=False), dict(facts, today_activities=[first, second])):
-            self.assertNotIn("plan", coach.build_planned_activity_card(snapshot, plan, morning_card=morning))
+            self.assertNotIn("plan", coach.build_planned_activity_card(snapshot, plan, coach_plan="輕鬆跑", morning_card=morning))
         self.assertIsNone(coach.build_planned_activity_card(dict(facts, today_activities=[first, dict(first, id=12)]), plan))
         self.assertIsNone(coach.build_planned_activity_card(dict(facts, activity={"type": "indoor_cardio"}), plan))
 
-        self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan, morning_card=dict(morning, state="rest")))
+        self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan, coach_plan="輕鬆跑", morning_card=dict(morning, state="rest")))
         self.assertNotIn("plan", coach.build_planned_activity_card(facts, plan))
         run = next(s for s in plan["sessions"] if s["date"] == date and s["sport"] == "run")
         run["start_time"] = "19:00"
@@ -264,13 +265,13 @@ class CoachCoreTests(unittest.TestCase):
         self.assertIs(coach.pick_primary_session([run, lift]), lift)
         timed = dict(facts, checked_at="18:30", timezone="Asia/Taipei")
         offset = brief.timezone(brief.parse_args(["activity", "--tz", "+08:00"]))
-        card = coach.build_planned_activity_card(timed, plan, lang="zht", morning_card=morning, timezone=offset)
-        self.assertIn("下一堂（原訂）19:00", card["plan"])
+        card = coach.build_planned_activity_card(timed, plan, lang="zht", coach_plan="輕鬆跑", morning_card=morning, timezone=offset)
+        self.assertIn("下一堂 19:00", card["plan"])
         self.assertEqual(card["next_plan_until"], int(dt.datetime.fromisoformat(date + "T19:00:00+08:00").timestamp()))
-        self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, morning_card=morning, timezone=offset))
+        self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, coach_plan="輕鬆跑", morning_card=morning, timezone=offset))
         agent_today = dict(morning, tone="neutral", detail="Walk during lunch.")
-        later = coach.build_planned_activity_card(timed, plan, lang="en", morning_card=agent_today, timezone=offset)
-        self.assertIn("Next planned: 19:00", later["plan"])
+        later = coach.build_planned_activity_card(timed, plan, lang="en", coach_plan="Easy jog", morning_card=agent_today, timezone=offset)
+        self.assertIn("Next: 19:00", later["plan"])
         self.assertNotIn("follow morning advice", later["plan"])
         self.assertEqual(later["next_plan_until"], card["next_plan_until"])
         run["start_time"] = "7pm"

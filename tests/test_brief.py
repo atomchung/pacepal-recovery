@@ -770,6 +770,15 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertFalse(complete)
         self.assertIsNone(facts["yesterday_load"])
         self.assertFalse(facts["history_complete"])
+        self.assertIsNone(facts["recorded_days_by_activity"])
+
+    def test_activity_mix_counts_distinct_recorded_days_without_requiring_load(self):
+        acts = [{"startTimeLocal": "2026-01-" + day + " 08:00:00", "activityType": {"typeKey": kind}}
+                for day, kind in [("07", "running"), ("07", "running"), ("06", "running"),
+                                  ("06", "strength_training"), ("05", None), ("09", "walking")]]
+        history = brief.personal_training_load(FullFakeGarmin(acts=acts), dt.date(2026, 1, 10), [], True)
+        self.assertEqual(history["recorded_days_by_activity"], {"running": 2, "strength_training": 1})
+        self.assertIsNone(history["median_training_day_load"])
 
     def test_training_load_compares_only_complete_recorded_training_days(self):
         acts = [{"startTimeLocal": "2026-01-07 08:00:00", "activityTrainingLoad": 30},
