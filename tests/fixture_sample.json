@@ -458,6 +458,7 @@
       },
       "startTimeLocal": "2026-12-01 12:15:00",
       "duration": 2400.0,
+      "elapsedDuration": 2400.0,
       "averageHR": 156.0,
       "activityTrainingLoad": 82.0
     }

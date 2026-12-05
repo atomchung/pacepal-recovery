@@ -314,6 +314,11 @@ class CoachCoreTests(unittest.TestCase):
         self.assertIn("下一堂（原訂）19:00", card["plan"])
         self.assertEqual(card["next_plan_until"], int(dt.datetime.fromisoformat(date + "T19:00:00+08:00").timestamp()))
         self.assertNotIn("plan", coach.build_planned_activity_card(dict(timed, checked_at="19:00"), plan, morning_card=morning, timezone=offset))
+        agent_today = dict(morning, tone="neutral", detail="Walk during lunch.")
+        later = coach.build_planned_activity_card(timed, plan, lang="en", morning_card=agent_today, timezone=offset)
+        self.assertIn("Next planned: 19:00", later["plan"])
+        self.assertNotIn("follow morning advice", later["plan"])
+        self.assertEqual(later["next_plan_until"], card["next_plan_until"])
         run["start_time"] = "7pm"
         self.assertFalse(coach.validate_plan(plan)["valid"])
 
@@ -534,11 +539,13 @@ class CoachCliIntegrationTests(unittest.TestCase):
 
     def test_morning_post_with_and_without_plan(self):
         class FakeBridge:
+            token = "synthetic"
+
             def __init__(self):
                 self.posted = []
 
             def status(self):
-                return {"paired": True, "cards": {}, "checkins": {}}
+                return {"slot_revisions": {"day": 0, "morning": 0, "bedtime": 0}, "card_contract": 2, "activity_receipts": [], "paired": True, "cards": {}, "checkins": {}}
 
             def put_card(self, slot, card):
                 self.posted.append((slot, card))
@@ -570,12 +577,12 @@ class CoachCliIntegrationTests(unittest.TestCase):
             # 1. With --plan -> card carries 'plan' and today_plan is attached
             fb1 = FakeBridge()
             code1, out1 = self._run_cli(
-                ["morning", "--post", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
+                ["morning", "--post", "--coach-detail", "Run easy today.", "--coach-plan", "35m easy", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
                 env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture)},
                 bridge_factory=lambda: fb1,
             )
             self.assertEqual(code1, 0)
-            self.assertIn("today_plan", out1)
+            self.assertEqual(out1["planned_sessions"], plan["sessions"])
             self.assertEqual(len(fb1.posted), 1)
             self.assertIn("plan", fb1.posted[0][1])
             assert_card_matches_contract(self, fb1.posted[0][1])
@@ -583,7 +590,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
             # 2. Without --plan (and GARMIN_COACH_PLAN pointing to non-existent file) -> recovery-only card, no 'plan'
             fb2 = FakeBridge()
             code2, out2 = self._run_cli(
-                ["morning", "--post", "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
+                ["morning", "--post", "--coach-detail", "Walk after lunch.", "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
                 env_overrides={
                     "GARMIN_BRIEF_FIXTURE": str(fixture),
                     "GARMIN_COACH_PLAN": str(pathlib.Path(tmp) / "missing.json"),
@@ -605,6 +612,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
                         "startTimeLocal": f"{sample_date} 18:30:00",
                         "activityType": {"typeKey": "running"},
                         "duration": 2520,
+                        "elapsedDuration": 2520,
                         "distance": 8200,
                         "averageHR": 164,
                         "activityTrainingLoad": 98,
@@ -612,7 +620,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
                 ]
             }), encoding="utf-8")
             code3, out3 = self._run_cli(
-                ["activity", "--post", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T19:20:00+08:00"],
+                ["activity", "--post", "--activity-id", "99", "--coach-detail", "Cool down.", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T19:20:00+08:00"],
                 env_overrides={"GARMIN_BRIEF_FIXTURE": str(act_fixture)},
                 bridge_factory=lambda: fb3,
             )
