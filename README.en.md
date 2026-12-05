@@ -21,7 +21,7 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 > Set up recovery tips and workouts on my PacePal watch face. https://github.com/atomchung/pacepal-recovery
 
-Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, journal questions in chat, and my existing training plan.” You can also ask for bedtime reminders, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
+Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, journal questions in chat, and my existing training plan.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
 Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. During the private trial it needs authorized repo access or the trial package. Extract the entire package into its private workspace before setting up keys. [Download ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
 
@@ -33,13 +33,19 @@ Ask “Which services are on, where will I receive them, and when is the next on
 
 For workout recaps, you can ask your assistant to check Garmin on a schedule. To wake Grok Bot from a watch event, pair the face and set up the [Grok Routine trigger](#workout-recap).
 
+## What happens between bedtime and the next day?
+
+The bedtime card appears at the agreed time. Once its action time has passed, the watch hides the timed instruction, keeps the last night card and shows “Syncing”. The next daytime card takes over when your assistant has finished the recommendation and the watch receives it. You can ask about progress in private chat.
+
+The assistant can work with complete, partial or missing overnight measurements and explains the evidence available. Routine syncs and rereads keep the same recommendation. You can give the assistant new information and ask it to revise or withdraw advice. The watch applies that change on its next successful sync. Updates are silent, with no vibration, phone follow-up or morning replay. Recovery keeps its own private context and plan, separate from Long Run Hybrid Coach.
+
 ## What will I see with a plan?
 
 The morning recommendation brings today's session together with last night's recovery and yesterday's activity. For example, “You slept an hour less after yesterday's long run, so keep today's planned jog easy.” Your assistant uses the measurements Garmin actually recorded.
 
-After exercise, your assistant checks what you did, any feedback you shared, the morning's recovery context and what else you have planned. It uses those facts to write one useful sentence. If you lifted this morning and want to run tonight, it can suggest when to reassess how your legs feel. It gives a rest range only when the evidence supports one. Without a coach's message the card shows the workout record.
+After exercise, your assistant checks what you did, any feedback you shared, the morning's recovery context and what else you have planned. It uses those facts to write one useful sentence. If you lifted this morning and want to run tonight, it can suggest when to reassess how your legs feel. It gives a rest range only when the evidence supports one. When there is no new action, the assistant can keep just the activity record.
 
-A plan can include two different sports on the same day. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. A Bridge with per-activity support can accept separate cards for multiple workouts, but the watch has one daytime slot and may only display the last one. Your assistant checks the connected service's capability.
+A plan can include two different sports on the same day. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. Each saved workout has its own receipt. When two recaps arrive before one watch sync, the single day slot shows the latest useful workout by its actual completion time.
 
 ## Which assistant should I open?
 
@@ -82,6 +88,6 @@ Already using a Grok Routine? Ask your assistant to inspect the existing registr
 3. **Check what happened after a workout.** Once the face syncs an activity-completed event to Bridge, read `webhook_delivery` in `watch-status` for the latest time, result and any available HTTP status. HTTP 200 means Grok accepted the request. A filter can still skip the event. Open the Bot's chat to confirm a matching Routine ran and see its result. With a compatible kit, the assistant reads the synced activity, previews it and publishes the card for that activity. The returned card version confirms Bridge acceptance. Seeing that workout on your watch after sync confirms wrist delivery. If `webhook_delivery_supported` is false or absent, delivery is unknown. On a Bridge with receipt support, a null `webhook_delivery` means there is no recorded result to inspect.
 4. **If Grok wakes before the workout reaches Garmin**, sync the watch to Garmin Connect. A pairing also has a 30-minute webhook cooldown. A `cooldown` result means this event did not send another request. Ask for another check in the same chat, or use an already authorized internal silent catch-up. This does not send a proactive notification. Keep at most one pending follow-up per user and end it after that check. An already-enabled workout check later that day can also catch up. Deduplicate by the Garmin activity ID once a record appears. The webhook timestamp cannot identify which activity triggered it. If the host cannot check again on its own, use the manual check. Verify the scheduled follow-up's next run before relying on it.
 
-To stop event-driven recaps, have your assistant run `python3 scripts/brief.py wake remove`, verify with `watch-status`, then pause the Grok Routine and its follow-up checks. You can manage the morning brief, bedtime reminders and watch pairing separately.
+To stop event-driven recaps, have your assistant run `python3 scripts/brief.py wake remove`, verify with `watch-status`, then pause the Grok Routine and its follow-up checks. You can manage the morning brief, bedtime cards and watch pairing separately.
 
 Weekly reviews and habit statistics are deferred; journal questions continue only in relevant conversations.

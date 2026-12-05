@@ -1238,7 +1238,7 @@ def build_planned_activity_card(
     if (not activity_facts.get("activities_complete") or not recorded or len(sessions) != 2
             or not morning_card or morning_card.get("for_date") != for_date
             or morning_card.get("state") not in ("easy", "push")
-            or morning_card.get("tone") not in ("good", "easy", "caution")):
+            or morning_card.get("tone") not in ("good", "easy", "caution", "neutral")):
         return card
     other = next((s for s in sessions if s is not primary), None)
     if (not other or other.get("sport") not in ("strength", "run")
@@ -1255,7 +1255,7 @@ def build_planned_activity_card(
               {"zht": "今日另排：", "zhs": "今日另排：", "en": "Also planned: "})
     note = {"zht": "，強度依晨間建議", "zhs": "，强度依晨间建议", "en": " (follow morning advice)"}
     prefix = labels[lang] + (start + " " if start else "")
-    suffix = note[lang] if morning_card["state"] == "easy" else ""
+    suffix = note[lang] if morning_card["state"] == "easy" and morning_card.get("tone") != "neutral" else ""
     title = clean_watch_text(other.get("title"), MAX_PLAN - len(prefix) - len(suffix))
     card["plan"] = prefix + title + suffix
     return card

@@ -13,7 +13,7 @@ DAY = "2026-01-10"
 
 
 def workout(aid, time, kind):
-    return {"activityId": aid, "startTimeLocal": f"{DAY} {time}:00", "duration": 1800,
+    return {"activityId": aid, "startTimeLocal": f"{DAY} {time}:00", "duration": 1800, "elapsedDuration": 1800,
             "activityType": {"typeKey": kind}}
 
 
@@ -58,14 +58,13 @@ class ActivityDeliveryTest(unittest.TestCase):
         with self.assertRaises(brief.Outcome):
             self.run_activity("20:05", "--activity-id", "102", "--coach-detail", "watch only")
 
-    def test_older_bridge_does_not_forward_workout_next_session_as_morning_plan(self):
+    def test_missing_per_activity_receipts_blocks_final_write(self):
         bridge = fixtures.FakeBridge()
-        with patch.object(brief, "load_optional_plan", return_value={"sessions": []}), patch.object(
-                brief.coach, "build_planned_activity_card", return_value={
-                    "state": "payoff", "for_date": DAY, "headline": "STRENGTH LOGGED", "plan": "Next planned run"}):
-            facts = self.run_activity("09:00", "--post", bridge=bridge)
-        self.assertFalse(facts["bridge"]["per_activity"])
-        self.assertNotIn("plan", bridge.put_calls[0][1])
+        with patch.object(bridge, "status", return_value={"card_contract": 2}):
+            with self.assertRaises(brief.Outcome) as missing:
+                self.run_activity("09:00", "--post", "--activity-id", "101", "--coach-detail", "Walk.", bridge=bridge)
+            self.assertEqual(missing.exception.code, brief.EXIT_NETWORK)
+            self.assertFalse(bridge.put_calls)
 
     def test_paginated_and_late_synced_records_keep_each_distinct_id(self):
         self.garmin._acts = [workout(i, "09:00", "running") for i in range(1, 24)]
@@ -108,10 +107,10 @@ class ActivityDeliveryTest(unittest.TestCase):
         self.assertFalse(list(self.root.iterdir()))
         self.garmin._acts.append(workout(100, "07:00", "walking"))
         message = "You logged 30 minutes of strength this morning."
-        posted = self.run_activity("20:00", "--post", "--activity-id", "101", "--coach-detail", message, bridge=bridge)
+        posted = self.run_activity("09:00", "--post", "--activity-id", "101", "--coach-detail", message, bridge=bridge)
         self.assertEqual(posted["activity"]["id"], 101)
         self.assertEqual(bridge.put_calls[0][1]["detail"], message)
-        self.assertEqual(posted["remaining_activities"], 2)
+        self.assertEqual(posted["remaining_activities"], 1)
         with self.assertRaises(brief.Outcome) as missing:
             self.run_activity("20:00", "--post", "--activity-id", "444", "--coach-detail", message, bridge=bridge)
         self.assertEqual(missing.exception.code, brief.EXIT_LATER)
@@ -147,6 +146,8 @@ class ActivityDeliveryTest(unittest.TestCase):
                     self.fail = False
                     raise brief.Outcome(brief.EXIT_NETWORK, "error", "synthetic failure")
                 self.receipts.append({"for_date": DAY, "delivery_key": payload["activity_key"]})
+                if payload.get("record_only"):
+                    return {"disposition": "recorded", "duplicate": False}
                 return super().put_card(slot, payload)
 
         bridge = ReceiptsBridge()
@@ -160,3 +161,70 @@ class ActivityDeliveryTest(unittest.TestCase):
             self.run_activity("20:10", "--post", bridge=bridge)
         self.assertEqual(skipped.exception.code, brief.EXIT_DONE)
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_completion_time_uses_actual_elapsed_or_explicit_utc_end(self):
+        now = dt.datetime.fromisoformat(f"{DAY}T10:00:00+08:00")
+        start = now.replace(hour=8)
+        expected = int(start.timestamp()) + 3600
+        self.assertEqual(brief.activity_end_epoch({"elapsedDuration": 3600, "duration": 500}, start, now), expected)
+        self.assertEqual(brief.activity_end_epoch({"endTimeGMT": DAY + "T01:00:00Z"}, start, now), expected)
+        for item in ({"duration": 3600}, {"movingDuration": 3600}, {"elapsedDuration": -1},
+                     {"elapsedDuration": 999999}, {"endTimeGMT": "invalid"}, {"elapsedDuration": float("nan")}):
+            with self.subTest(item=item):
+                self.assertIsNone(brief.activity_end_epoch(item, start, now))
+
+    def test_previous_night_activity_uses_completion_date_without_replaying_older_records(self):
+        self.garmin._acts = [dict(workout(103, "23:45", "running"), startTimeLocal="2026-01-09 23:45:00"),
+                             dict(workout(104, "19:00", "running"), startTimeLocal="2026-01-09 19:00:00")]
+        facts = self.run_activity("00:20", "--preview")
+        self.assertEqual((facts["activity"]["id"], facts["date"], facts["remaining_activities"]), (103, DAY, 0))
+
+    def test_old_bridge_can_preview_but_cannot_silently_drop_ordering(self):
+        bridge = fixtures.FakeBridge()
+        with patch.object(bridge, "status", return_value={"activity_receipts": []}):
+            bridge.token = "synthetic"
+            self.assertEqual(self.run_activity("09:00", "--post", "--preview", bridge=bridge)["status"], "preview")
+            with self.assertRaises(brief.Outcome) as outdated:
+                self.run_activity("09:00", "--post", "--activity-id", "101", "--coach-detail", "Walk.", bridge=bridge)
+            self.assertEqual(outdated.exception.code, brief.EXIT_CONFIG)
+        self.assertEqual(bridge.put_calls, [])
+
+    def test_no_action_undated_and_expired_are_recorded_without_display(self):
+        class RecordingBridge(fixtures.FakeBridge):
+            token = "synthetic"
+            def status(self):
+                return dict(super().status(), activity_receipts=[])
+
+            def put_card(self, slot, payload):
+                self.put_calls.append((slot, payload))
+                return {"disposition": "recorded", "duplicate": False}
+
+        for at, extra, elapsed in (("09:00", (), 1800), ("09:00", ("--coach-detail", "Walk."), None),
+                                   ("12:00", ("--coach-detail", "Walk."), 1800)):
+            with self.subTest(at=at, elapsed=elapsed):
+                bridge = RecordingBridge()
+                self.rows[0]["elapsedDuration"] = elapsed
+                result = self.run_activity(at, "--post", "--activity-id", "101", *extra, bridge=bridge)
+                self.assertEqual((result["status"], result["bridge"]["action"]), ("record_only", "record_only"))
+                payload = bridge.put_calls[0][1]
+                self.assertTrue(payload["record_only"])
+                self.assertNotIn("detail", payload)
+                self.assertEqual("activity_end_at" in payload, elapsed is not None)
+                self.assertNotIn("ver", result["bridge"])
+
+    def test_only_explicit_night_action_gets_short_end_bound(self):
+        bridge = fixtures.FakeBridge()
+        bridge.token = "synthetic"
+        status = dict(bridge.status(), activity_receipts=[])
+        with patch.object(bridge, "status", return_value=status):
+            flags = ["--post", "--activity-id", "102", "--coach-detail", "Cool down now."]
+            normal = self.run_activity("19:40", *flags, bridge=bridge)["bridge"]["card"]
+            self.assertNotIn("night_action", normal)
+            urgent = self.run_activity("19:40", *flags, "--night-action", bridge=bridge)["bridge"]["card"]
+            self.assertTrue(urgent["night_action"])
+            self.assertEqual(urgent["expires_at"] - urgent["activity_end_at"], 30 * 60)
+            for reason in ("held", "superseded"):
+                with patch.object(bridge, "put_card", return_value={"disposition": reason, "duplicate": False}):
+                    result = self.run_activity("19:40", *flags, bridge=bridge)
+                    self.assertEqual(result["bridge"]["disposition"], reason)
+                    self.assertNotIn("ver", result["bridge"])
