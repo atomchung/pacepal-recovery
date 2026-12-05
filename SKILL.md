@@ -13,9 +13,9 @@ Use the language and delivery channel the user chose. Open the complete project 
 
 Read the user's request, private setup note and `python3 scripts/brief.py services status` first. For ongoing service, inspect the current host jobs, including on older installations without a saved selection. A request for one summary goes straight to the Garmin check and preview.
 
-Ask for missing choices together: morning, bedtime, after each workout, private questions or plan, destination and local timing. Use the services already named. For two separately saved workouts, retain each activity identity; the second event can fall within the Bridge cooldown.
+For new ongoing use, personalize only the private morning questions by default. Do not ask about a weekly plan or create one unless requested. An older generic watch setup message mentioning workouts does not select a plan. Ask only for missing connection or timing details for requested services. For two separately saved workouts, retain each activity identity; the second event can fall within the Bridge cooldown.
 
-Save the complete agreed selection once, e.g. `python3 scripts/brief.py services select morning bedtime activity --channel watch --tz Asia/Taipei`. Keep previous choices outside the requested change. This saves preferences only. In the user's private workspace, retain the next unfinished step and host job IDs. Keep credentials, codes, health readings and answers out of this note. Continue with the connections and jobs below.
+Save the complete agreed selection once, e.g. `python3 scripts/brief.py services select morning journal --channel watch --tz Asia/Taipei`. Keep previous choices outside the requested change. This saves preferences only. In the user's private workspace, retain the next unfinished step and host job IDs. Keep credentials, codes, health readings and answers out of this note. Continue with the connections and jobs below.
 
 ### 1. Connect the assistant
 
@@ -27,11 +27,11 @@ For a requested private reading, run `python3 scripts/brief.py morning --preview
 
 ### 2. Agree on the daily questions
 
-For ongoing journal service, follow **Daily journal** below to save the confirmed personal questions and validate the set. Read back its prompts, options and usual answers. Use the same private set and persistent answer log when the user enters a relevant conversation. Do not schedule questions or proactive notifications. The first summary can arrive before any answers.
+For ongoing use unless the user declines questions, follow **Daily journal** below to save the confirmed personal questions and validate the set. Read back its prompts, options and usual answers. Use the same private set and persistent answer log when the user enters a relevant conversation. Do not schedule questions or proactive notifications. The first summary can arrive before any answers.
 
-### 3. Confirm the plan and delivery
+### 3. Confirm delivery
 
-Use the agreed plan choice: recovery only, an existing plan, or a new plan. Recovery only skips plan creation. For either plan path, use **Optional coach workflow** below. Offer on-demand operation and quiet card updates. Do not create proactive notification or journal jobs. Preserve the pairing. Verify the agreed service against the host jobs as described below. Report an unavailable job list as unknown.
+Keep any accepted plan. Only an explicit request to add or revise one starts the **Optional coach workflow** below. Offer on-demand operation and quiet card updates. Do not create proactive notification or journal jobs. Preserve the pairing. Verify the agreed service against the host jobs as described below. Report an unavailable job list as unknown.
 
 ### Check enabled services
 
@@ -84,7 +84,7 @@ Before a relevant recommendation, read a small private `context.md` in the user'
 
 The journal stays in its existing private log. Relevant conversations may continue pending questions; no proactive questions, phone fallback, vibration or notification jobs. Do not alter existing host schedules without authorization. Internal sync or an already authorized wake is not a user notification. The user can still ask at night. Recovery and Long Run Hybrid Coach have separate data and plans.
 
-Bedtime starts at the agreed `show_at`. After its action time, the watch keeps the received night context with “Syncing” (同步中) until it accepts a valid daytime replacement. While waiting, preserve the underlying read or delivery result. Leave the card untouched while drafting. For example, “Preparing your morning” belongs in neither the night nor the morning slot.
+Bedtime starts at the agreed `show_at`. After its action time, the watch retains the dated goal and detail until a later morning card arrives or the night is withdrawn or replaced. A workout can temporarily take priority. “Syncing” (同步中) describes pending updates. While waiting, preserve the underlying read or delivery result. Leave the card untouched while drafting. For example, “Preparing your morning” belongs in neither the night nor the morning slot.
 
 For unresolved pain, illness, chest pain or dizziness, or when a scheduled job cannot check its private safety context, run `morning --post --hold` and verify `held`. Keep the reason in private chat. While the hold applies, process activities as records only. Use `morning --post --withdraw` or `activity --post --withdraw` for a correction to that slot. Explain material revisions in the conversation. Use `--force` with a reviewed morning replacement only after checking the new evidence; ordinary sync and repeat reading keep the same conclusion.
 
@@ -102,7 +102,7 @@ After a successful post or chat acknowledgment, read its `remaining_activities`.
 
 ## Per-run execution order (watch-face mode)
 
-Read private context and relevant journal entries before interpreting the preview. For morning watch service, run `morning --post`. On `status=published`, finish a scheduled retry silently. For a user-requested check, return that version’s headline, target, sentence and plan. On `awaiting_agent`, review the dated evidence and draft one recommendation in the watch’s language. Garmin supplies measurements and personal ranges. You own the recovery assessment and today's load target. For an evidence-backed estimate, supply `--recovery-score N` (0–100) and/or `--target-load LOW HIGH` (Garmin activity-load units). Use the athlete’s measured training days, coverage and current context. Omit each unsupported number. Explain the reason and how the confirmed session fits in one sentence. Pass the final sentence to `morning --post --coach-detail TEXT`. Attach `--coach-plan TEXT` only for an accepted session that still applies. Confirm `bridge.action=set_card` and the version. Report watch receipt, host execution and user-visible display only when each has its own evidence.
+Read private context and relevant journal entries before interpreting the preview. For morning watch service, run `morning --post`. On `status=published`, finish a scheduled retry silently. For a user-requested check, return that version’s headline, target, sentence and plan. On `awaiting_agent`, review the dated evidence and draft one recommendation in the watch’s language. Garmin supplies measurements and personal ranges. You own the recovery assessment and today's load target. For an evidence-backed estimate, supply `--recovery-score N` (0–100) and/or `--target-load LOW HIGH` (Garmin activity-load units). Without an accepted session, use `personal_training_load.recorded_days_by_activity` (distinct days per known activity in the dated 28-day baseline), yesterday's actuals and recovery to suggest one suitable activity or intensity in the detail. A null or empty mix cannot establish a habit. A suggestion creates no scheduled session, missed workout or next plan. Review the activity actually completed even if different. Use measured training days, coverage and current context. Omit each unsupported number. Explain the reason and how the confirmed session fits in one sentence. Pass the final sentence to `morning --post --coach-detail TEXT`. Attach `--coach-plan TEXT` only for an accepted session that still applies. Confirm `bridge.action=set_card` and the version. Report watch receipt, host execution and user-visible display only when each has its own evidence.
 
 ## Optional coach workflow (when user wants a weekly plan)
 

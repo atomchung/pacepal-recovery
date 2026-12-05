@@ -443,7 +443,8 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
     end = today - dt.timedelta(days=2)
     start = end - dt.timedelta(days=27)
     result = {"start": start.isoformat(), "end": end.isoformat(), "yesterday_load": None,
-              "days_with_load": 0, "median_training_day_load": None, "history_complete": False}
+              "days_with_load": 0, "median_training_day_load": None, "history_complete": False,
+              "recorded_days_by_activity": None}
 
     def measured(load):
         return type(load) in (int, float) and math.isfinite(load) and load >= 0
@@ -458,11 +459,17 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
     if not complete:
         return result
     days = {}
+    activity_days = {}
     for item in items:
         day = activity_local_date(item)
         if day is None:
             return result
         days.setdefault(day, []).append(item.get("activityTrainingLoad"))
+        kind = activity_type_key(item)
+        if isinstance(kind, str) and kind != "other" and re.fullmatch(r"[a-zA-Z0-9_]{1,64}", kind):
+            activity_days.setdefault(kind, set()).add(day)
+    # Count distinct observed days even when a sport has no measured load.
+    result["recorded_days_by_activity"] = {kind: len(dates) for kind, dates in sorted(activity_days.items())}
     totals = [sum(values) for values in days.values() if all(measured(v) for v in values)]
     result.update(history_complete=True, days_with_load=len(totals))
     if totals:
@@ -1506,6 +1513,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             facts["status"] = "awaiting_agent"
             facts["next_step"] = (
                 "Review today's evidence and private context per SKILL.md. "
+                "Without an accepted session, suggest an option using recorded_days_by_activity "
+                "and available recovery evidence. Omit --coach-plan. "
                 "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
                 "Include --recovery-score N and --target-load LOW HIGH only when supported. "
                 "Scheduled runs stay silent."
