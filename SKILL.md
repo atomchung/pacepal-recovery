@@ -43,15 +43,16 @@ For “what is enabled?”, read the host's current PacePal jobs for this user. 
 | --- | --- |
 | `python3 scripts/brief.py watch-status [--tz Asia/Taipei]` | `paired`, last reported `app_version`, `last_sync_at` and `last_sync_local`; reads Bridge status without sending a card |
 | `python3 scripts/brief.py pair --code CODE [--bridge-url URL]` | `status` is `paired`; claims the 8-character watch code via `POST /v1/pair/claim` and saves the token silently to `~/.config/garmin/wrist-bridge-token` (mode 600) |
-| `python3 scripts/brief.py morning --post [--plan FILE]` | dated evidence for the Agent, with `awaiting_agent` while drafting |
-| `python3 scripts/brief.py morning --post --coach-detail TEXT [--coach-plan TEXT]` | publishes the final recommendation and any confirmed session detail |
-| `python3 scripts/brief.py bedtime [--post]` | `status` is `due` with `in_bed_by`, `remind_at`, `usual_sleep_start`, and habit deltas |
+| `python3 scripts/brief.py morning --preview --full` | read-only personal baselines and accepted sessions for a chat-only assessment. Use the published version when watch service is enabled. |
+| `python3 scripts/brief.py morning --post [--plan FILE]` | `awaiting_agent` with dated evidence, or `published` with the existing assessment |
+| `python3 scripts/brief.py morning --post --coach-detail TEXT [--coach-plan TEXT] [--recovery-score N] [--target-load LOW HIGH]` | publishes the final recommendation and any confirmed session detail |
+| `python3 scripts/brief.py bedtime [--post or --preview]` | `status` is `due` with `in_bed_by`, `remind_at`, `usual_sleep_start`, and habit deltas |
 | `python3 scripts/brief.py activity [--plan FILE] [--post]` | `status` is `ready` with one synced activity and `remaining_activities`; when a plan match is confirmed, also `planned_session` |
 | `python3 scripts/brief.py activity --post --preview` | read-only preview for coaching the selected `activity.id`; `morning_context` can be null |
 | `python3 scripts/brief.py activity --post --activity-id ID --coach-detail TEXT` | publishes a card for that recorded activity with the reviewed coaching sentence |
 | `python3 scripts/brief.py coach history [--days 28]` | `status` is `ready` with rolling 7-day run km, strength counts, load, volume delta, and recent activities |
 | `python3 scripts/brief.py coach reconcile --plan FILE [--days 14]` | `status` is `ready` with a status per planned session (`completed`, `missed`, `rest_honored`, `trained_on_rest`, `pending_today`, `upcoming`, or `needs_review`). Unmatched records are listed in `unplanned` |
-| `python3 scripts/brief.py coach validate --plan FILE` | `status` is `ok` with validated sessions and rendered `<= 72`-char `watch_plan` previews (offline; exits 2 on guardrail violations) |
+| `python3 scripts/brief.py coach validate --plan FILE` | `status` is `ok` with validated sessions and rendered `<= 72`-char `watch_plan` previews (offline; exits 2 on invalid plan structure or watch text) |
 | `python3 scripts/brief.py journal library [--lang zht\|en]` | the question bank (`journal/library.json`) with ids, options, and default `usual` values |
 | `python3 scripts/brief.py journal validate [--journal FILE]` | `status` is `ok` for the personal set (exits 2 naming the configuration problem) |
 | `python3 scripts/brief.py journal today [--journal FILE] [--date D] [--force]` | `status` is `ask` with `for_date` (yesterday) and today's questions; exit 11 when all current questions for that date are answered |
@@ -101,7 +102,7 @@ After a successful post or chat acknowledgment, read its `remaining_activities`.
 
 ## Per-run execution order (watch-face mode)
 
-Read private context and relevant journal entries before interpreting the preview. For morning watch service, run `morning --post`, if it returns `status=published`, use that version’s headline, target, sentence and plan in chat. Otherwise review the dated evidence and draft one recommendation in the watch’s language. Garmin supplies measurements and personal ranges. You own the recovery assessment and today's load target. For an evidence-backed estimate, supply `--recovery-score N` (0–100) and/or `--target-load LOW HIGH` (Garmin activity-load units). Use the athlete’s measured training days, coverage and current context. Omit each unsupported number. Explain the reason and how the confirmed session fits in one sentence. Pass the final sentence to `morning --post --coach-detail TEXT`. Attach `--coach-plan TEXT` only for an accepted session that still applies. Confirm `bridge.action=set_card` and the version. Report watch receipt, host execution and user-visible display only when each has its own evidence.
+Read private context and relevant journal entries before interpreting the preview. For morning watch service, run `morning --post`. On `status=published`, finish a scheduled retry silently. For a user-requested check, return that version’s headline, target, sentence and plan. On `awaiting_agent`, review the dated evidence and draft one recommendation in the watch’s language. Garmin supplies measurements and personal ranges. You own the recovery assessment and today's load target. For an evidence-backed estimate, supply `--recovery-score N` (0–100) and/or `--target-load LOW HIGH` (Garmin activity-load units). Use the athlete’s measured training days, coverage and current context. Omit each unsupported number. Explain the reason and how the confirmed session fits in one sentence. Pass the final sentence to `morning --post --coach-detail TEXT`. Attach `--coach-plan TEXT` only for an accepted session that still applies. Confirm `bridge.action=set_card` and the version. Report watch receipt, host execution and user-visible display only when each has its own evidence.
 
 ## Optional coach workflow (when user wants a weekly plan)
 

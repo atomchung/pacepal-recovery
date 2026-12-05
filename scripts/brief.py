@@ -1360,6 +1360,7 @@ def parse_args(argv):
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
+    sub.choices["morning"].add_argument("--full", action="store_true", help="include personal recovery and activity baselines in a read-only morning preview")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="legacy local cutoff, accepted for compatibility; partial readings are available at any time")
     sub.choices["bedtime"].add_argument("--preview", action="store_true", help="read tonight's estimated schedule without publishing or marking it sent")
@@ -1552,7 +1553,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         if args.target_load is not None:
             label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
             low, high = args.target_load
-            card["sub"] = f"{label} {low}–{high}"
+            card["sub"] = f"{label} {low}-{high}"
         if args.coach_plan:
             if not sessions:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
@@ -2255,6 +2256,8 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 or getattr(args, "activity_id", None) is not None):
             raise Outcome(EXIT_CONFIG, "error", "--withdraw requires a separate final --post")
     if args.command == "morning":
+        if args.full and not args.preview:
+            raise Outcome(EXIT_CONFIG, "error", "--full requires morning --preview")
         if args.recovery_score is not None and not 0 <= args.recovery_score <= 100:
             raise Outcome(EXIT_CONFIG, "error", "--recovery-score must be between 0 and 100")
         if args.target_load is not None and not 0 <= args.target_load[0] <= args.target_load[1] <= 9999:
@@ -2286,7 +2289,12 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     if args.command == "morning" and args.preview:
         if args.post or args.hold or args.force or args.plan:
             raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold, --force or --plan")
-        return morning_preview(make_garmin(args, garmin_factory), tz, now)
+        garmin = make_garmin(args, garmin_factory)
+        if args.full:
+            facts = morning(garmin, tz, now, {}, force=True)
+            facts["planned_sessions"] = coach.find_today_sessions(load_optional_plan(args), facts["date"])
+            return facts
+        return morning_preview(garmin, tz, now)
     if args.command == "bedtime" and args.preview:
         if args.post or args.force:
             raise Outcome(EXIT_CONFIG, "error", "bedtime preview cannot publish or replace a card")

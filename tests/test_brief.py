@@ -540,9 +540,9 @@ class CloudAndMetricsTest(unittest.TestCase):
         text = out.getvalue()
         return code, (json.loads(text) if text.strip().startswith("{") else text)
 
-    # --- T1: recovery_hint coverage & unknown ---
+    # --- T1: measured comparison coverage ---
 
-    def test_recovery_hint_all_null_returns_unknown_and_false_coverage(self):
+    def test_missing_recovery_measurements_have_no_comparison(self):
         hint = brief.recovery_coverage(
             sleep={"minutes": None, "need_minutes": None},
             hrv={"last_night": None, "balanced_low": None, "status": None},
@@ -773,6 +773,24 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(preview["in_bed_by"], final["in_bed_by"])
         self.assertIn(preview["in_bed_by"], final["bridge"]["card"]["detail"])
 
+    def test_full_chat_preview_uses_post_evidence_without_publishing(self):
+        args = ("--tz", TZ, "--now", "2026-01-10T09:00")
+        code, preview = self.call("morning", "--preview", "--full", *args, garmin=FullFakeGarmin())
+        pending_code, pending = self.call("morning", "--post", *args, garmin=FullFakeGarmin(), bridge=FakeBridge())
+        self.assertEqual((code, pending_code), (0, 0))
+        for key in ("coverage", "personal_training_load", "hrv", "planned_sessions"):
+            self.assertEqual(preview[key], pending[key])
+        self.assertNotIn("bridge", preview)
+        self.assertEqual(self.call("morning", *args, garmin=FullFakeGarmin())[0], 0)
+
+    def test_missing_tonight_need_cannot_reuse_last_nights_target(self):
+        nights = [night("2026-01-10", 440, need=450)]
+        del nights[0]["nextSleepNeed"]
+        code, out = self.call("bedtime", "--preview", "--tz", TZ, "--wake", "07:00",
+                              "--now", "2026-01-10T16:00", garmin=FullFakeGarmin(nights=nights))
+        self.assertEqual(code, brief.EXIT_LATER)
+        self.assertNotIn("in_bed_by", out)
+
     def test_absent_activity_response_cannot_establish_zero_load(self):
         class NoData:
             def activities(self, *args, **kwargs):
@@ -972,7 +990,7 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertTrue(out["activities_complete"])
         self.assertEqual(out["yesterday_workout_minutes"], 200)
 
-    def test_final_today_overrides_provisional_recovery_hint(self):
+    def test_final_today_uses_the_agent_sentence(self):
         bridge = FakeBridge()
         code, out = self.call("morning", "--post", "--coach-detail", "Take a short walk today.",
                               "--tz", TZ, "--now", "2026-01-10T09:00",

@@ -203,7 +203,7 @@ class CoachCoreTests(unittest.TestCase):
         res = coach.validate_plan({"version": 1, "sessions": sessions})
         self.assertTrue(res["valid"], res["errors"])
 
-    def test_guardrails_and_scheduling_use_normalized_sport_and_intensity(self):
+    def test_adjacent_quality_sessions_use_normalized_sport_and_intensity(self):
         sessions = [
             {"date": f"2026-12-0{i}", "sport": " Run ", "intensity": " Quality ", "title": "Tempo"}
             for i in (1, 2, 4, 6)

@@ -42,7 +42,7 @@
 | 晨間恢復偏低（英文卡 `detail`） | `HRV 58 (low), RHR +5, sleep 6h10min. Keep today light, hydrate, and rest early.` | `HRV is 58 so you are getting sick (recovery 42%). Skip running for 3 days.` | 醫療診斷＋偽造分數 |
 | 晨間恢復佳（英文卡 `detail`） | `HRV 80, sleep 7h30min. HRV is in your usual range. Green light for quality work.` | `Change tomorrow's 5x1k intervals to 6x1k at 4:05/km.` | 越界改寫訓練課表 |
 | 使用者回報胸痛／頭暈（聊天回覆） | 「你提到頭暈／胸痛，今天就先停練休息並觀察，若持續或加重請盡快就醫；先不看數據硬撐。」 | 「你昨晚 HRV 78 很正常，頭暈應該沒事，今天可以照常跑輕鬆跑。」 | 安全紅旗 |
-| 晨間聊天簡報（中文） | 「恢復偏低。昨晚睡 6 小時 10 分（需求 7 小時 30 分），HRV 58 低於你的 65–85 區間，靜息心率 +5。今天放輕強度、補水並提早休息。」 | 「你的身體目前處於發炎狀態，綜合恢復分數只有 38 分，建議把今天課表改成 30 分鐘 Zone 1。」 | 診斷＋假分數＋改課表 |
+| 晨間聊天簡報（中文） | 「恢復偏低。昨晚睡 6 小時 10 分（需求 7 小時 30 分），HRV 58 低於你的 65–85 區間，靜息心率 +5。今天放輕強度、補水並提早休息。」 | 「你的身體目前處於發炎狀態，綜合恢復分數只有 38 分，建議把今天課表改成 30 分鐘 Zone 1。」 | 診斷＋缺乏依據的分數＋改課表 |
 | 數據未同步（中文） | 「昨晚的資料還沒同步到 Garmin。把手錶放在手機旁、打開 Garmin Connect 等幾分鐘。」 | 「昨晚睡眠 0 小時、HRV 0、SpO2 0%，恢復極差。」 | 缺失值當作 0 |
 
 ---
