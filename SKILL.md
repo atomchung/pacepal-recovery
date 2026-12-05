@@ -43,7 +43,7 @@ For “what is enabled?”, read the host's current PacePal jobs for this user. 
 | --- | --- |
 | `python3 scripts/brief.py watch-status [--tz Asia/Taipei]` | `paired`, last reported `app_version`, `last_sync_at` and `last_sync_local`; reads Bridge status without sending a card |
 | `python3 scripts/brief.py pair --code CODE [--bridge-url URL]` | `status` is `paired`; claims the 8-character watch code via `POST /v1/pair/claim` and saves the token silently to `~/.config/garmin/wrist-bridge-token` (mode 600) |
-| `python3 scripts/brief.py morning --preview --full` | read-only personal baselines and accepted sessions for a chat-only assessment. Use the published version when watch service is enabled. |
+| `python3 scripts/brief.py morning --preview --full [--plan FILE]` | read-only personal baselines and accepted sessions for a chat-only assessment. Use the published version when watch service is enabled. |
 | `python3 scripts/brief.py morning --post [--plan FILE]` | `awaiting_agent` with dated evidence, or `published` with the existing assessment |
 | `python3 scripts/brief.py morning --post --coach-detail TEXT [--coach-plan TEXT] [--recovery-score N] [--target-load LOW HIGH]` | publishes the final recommendation and any confirmed session detail |
 | `python3 scripts/brief.py bedtime [--post or --preview]` | `status` is `due` with `in_bed_by`, `remind_at`, `usual_sleep_start`, and habit deltas |

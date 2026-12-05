@@ -2287,8 +2287,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             if not detail or len(detail) > MAX_DETAIL or not coach.is_printable_watch_text(args.coach_detail):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires 1–120 printable BMP characters")
     if args.command == "morning" and args.preview:
-        if args.post or args.hold or args.force or args.plan:
-            raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold, --force or --plan")
+        if args.post or args.hold or args.force:
+            raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold or --force")
+        if args.plan and not args.full:
+            raise Outcome(EXIT_CONFIG, "error", "morning --preview with --plan requires --full")
         garmin = make_garmin(args, garmin_factory)
         if args.full:
             facts = morning(garmin, tz, now, {}, force=True)

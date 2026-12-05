@@ -774,12 +774,17 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertIn(preview["in_bed_by"], final["bridge"]["card"]["detail"])
 
     def test_full_chat_preview_uses_post_evidence_without_publishing(self):
-        args = ("--tz", TZ, "--now", "2026-01-10T09:00")
+        session = {"date": "2026-01-10", "sport": "run", "intensity": "easy",
+                   "title": "Easy run", "watch_plan": "30 minutes easy"}
+        plan_path = pathlib.Path(self.tmp.name) / "accepted.json"
+        plan_path.write_text(json.dumps({"version": 1, "sessions": [session]}))
+        args = ("--tz", TZ, "--now", "2026-01-10T09:00", "--plan", str(plan_path))
         code, preview = self.call("morning", "--preview", "--full", *args, garmin=FullFakeGarmin())
         pending_code, pending = self.call("morning", "--post", *args, garmin=FullFakeGarmin(), bridge=FakeBridge())
         self.assertEqual((code, pending_code), (0, 0))
         for key in ("coverage", "personal_training_load", "hrv", "planned_sessions"):
             self.assertEqual(preview[key], pending[key])
+        self.assertEqual(preview["planned_sessions"][0]["title"], "Easy run")
         self.assertNotIn("bridge", preview)
         self.assertEqual(self.call("morning", *args, garmin=FullFakeGarmin())[0], 0)
 
