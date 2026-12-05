@@ -47,9 +47,10 @@ For “what is enabled?”, read the host's current PacePal jobs for this user. 
 | `python3 scripts/brief.py morning --post [--plan FILE]` | `awaiting_agent` with dated evidence, or `published` with the existing assessment |
 | `python3 scripts/brief.py morning --post --coach-detail TEXT [--coach-plan TEXT] [--recovery-score N] [--target-load LOW HIGH]` | publishes the final recommendation and any confirmed session detail |
 | `python3 scripts/brief.py bedtime [--post or --preview]` | `status` is `due` with `in_bed_by`, `remind_at`, `usual_sleep_start`, and habit deltas |
-| `python3 scripts/brief.py activity [--plan FILE] [--post]` | `status` is `ready` with one synced activity and `remaining_activities`; when a plan match is confirmed, also `planned_session` |
+| `python3 scripts/brief.py activity [--plan FILE]` | `status` is `ready` with one synced activity and `remaining_activities`; when a plan match is confirmed, also `planned_session` |
 | `python3 scripts/brief.py activity --post --preview` | read-only preview for coaching the selected `activity.id`; `morning_context` can be null |
 | `python3 scripts/brief.py activity --post --activity-id ID --coach-detail TEXT [--coach-plan TITLE]` | publishes a card for that recorded activity with the reviewed coaching sentence |
+| `python3 scripts/brief.py activity --post --activity-id ID --record-only` | records an explicit decision to skip the card for the selected activity |
 | `python3 scripts/brief.py coach history [--days 28]` | `status` is `ready` with rolling 7-day run km, strength counts, load, volume delta, and recent activities |
 | `python3 scripts/brief.py coach reconcile --plan FILE [--days 14]` | `status` is `ready` with a status per planned session (`completed`, `missed`, `rest_honored`, `trained_on_rest`, `pending_today`, `upcoming`, or `needs_review`). Unmatched records are listed in `unplanned` |
 | `python3 scripts/brief.py coach validate --plan FILE` | `status` is `ok` with validated sessions and rendered `<= 72`-char `watch_plan` previews (offline; exits 2 on invalid plan structure or watch text) |

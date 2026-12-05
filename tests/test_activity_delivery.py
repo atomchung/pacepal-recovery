@@ -137,6 +137,9 @@ class ActivityDeliveryTest(unittest.TestCase):
         self.assertEqual(bridge.checkin_calls, [])
         self.assertEqual(bridge.put_calls, [])
         self.assertFalse(list(self.root.iterdir()))
+        stale_routine = self.run_activity("09:00", "--post", "--force", bridge=bridge)
+        self.assertEqual((stale_routine["status"], stale_routine["activity"]["id"]), ("awaiting_agent", 101))
+        self.assertEqual((bridge.put_calls, bridge.checkin_calls), ([], []))
         self.garmin._acts.append(workout(100, "07:00", "walking"))
         message = "You logged 30 minutes of strength this morning."
         posted = self.run_activity("09:00", "--post", "--activity-id", "101", "--coach-detail", message, bridge=bridge)
@@ -184,9 +187,9 @@ class ActivityDeliveryTest(unittest.TestCase):
 
         bridge = ReceiptsBridge()
         with self.assertRaises(brief.Outcome):
-            self.run_activity("20:00", "--post", bridge=bridge)
+            self.run_activity("20:00", "--post", "--activity-id", "101", "--record-only", bridge=bridge)
         for aid, remaining in [(101, 1), (102, 0)]:
-            facts = self.run_activity("20:00", "--post", bridge=bridge)
+            facts = self.run_activity("20:00", "--post", "--activity-id", str(aid), "--record-only", bridge=bridge)
             self.assertEqual((facts["activity"]["id"], facts["remaining_activities"]), (aid, remaining))
             self.assertTrue(facts["bridge"]["per_activity"])
         with self.assertRaises(brief.Outcome) as skipped:
@@ -231,7 +234,7 @@ class ActivityDeliveryTest(unittest.TestCase):
                 self.put_calls.append((slot, payload))
                 return {"disposition": "recorded", "duplicate": False}
 
-        for at, extra, elapsed in (("09:00", (), 1800), ("09:00", ("--coach-detail", "Walk."), None),
+        for at, extra, elapsed in (("09:00", ("--record-only",), 1800), ("09:00", ("--coach-detail", "Walk."), None),
                                    ("12:00", ("--coach-detail", "Walk."), 1800)):
             with self.subTest(at=at, elapsed=elapsed):
                 bridge = RecordingBridge()

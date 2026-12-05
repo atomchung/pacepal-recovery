@@ -865,8 +865,8 @@ class CloudAndMetricsTest(unittest.TestCase):
         code, out = self.call("activity", "--post", "--tz", TZ, "--now", "2026-01-10T14:00",
                               garmin=FullFakeGarmin(acts=[]), bridge=bridge)
         self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
-        self.assertEqual(bridge.checkin_calls[-1]["slot"], "day")
-        self.assertEqual(bridge.checkin_calls[-1]["result"], "not_synced")
+        self.assertEqual(bridge.checkin_calls, [])
+        self.assertEqual(bridge.put_calls, [])
 
     # --- T1: check --bridge & GARMIN_BRIEF_FIXTURE ---
 
