@@ -168,8 +168,8 @@ class BriefTest(unittest.TestCase):
                                               "balanced_high": None, "status": None})
                 self.assertEqual((out["data_arrived"], out["minutes_after_wake"]), (None, None))
                 self.assertEqual((out["sleep"]["minutes"], out["sleep"]["end"]), (360, "06:30"))
-                self.assertFalse(out["hint"]["coverage"]["hrv"])
-                self.assertEqual(out["hint"]["reasons"], [{"signal": "sleep_below_need", "level": "yellow", "ratio": 0.8}])
+                self.assertFalse(out["coverage"]["hrv"])
+
                 self.assertIn("昨晚睡眠：6 小時 0 分", brief.render_text(out))
         # A sleep end time alone also counts as last night's sleep having arrived.
         end_only = NIGHTS_BEFORE_SYNC + [dict(NIGHTS[-1], sleepTimeSeconds=None)]
@@ -188,7 +188,7 @@ class BriefTest(unittest.TestCase):
         source = brief.FixtureGarmin({})
         args = ("morning", "--tz", TZ, "--now", "2026-01-10T11:15")
         code, facts = self.call(*args, garmin=source)
-        self.assertEqual((code, facts["status"], facts["sleep_debt_7d_minutes"]), (0, "awaiting_data", None))
+        self.assertEqual((code, facts["status"], facts["sleep"]["shortfall_minutes"]), (0, "awaiting_data", None))
         self.assertEqual(self.call(*args, "--text", garmin=source), (0, "同步中\n"))
         self.assertFalse(marker.exists())
         with patch.object(source, "heart_rate", side_effect=brief.Outcome(brief.EXIT_NETWORK, "error", "network failure")):
@@ -202,16 +202,17 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(code, brief.EXIT_OK)
         self.assertEqual(out["status"], "ready")
         self.assertEqual((out["sleep"]["minutes"], out["sleep"]["need_minutes"], out["sleep"]["shortfall_minutes"]), (360, 450, 90))
-        self.assertEqual(out["sleep_debt_7d_minutes"], 6 * 30 + 90)
+        self.assertNotIn("sleep_debt_7d_minutes", out)
         self.assertEqual((out["data_arrived"], out["minutes_after_wake"]), ("08:30", 120))
-        self.assertEqual(out["hint"]["level"], "yellow")
-        self.assertEqual(out["hint"]["reasons"], [{"signal": "sleep_below_need", "level": "yellow", "ratio": 0.8}])
 
-    def test_morning_red_when_hrv_below_balanced_range(self):
+
+
+    def test_morning_reports_hrv_without_prescribing_a_decision(self):
         low = json.loads(json.dumps(READY_HRV))
         low["hrvSummary"]["lastNightAvg"] = 60
         code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T09:00", garmin=FakeGarmin(hrv=low))
-        self.assertEqual(out["hint"]["level"], "red")
+        self.assertEqual(out["hrv"]["last_night"], 60)
+        self.assertNotIn("hint", out)
 
     def test_bedtime_waits_then_is_due(self):
         code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:19")
@@ -539,29 +540,26 @@ class CloudAndMetricsTest(unittest.TestCase):
         text = out.getvalue()
         return code, (json.loads(text) if text.strip().startswith("{") else text)
 
-    # --- T1: recovery_hint coverage & unknown ---
+    # --- T1: measured comparison coverage ---
 
-    def test_recovery_hint_all_null_returns_unknown_and_false_coverage(self):
-        hint = brief.recovery_hint(
+    def test_missing_recovery_measurements_have_no_comparison(self):
+        hint = brief.recovery_coverage(
             sleep={"minutes": None, "need_minutes": None},
             hrv={"last_night": None, "balanced_low": None, "status": None},
             rhr={"today": None, "avg_7d": None},
             resp={"last_night": None, "avg_prev_7": None, "valid_days": 0},
         )
-        self.assertEqual(hint["level"], "unknown")
-        self.assertEqual(hint["reasons"], [])
-        self.assertEqual(hint["coverage"], {"hrv": False, "resting_hr": False, "sleep": False, "respiration": False})
+        self.assertEqual(hint, {"hrv": False, "resting_hr": False, "sleep": False, "respiration": False})
 
     def test_render_text_handles_unknown_safely(self):
         facts = {
             "kind": "morning",
             "status": "ready",
-            "date": "2026-01-10", "sleep_debt_nights_counted": 0, "yesterday_activities": [],
+            "date": "2026-01-10", "yesterday_activities": [],
             "hint": {"level": "unknown", "reasons": [], "coverage": {"hrv": False, "resting_hr": False, "sleep": False, "respiration": False}},
             "sleep": {"minutes": None, "need_minutes": None},
             "hrv": {"last_night": None, "balanced_low": None, "balanced_high": None},
             "resting_hr": {"today": None, "avg_7d": None},
-            "sleep_debt_7d_minutes": 0,
         }
         rendered = brief.render_text(facts)
         self.assertIn("今日靜息心率：無可用紀錄", rendered)
@@ -574,8 +572,8 @@ class CloudAndMetricsTest(unittest.TestCase):
         bridge = FakeBridge()
         code, out = self.call("morning", "--post", "--tz", TZ, "--now", "2026-01-10T09:00", garmin=garmin, bridge=bridge)
         self.assertEqual(code, brief.EXIT_OK)
-        self.assertEqual(out["hint"]["level"], "unknown")
-        self.assertEqual(out["hint"]["coverage"], {"hrv": False, "resting_hr": False, "sleep": False, "respiration": False})
+
+        self.assertEqual(out["coverage"], {"hrv": False, "resting_hr": False, "sleep": False, "respiration": False})
         self.assertEqual(bridge.put_calls, [])
         self.assertEqual(bridge.checkin_calls, [])
         self.assertEqual(out["status"], "awaiting_agent")
@@ -590,7 +588,7 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(code, brief.EXIT_OK)
         self.assertEqual(out["respiration"]["valid_days"], 4)
         self.assertIsNone(out["respiration"]["avg_prev_7"])
-        self.assertFalse(out["hint"]["coverage"]["respiration"])
+        self.assertFalse(out["coverage"]["respiration"])
 
     def test_respiration_at_least_5_valid_nights_computes_avg(self):
         nights = [night(f"2026-01-{d:02d}", 450, resp=(14.0 if d <= 7 else None)) for d in range(3, 10)] + [
@@ -600,8 +598,8 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(code, brief.EXIT_OK)
         self.assertEqual(out["respiration"]["valid_days"], 5)
         self.assertEqual(out["respiration"]["avg_prev_7"], 14.0)
-        self.assertTrue(out["hint"]["coverage"]["respiration"])
-        self.assertEqual(out["hint"]["level"], "yellow")
+        self.assertTrue(out["coverage"]["respiration"])
+
 
     # --- T1: bedtime 14 nights, stale rejection, circular median & habit metrics ---
 
@@ -763,6 +761,62 @@ class CloudAndMetricsTest(unittest.TestCase):
         code, out = self.call("morning", "--post", "--coach-detail", "Keep your planned walk short.",
                               "--tz", TZ, "--now", "2026-01-10T11:06", garmin=missing, bridge=bridge)
         self.assertEqual((code, out["bridge"]["card"]["detail"]), (0, "Keep your planned walk short."))
+
+    def test_bedtime_preview_and_final_use_the_same_time(self):
+        bridge = FakeBridge()
+        flags = ("--wake", "07:00", "--tz", TZ, "--now", "2026-01-10T16:00")
+        code, preview = self.call("bedtime", "--preview", *flags, garmin=FullFakeGarmin(), bridge=bridge)
+        self.assertEqual(code, 0)
+        self.assertEqual(bridge.status_calls, 0)
+        code, final = self.call("bedtime", "--post", *flags, garmin=FullFakeGarmin(), bridge=bridge)
+        self.assertEqual(code, 0)
+        self.assertEqual(preview["in_bed_by"], final["in_bed_by"])
+        self.assertIn(preview["in_bed_by"], final["bridge"]["card"]["detail"])
+
+    def test_full_chat_preview_uses_post_evidence_without_publishing(self):
+        session = {"date": "2026-01-10", "sport": "run", "intensity": "easy",
+                   "title": "Easy run", "watch_plan": "30 minutes easy"}
+        plan_path = pathlib.Path(self.tmp.name) / "accepted.json"
+        plan_path.write_text(json.dumps({"version": 1, "sessions": [session]}))
+        args = ("--tz", TZ, "--now", "2026-01-10T09:00", "--plan", str(plan_path))
+        code, preview = self.call("morning", "--preview", "--full", *args, garmin=FullFakeGarmin())
+        pending_code, pending = self.call("morning", "--post", *args, garmin=FullFakeGarmin(), bridge=FakeBridge())
+        self.assertEqual((code, pending_code), (0, 0))
+        for key in ("coverage", "personal_training_load", "hrv", "planned_sessions"):
+            self.assertEqual(preview[key], pending[key])
+        self.assertEqual(preview["planned_sessions"][0]["title"], "Easy run")
+        self.assertNotIn("bridge", preview)
+        self.assertEqual(self.call("morning", *args, garmin=FullFakeGarmin())[0], 0)
+
+    def test_missing_tonight_need_cannot_reuse_last_nights_target(self):
+        nights = [night("2026-01-10", 440, need=450)]
+        del nights[0]["nextSleepNeed"]
+        code, out = self.call("bedtime", "--preview", "--tz", TZ, "--wake", "07:00",
+                              "--now", "2026-01-10T16:00", garmin=FullFakeGarmin(nights=nights))
+        self.assertEqual(code, brief.EXIT_LATER)
+        self.assertNotIn("in_bed_by", out)
+
+    def test_absent_activity_response_cannot_establish_zero_load(self):
+        class NoData:
+            def activities(self, *args, **kwargs):
+                return {"message": "unavailable"}
+
+        yesterday, _, complete = brief.fetch_yesterday_activities(NoData(), "2026-01-09")
+        facts = brief.personal_training_load(NoData(), dt.date(2026, 1, 10), yesterday, complete)
+        self.assertFalse(complete)
+        self.assertIsNone(facts["yesterday_load"])
+        self.assertFalse(facts["history_complete"])
+
+    def test_training_load_compares_only_complete_recorded_training_days(self):
+        acts = [{"startTimeLocal": "2026-01-07 08:00:00", "activityTrainingLoad": 30},
+                {"startTimeLocal": "2026-01-07 18:00:00", "activityTrainingLoad": 40},
+                {"startTimeLocal": "2026-01-06 08:00:00", "activityTrainingLoad": 90},
+                {"startTimeLocal": "2026-01-05 08:00:00"}]
+        history = brief.personal_training_load(FullFakeGarmin(acts=acts), dt.date(2026, 1, 10),
+                                               [{"training_load": 4}, {"training_load": 96}], True)
+        self.assertEqual(history["days_with_load"], 2)
+        self.assertEqual(history["median_training_day_load"], 80)
+        self.assertEqual(history["yesterday_load"], 100)
 
     def test_bedtime_post_morning_anchors_to_tonight_with_show_at_and_expires_at(self):
         tz_obj = brief.ZoneInfo(TZ)
@@ -930,7 +984,7 @@ class CloudAndMetricsTest(unittest.TestCase):
             ["https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?startDate=2026-01-09&endDate=2026-01-09&start=0&limit=20"],
         )
 
-        # Truncated page (len == 20) sets activities_complete = False
+        # A full first page needs a second read before the day is complete.
         many = [
             {"activityId": i, "activityType": {"typeKey": "walking"},
              "startTimeLocal": "2026-01-09 08:00:00", "duration": 600}
@@ -938,10 +992,10 @@ class CloudAndMetricsTest(unittest.TestCase):
         ]
         code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T09:00", garmin=FullFakeGarmin(acts=many))
         self.assertEqual(code, brief.EXIT_OK)
-        self.assertFalse(out["activities_complete"])
+        self.assertTrue(out["activities_complete"])
         self.assertEqual(out["yesterday_workout_minutes"], 200)
 
-    def test_final_today_overrides_provisional_recovery_hint(self):
+    def test_final_today_uses_the_agent_sentence(self):
         bridge = FakeBridge()
         code, out = self.call("morning", "--post", "--coach-detail", "Take a short walk today.",
                               "--tz", TZ, "--now", "2026-01-10T09:00",

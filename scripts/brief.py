@@ -29,6 +29,7 @@ import os
 import pathlib
 import re
 import sqlite3
+import statistics
 import sys
 import tempfile
 import time
@@ -253,7 +254,7 @@ class FixtureGarmin:
         return self._count(self._by_day("summary", day, direct_marker="data"))
 
     def activities(self, start_date, end_date, start=0, limit=ACTIVITY_PAGE_LIMIT):
-        items = activities_list(self._data.get("activities"))
+        items = activity_rows(self._data.get("activities")) or []
         matched = []
         for item in items:
             local_day = activity_local_date(item)
@@ -332,14 +333,12 @@ def nights_list(payload):
     return [n for n in items if isinstance(n, dict) and n.get("calendarDate")]
 
 
-def activities_list(payload):
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        items = payload.get("data") or payload.get("activityList") or []
-    else:
-        items = []
-    return [a for a in items if isinstance(a, dict)]
+def activity_rows(payload):
+    if isinstance(payload, dict):
+        payload = payload.get("data", payload.get("activityList"))
+    if isinstance(payload, list) and all(isinstance(row, dict) for row in payload):
+        return payload
+    return None
 
 
 def activity_local_date(item):
@@ -385,81 +384,29 @@ def need_minutes(night, key="sleepNeed"):
     return need.get("actual") or need.get("baseline")
 
 
-def sleep_debt(nights, last_day, days=7):
-    """Sum of nightly shortfalls against Garmin's sleep need; nights over the need count as zero."""
-    first = last_day - dt.timedelta(days=days - 1)
-    total, counted = 0, 0
-    for night in nights:
-        day = dt.date.fromisoformat(night["calendarDate"])
-        need, slept = need_minutes(night), night.get("sleepTimeSeconds")
-        if first <= day <= last_day and need and slept:
-            total += max(0, need - round(slept / 60))
-            counted += 1
-    return total, counted
-
-
 # ---------- morning brief ----------
 
-def recovery_hint(sleep, hrv, rhr, resp):
-    """A coarse green/yellow/red/unknown ordering hint with coverage and reasons; not a score."""
+def recovery_coverage(sleep, hrv, rhr, resp):
+    """Which personal comparisons are available to the agent."""
     hrv_status = hrv.get("status")
     has_hrv_status = hrv_status not in (None, "", "NONE")
-    coverage = {
+    return {
         "hrv": (hrv.get("last_night") is not None and hrv.get("balanced_low") is not None) or has_hrv_status,
         "resting_hr": rhr.get("today") is not None and rhr.get("avg_7d") is not None,
         "sleep": bool(sleep.get("minutes") and sleep.get("need_minutes")),
         "respiration": resp.get("last_night") is not None and resp.get("avg_prev_7") is not None,
     }
-    if not any(coverage.values()):
-        return {"level": "unknown", "reasons": [], "coverage": coverage}
-
-    order = {"green": 0, "yellow": 1, "red": 2}
-    level, reasons = "green", []
-
-    def flag(new, signal, **detail):
-        nonlocal level
-        reasons.append({"signal": signal, "level": new, **detail})
-        level = new if order[new] > order[level] else level
-
-    if hrv.get("last_night") is not None and hrv.get("balanced_low") is not None and hrv["last_night"] < hrv["balanced_low"]:
-        flag("red", "hrv_below_balanced_range", value=hrv["last_night"], balanced_low=hrv["balanced_low"])
-    elif has_hrv_status and hrv_status != "BALANCED":
-        flag("yellow", "hrv_status", status=hrv_status)
-    if coverage["resting_hr"]:
-        diff = rhr["today"] - rhr["avg_7d"]
-        if diff >= 5:
-            flag("red", "resting_hr_above_7d_avg", diff=diff)
-        elif diff >= 3:
-            flag("yellow", "resting_hr_above_7d_avg", diff=diff)
-    if coverage["sleep"]:
-        ratio = sleep["minutes"] / sleep["need_minutes"]
-        if ratio < 0.7:
-            flag("red", "sleep_below_need", ratio=round(ratio, 2))
-        elif ratio < 0.9:
-            flag("yellow", "sleep_below_need", ratio=round(ratio, 2))
-    if coverage["respiration"] and resp["last_night"] - resp["avg_prev_7"] >= 1.5:
-        flag("yellow", "respiration_above_7d_avg", diff=round(resp["last_night"] - resp["avg_prev_7"], 1))
-    return {"level": level, "reasons": reasons, "coverage": coverage}
 
 
 def fetch_yesterday_activities(garmin, yesterday):
     """Read yesterday's activities if supported; degrade gracefully on errors or missing mocks."""
-    fn = getattr(garmin, "activities", None)
-    if not callable(fn):
-        return [], None, False
     try:
-        payload = fn(yesterday, yesterday, start=0, limit=ACTIVITY_PAGE_LIMIT)
+        items, complete = fetch_activities_range(garmin, yesterday, yesterday)
     except Outcome:
         return [], None, False
-    raw_items = activities_list(payload)
-    truncated = len(raw_items) >= ACTIVITY_PAGE_LIMIT
-    matched = [
-        normalize_activity(item)
-        for item in raw_items
-        if (activity_local_date(item) is None or activity_local_date(item) == yesterday)
-    ]
+    matched = [normalize_activity(item) for item in items]
     total_minutes = sum(a["minutes"] for a in matched if a["minutes"] is not None)
-    return matched, total_minutes, (not truncated)
+    return matched, total_minutes if complete or matched else None, complete
 
 
 def fetch_activities_range(garmin, start_date, end_date, max_pages=10):
@@ -472,7 +419,9 @@ def fetch_activities_range(garmin, start_date, end_date, max_pages=10):
     complete = True
     for page in range(max_pages):
         offset = page * ACTIVITY_PAGE_LIMIT
-        raw_items = activities_list(fn(start_date, end_date, start=offset, limit=ACTIVITY_PAGE_LIMIT))
+        raw_items = activity_rows(fn(start_date, end_date, start=offset, limit=ACTIVITY_PAGE_LIMIT))
+        if raw_items is None:
+            return collected, False
         for item in raw_items:
             local_day = activity_local_date(item)
             if local_day is not None and not (start_date <= local_day <= end_date):
@@ -488,6 +437,38 @@ def fetch_activities_range(garmin, start_date, end_date, max_pages=10):
     else:
         complete = False
     return collected, complete
+
+
+def personal_training_load(garmin, today, yesterday_activities, yesterday_complete):
+    """Compare measured activity loads with the athlete's preceding 28 days."""
+    end = today - dt.timedelta(days=2)
+    start = end - dt.timedelta(days=27)
+    result = {"start": start.isoformat(), "end": end.isoformat(), "yesterday_load": None,
+              "days_with_load": 0, "median_training_day_load": None, "history_complete": False}
+
+    def measured(load):
+        return type(load) in (int, float) and math.isfinite(load) and load >= 0
+
+    loads = [item.get("training_load") for item in yesterday_activities]
+    if yesterday_complete and all(measured(load) for load in loads):
+        result["yesterday_load"] = sum(loads)
+    try:
+        items, complete = fetch_activities_range(garmin, result["start"], result["end"])
+    except Outcome:
+        return result
+    if not complete:
+        return result
+    days = {}
+    for item in items:
+        day = activity_local_date(item)
+        if day is None:
+            return result
+        days.setdefault(day, []).append(item.get("activityTrainingLoad"))
+    totals = [sum(values) for values in days.values() if all(measured(v) for v in values)]
+    result.update(history_complete=True, days_with_load=len(totals))
+    if totals:
+        result["median_training_day_load"] = statistics.median(totals)
+    return result
 
 
 def load_optional_plan(args):
@@ -557,7 +538,6 @@ def morning(garmin, tz, now, state, force):
              "shortfall_minutes": max(0, need - slept) if need and slept else None,
              "score": ((last.get("sleepScores") or {}).get("overall") or {}).get("value"),
              "need_feedback": (last.get("sleepNeed") or {}).get("feedback")}
-    debt, counted = sleep_debt(nights, today)
     previous = [n["averageRespirationValue"] for n in nights
                 if n["calendarDate"] != today.isoformat() and n.get("averageRespirationValue") is not None]
     resp = {"last_night": last.get("averageRespirationValue"),
@@ -578,14 +558,14 @@ def morning(garmin, tz, now, state, force):
     yesterday_activities, yesterday_workout_minutes, activities_complete = fetch_yesterday_activities(garmin, yesterday)
     arrived_naive = arrived.replace(tzinfo=None) if arrived else None  # sleep summaries carry no arrival time
     return {"kind": "morning", "status": "ready", "date": today.isoformat(), "timezone": str(tz),
-            "hint": recovery_hint(sleep, hrv, rhr, resp), "sleep": sleep,
-            "sleep_debt_7d_minutes": debt if counted else None, "sleep_debt_nights_counted": counted,
+            "coverage": recovery_coverage(sleep, hrv, rhr, resp), "sleep": sleep,
             "hrv": hrv, "resting_hr": rhr, "respiration": resp,
             "spo2_avg_sleep": oxygen.get("avgSleepSpO2"),
             "body_battery": {"now": battery.get("latestValue"), "charged_today": battery.get("chargedValue")},
             "yesterday_activities": yesterday_activities,
             "yesterday_workout_minutes": yesterday_workout_minutes,
             "activities_complete": activities_complete,
+            "personal_training_load": personal_training_load(garmin, today, yesterday_activities, activities_complete),
             "data_arrived": hhmm(arrived_naive) if arrived_naive else None,
             "minutes_after_wake": round((arrived_naive - wake).total_seconds() / 60) if wake and arrived_naive else None,
             "requests": garmin.requests}
@@ -620,10 +600,9 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
     if latest["calendarDate"] != anchor.isoformat():
         raise Outcome(EXIT_LATER, "later", "today's sleep summary has not reached Garmin yet")
     tonight = latest.get("nextSleepNeed") or {}
-    current = latest.get("sleepNeed") or {}
-    baseline_need = tonight.get("baseline") if tonight.get("baseline") is not None else current.get("baseline")
-    actual_need = tonight.get("actual") if tonight.get("actual") is not None else current.get("actual")
-    need = need_minutes(latest, "nextSleepNeed") or need_minutes(latest)
+    baseline_need = tonight.get("baseline")
+    actual_need = tonight.get("actual")
+    need = actual_need or baseline_need
     if not need:
         raise Outcome(EXIT_LATER, "later", "Garmin has no sleep need for tonight yet")
     delta_need = (actual_need - baseline_need) if (actual_need is not None and baseline_need is not None) else None
@@ -637,7 +616,6 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
     wake, in_bed_by, remind_at = bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min)
     if not post and now.replace(tzinfo=None) < remind_at:
         raise Outcome(EXIT_LATER, "later", f"bedtime reminder is due at {hhmm(remind_at)}")
-    debt, counted = sleep_debt(nights, anchor)
     habit_starts = []
     for item in nights:
         day = dt.date.fromisoformat(item["calendarDate"])
@@ -655,7 +633,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
             "need_adjustments": {k: tonight.get(k) for k in ("trainingFeedback", "hrvAdjustment", "sleepHistoryAdjustment", "napAdjustment")},
             "wake": hhmm(wake), "wake_source": wake_source, "in_bed_by": hhmm(in_bed_by), "remind_at": hhmm(remind_at),
             "usual_sleep_start": usual_sleep_start, "earlier_than_habit_minutes": earlier_than_habit,
-            "fall_asleep_buffer_minutes": buffer_min, "sleep_debt_7d_minutes": debt, "sleep_debt_nights_counted": counted,
+            "fall_asleep_buffer_minutes": buffer_min,
             "requests": garmin.requests}
 
 
@@ -1081,171 +1059,6 @@ def bridge_slot_done(status_data, slot, target_date):
     return False, None
 
 
-def build_morning_card(facts, *, lang="en"):
-    """Map morning facts to a rest/easy/push rule card, or None when hint level is unknown."""
-    lang = coach.normalize_lang(lang)
-    is_zht = lang == "zht"
-    is_zhs = lang == "zhs"
-
-    hint = facts["hint"]
-    level = hint["level"]
-    if level == "unknown":
-        return None
-    for_date = facts["date"]
-    reasons = hint.get("reasons") or []
-    reason_signals = {r["signal"] for r in reasons}
-    hrv = facts.get("hrv") or {}
-    sleep = facts.get("sleep") or {}
-    debt = facts.get("sleep_debt_7d_minutes") or 0
-    y_mins = facts.get("yesterday_workout_minutes")
-    y_acts = facts.get("yesterday_activities") or []
-    max_load = max((a["training_load"] for a in y_acts if a.get("training_load") is not None), default=None)
-    heavy_yesterday = (y_mins is not None and y_mins >= 60) or (max_load is not None and max_load >= 120)
-
-    hrv_below = "hrv_below_balanced_range" in reason_signals
-    rhr_elevated = "resting_hr_above_7d_avg" in reason_signals
-    resp_elevated = "respiration_above_7d_avg" in reason_signals
-    sleep_red = any(r["signal"] == "sleep_below_need" and r["level"] == "red" for r in reasons)
-    sleep_near_need = bool(
-        sleep.get("minutes") is not None
-        and sleep.get("need_minutes")
-        and sleep["minutes"] / sleep["need_minutes"] >= 0.9
-    )
-    if (hrv.get("last_night") is not None
-            and hrv.get("balanced_low") is not None
-            and hrv.get("balanced_high") is not None):
-        hrv_upper_half = hrv["last_night"] >= (hrv["balanced_low"] + hrv["balanced_high"]) / 2.0
-    else:
-        hrv_upper_half = hrv.get("status") == "BALANCED"
-
-    summary_prefix = coach.recovery_summary_prefix(facts, lang)
-
-    is_rest = (
-        (hrv_below and (rhr_elevated or resp_elevated or sleep_red))
-        or (len(reasons) >= 2 and not heavy_yesterday)
-    )
-    if is_rest:
-        if is_zht:
-            headline, sub = "休息補水", "身體訊號偏低"
-            detail = coach.morning_sentence(summary_prefix, "今天放輕鬆，多補水早休息。", lang)
-            n_sub, n_body = "今天休息補水", "身體訊號偏低，今天放輕鬆早點休息。"
-        elif is_zhs:
-            headline, sub = "休息补水", "身体信号偏低"
-            detail = coach.morning_sentence(summary_prefix, "今天放轻松，多补水早休息。", lang)
-            n_sub, n_body = "今天休息补水", "身体信号偏低，今天放轻松早点休息。"
-        else:
-            headline, sub = "REST & HYDRATE", "Body feels off today"
-            detail = coach.morning_sentence(summary_prefix, "keep today light and rest early.", lang)
-            n_sub, n_body = "Rest & hydrate today", "Signals off today. Go light and rest early."
-        return {
-            "for_date": for_date,
-            "state": "rest",
-            "tone": "alert",
-            "headline": headline,
-            "sub": sub,
-            "detail": ascii_clean(detail, MAX_DETAIL),
-            "decay": "window",
-            "show_in_min": 0,
-            "expires_in_min": 360,
-            "notify": {
-                "id": f"{for_date}-morning",
-                "title": "PacePal",
-                "sub": n_sub,
-                "body": ascii_clean(n_body, MAX_NOTIFY_BODY),
-            },
-        }
-
-    if level == "red" or level == "yellow" or debt >= 120 or heavy_yesterday:
-        tone = "caution" if level == "red" else "easy"
-        if is_zht:
-            headline = "今天放輕鬆"
-            if heavy_yesterday:
-                sub = "消化昨日訓練負荷"
-            elif debt >= 120:
-                sub = "先補回睡眠債"
-            elif level == "red":
-                sub = "今天以輕鬆恢復為主"
-            else:
-                sub = "先保留體力"
-            detail = coach.morning_sentence(summary_prefix, "今天放輕鬆，專心恢復。", lang)
-        elif is_zhs:
-            headline = "今天放轻松"
-            if heavy_yesterday:
-                sub = "消化昨日训练负荷"
-            elif debt >= 120:
-                sub = "先补回睡眠债"
-            elif level == "red":
-                sub = "今天以轻松恢复为主"
-            else:
-                sub = "先保留体力"
-            detail = coach.morning_sentence(summary_prefix, "今天放轻松，专心恢复。", lang)
-        else:
-            headline = "GO LIGHT TODAY"
-            if heavy_yesterday:
-                sub = "Recover from yesterday"
-            elif debt >= 120:
-                sub = "Pay back sleep debt"
-            elif level == "red":
-                sub = "Take it easy today"
-            else:
-                sub = "Save fuel for later"
-            detail = coach.morning_sentence(summary_prefix, "keep effort easy and recover.", lang)
-        return {
-            "for_date": for_date,
-            "state": "easy",
-            "tone": tone,
-            "headline": headline,
-            "sub": ascii_clean(sub, MAX_SUB),
-            "detail": ascii_clean(detail, MAX_DETAIL),
-            "decay": "seen",
-            "show_in_min": 0,
-            "expires_in_min": 300,
-        }
-
-    if level == "green" and hrv_upper_half and sleep_near_need and debt < 120 and not heavy_yesterday:
-        if is_zht:
-            headline, sub = "今天適合推進", "恢復狀態極佳"
-            detail = coach.morning_sentence(summary_prefix, "今天恢復良好，可按平常強度活動。", lang)
-        elif is_zhs:
-            headline, sub = "今天适合推进", "恢复状态极佳"
-            detail = coach.morning_sentence(summary_prefix, "今天恢复良好，可按平常强度活动。", lang)
-        else:
-            headline, sub = "GOOD DAY TO PUSH", "Fully recharged"
-            detail = coach.morning_sentence(summary_prefix, "you can take on quality work today.", lang)
-        return {
-            "for_date": for_date,
-            "state": "push",
-            "tone": "good",
-            "headline": headline,
-            "sub": sub,
-            "detail": ascii_clean(detail, MAX_DETAIL),
-            "decay": "seen",
-            "show_in_min": 0,
-            "expires_in_min": 300,
-        }
-
-    if is_zht:
-        headline, sub = "今天放輕鬆", "先保留體力"
-        detail = coach.morning_sentence(summary_prefix, "保持穩定節奏，保留體力。", lang)
-    elif is_zhs:
-        headline, sub = "今天放轻松", "先保留体力"
-        detail = coach.morning_sentence(summary_prefix, "保持稳定节奏，保留体力。", lang)
-    else:
-        headline, sub = "GO LIGHT TODAY", "Save fuel for later"
-        detail = coach.morning_sentence(summary_prefix, "keep effort steady and save fuel.", lang)
-    return {
-        "for_date": for_date,
-        "state": "easy",
-        "tone": "easy",
-        "headline": headline,
-        "sub": sub,
-        "detail": ascii_clean(detail, MAX_DETAIL),
-        "decay": "seen",
-        "show_in_min": 0,
-        "expires_in_min": 300,
-    }
-
-
 def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
     lang = coach.normalize_lang(lang)
     for_date = facts["night_of"]
@@ -1253,7 +1066,6 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
     earlier = facts.get("earlier_than_habit_minutes")
     delta_need = facts.get("delta_need_minutes")
     tone = "caution" if ((earlier is not None and earlier >= 40) or (delta_need is not None and delta_need >= 30)) else "calm"
-    debt = facts.get("sleep_debt_7d_minutes") or 0
 
     if lang == "zht":
         headline = ascii_clean(f"{facts['in_bed_by']} 前就寢", MAX_HEADLINE, uppercase=True)
@@ -1264,8 +1076,6 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         else:
             sub = ascii_clean(f"今晚需睡 {coach.watch_duration(need, lang)}", MAX_SUB)
         detail_text = f"今晚需睡 {coach.watch_duration(need, lang)}，{facts['in_bed_by']} 前關燈，配合 {facts['wake']} 起床。"
-        if debt >= 60 and len(detail_text) + len(f"7天欠睡 {coach.watch_duration(debt, lang)}。") <= MAX_DETAIL:
-            detail_text += f"7天欠睡 {coach.watch_duration(debt, lang)}。"
     elif lang == "zhs":
         headline = ascii_clean(f"{facts['in_bed_by']} 前就寝", MAX_HEADLINE, uppercase=True)
         if earlier is not None and earlier >= 15:
@@ -1275,8 +1085,6 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         else:
             sub = ascii_clean(f"今晚需睡 {coach.watch_duration(need, lang)}", MAX_SUB)
         detail_text = f"今晚需睡 {coach.watch_duration(need, lang)}，{facts['in_bed_by']} 前关灯，配合 {facts['wake']} 起床。"
-        if debt >= 60 and len(detail_text) + len(f"7天欠睡 {coach.watch_duration(debt, lang)}。") <= MAX_DETAIL:
-            detail_text += f"7天欠睡 {coach.watch_duration(debt, lang)}。"
     else:
         headline = ascii_clean(f"IN BED BY {facts['in_bed_by']}", MAX_HEADLINE, uppercase=True)
         if earlier is not None and earlier >= 15:
@@ -1286,8 +1094,6 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         else:
             sub = ascii_clean(f"Need {coach.watch_duration(need, lang)} tonight", MAX_SUB)
         detail_text = f"Need {coach.watch_duration(need, lang)} tonight. Lights out by {facts['in_bed_by']} for {facts['wake']} wake."
-        if debt >= 60 and len(detail_text) + len(f" 7d debt {coach.watch_duration(debt, lang)}.") <= MAX_DETAIL:
-            detail_text += f" 7d debt {coach.watch_duration(debt, lang)}."
 
     detail = ascii_clean(detail_text, MAX_DETAIL)
 
@@ -1367,8 +1173,6 @@ def build_activity_card(facts, *, lang="en"):
     load = act.get("training_load")
     avg_hr = act.get("avg_hr")
     raw_type = str(act.get("type") or "workout").lower()
-    heavy = (mins is not None and mins >= 60) or (load is not None and load >= 120)
-    tone = "easy" if heavy else "good"
 
     if lang == "zht":
         label = _ACTIVITY_LABELS_ZHT.get(raw_type) or "訓練"
@@ -1403,7 +1207,7 @@ def build_activity_card(facts, *, lang="en"):
     return {
         "for_date": for_date,
         "state": "payoff",
-        "tone": tone,
+        "tone": "payoff",
         "headline": headline,
         "sub": sub,
         "detail": detail,
@@ -1468,6 +1272,15 @@ def render_text(facts):
         return "已撤回本次建議。"
     if facts.get("status") in ("awaiting_agent", "awaiting_data"):
         return "同步中"
+    if facts["kind"] == "morning" and facts["status"] == "published":
+        card = facts["bridge"]["card"]
+        lines = [card["headline"]]
+        if card.get("sub") and not card["detail"].startswith(card["sub"]):
+            lines.append(card["sub"])
+        lines.append(card["detail"])
+        if card.get("plan"):
+            lines.append(card["plan"])
+        return "\n".join(lines)
     if facts["kind"] == "morning" and facts["status"] == "held":
         return "已暫停今日訓練建議。"
     if facts["kind"] == "morning":
@@ -1481,8 +1294,6 @@ def render_text(facts):
                              ("Body Battery", (facts.get("body_battery") or {}).get("now"))):
             if value is not None:
                 lines.append(f"{label}：{value}" + ("%" if label == "睡眠平均血氧" else ""))
-        if facts["sleep_debt_nights_counted"]:
-            lines.append(f"近七天有 {facts['sleep_debt_nights_counted']} 晚可比較，合計少睡 {duration(facts['sleep_debt_7d_minutes'])}。")
         if facts["yesterday_activities"]:
             lines.append(f"昨日已記錄 {len(facts['yesterday_activities'])} 筆活動。")
         for session in facts.get("planned_sessions", []):
@@ -1502,8 +1313,7 @@ def render_text(facts):
         return f"{prefix}（{note}）：{head}。{detail}".strip()
     if facts["kind"] == "fallback_ack":
         return f"已標記 {facts['slot']} v{facts['ver']} 手機兜底已送出。"
-    return (f"今晚睡滿 {duration(facts['need_minutes'])}，{facts['in_bed_by']} 前上床，{facts['wake']} 起床；"
-            f"這 7 天累計少睡 {duration(facts['sleep_debt_7d_minutes'])}。")
+    return f"今晚睡滿 {duration(facts['need_minutes'])}，{facts['in_bed_by']} 前上床，{facts['wake']} 起床。"
 
 
 # ---------- command line ----------
@@ -1543,12 +1353,17 @@ def parse_args(argv):
     for name in ("morning", "activity"):
         sub.choices[name].add_argument("--withdraw", action="store_true", help="withdraw this date's slot")
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation, up to 120 printable BMP characters")
+    sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
+    sub.choices["morning"].add_argument("--target-load", type=int, nargs=2, metavar=("LOW", "HIGH"),
+                                        help="agent-selected training load range in Garmin activity load units")
     sub.choices["morning"].add_argument("--coach-plan", help="final watch text for today's accepted plan")
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
+    sub.choices["morning"].add_argument("--full", action="store_true", help="include personal recovery and activity baselines in a read-only morning preview")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="legacy local cutoff, accepted for compatibility; partial readings are available at any time")
+    sub.choices["bedtime"].add_argument("--preview", action="store_true", help="read tonight's estimated schedule without publishing or marking it sent")
     sub.choices["bedtime"].add_argument("--wake", help="planned wake time HH:MM (default: Garmin's optimal sleep window end)")
     sub.choices["bedtime"].add_argument("--buffer", type=int, default=30, help="minutes to fall asleep (default 30)")
     sub.choices["bedtime"].add_argument("--lead", type=int, default=60, help="minutes before tonight's estimated in-bed time (default 60)")
@@ -1702,6 +1517,14 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not provide per-activity receipts")
     if not args.force and not per_activity:
         done, reason = bridge_slot_done(status_data, slot, target_date)
+        if done and args.command == "morning" and not args.coach_detail:
+            current = _extract_slot_card(status_data, slot)
+            if (current and current.get("for_date") == target_date
+                    and (current.get("expires_at") or 0) > now.timestamp()):
+                return {"kind": "morning", "status": "published", "date": target_date,
+                        "bridge": {"action": "read", "slot": slot, "ver": current["ver"],
+                                   "card": {k: current[k] for k in ("headline", "sub", "detail", "plan")
+                                            if current.get(k) is not None}}}
         if done:
             raise Outcome(EXIT_DONE, "already_sent", reason)
     card_lang = resolve_card_lang(args, status_data)
@@ -1724,6 +1547,13 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "expires_at": min(int(dt.datetime.combine(now.date() + dt.timedelta(days=1),
                                                            dt.time(), tzinfo=tz).timestamp()),
                                   int(now.timestamp()) + MAX_CARD_TTL_SECONDS)}
+        if args.recovery_score is not None:
+            label = {"en": "RECOVERY", "zht": "恢復", "zhs": "恢复"}[card_lang]
+            card["headline"] = f"{label} {args.recovery_score}/100"
+        if args.target_load is not None:
+            label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
+            low, high = args.target_load
+            card["sub"] = f"{label} {low}-{high}"
         if args.coach_plan:
             if not sessions:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
@@ -1805,8 +1635,13 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         morning_context = _extract_slot_card(status_data, "morning")
         facts["morning_context"] = None
         if morning_context and morning_context.get("for_date") == target_date:
-            facts["morning_context"] = {k: morning_context[k] for k in ("state", "tone", "detail", "plan")
+            facts["morning_context"] = {k: morning_context[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan")
                                         if morning_context.get(k) is not None}
+        night = _extract_slot_card(status_data, "bedtime")
+        facts["bedtime_context"] = None
+        if (night and night.get("for_date") == target_date and night.get("state") == "bedtime"
+                and (night.get("expires_at") or 0) > now.timestamp()):
+            facts["bedtime_context"] = {k: night[k] for k in ("ver", "headline", "detail") if k in night}
         facts["status"] = "preview"
         facts["bridge"] = {"action": "preview", "per_activity": per_activity, "card_lang": card_lang, "card": card}
         return facts
@@ -2421,6 +2256,14 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 or getattr(args, "activity_id", None) is not None):
             raise Outcome(EXIT_CONFIG, "error", "--withdraw requires a separate final --post")
     if args.command == "morning":
+        if args.full and not args.preview:
+            raise Outcome(EXIT_CONFIG, "error", "--full requires morning --preview")
+        if args.recovery_score is not None and not 0 <= args.recovery_score <= 100:
+            raise Outcome(EXIT_CONFIG, "error", "--recovery-score must be between 0 and 100")
+        if args.target_load is not None and not 0 <= args.target_load[0] <= args.target_load[1] <= 9999:
+            raise Outcome(EXIT_CONFIG, "error", "--target-load requires an ordered range from 0 to 9999")
+        if (args.recovery_score is not None or args.target_load is not None) and not args.coach_detail:
+            raise Outcome(EXIT_CONFIG, "error", "publish score and target alongside the agent's final --coach-detail")
         for name, text, limit in (("--coach-detail", args.coach_detail, MAX_DETAIL),
                                   ("--coach-plan", args.coach_plan, MAX_PLAN)):
             if text is not None and (not text.strip() or len(text.strip()) > limit
@@ -2444,9 +2287,21 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             if not detail or len(detail) > MAX_DETAIL or not coach.is_printable_watch_text(args.coach_detail):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires 1–120 printable BMP characters")
     if args.command == "morning" and args.preview:
-        if args.post or args.hold or args.force or args.plan:
-            raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold, --force or --plan")
-        return morning_preview(make_garmin(args, garmin_factory), tz, now)
+        if args.post or args.hold or args.force:
+            raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold or --force")
+        if args.plan and not args.full:
+            raise Outcome(EXIT_CONFIG, "error", "morning --preview with --plan requires --full")
+        garmin = make_garmin(args, garmin_factory)
+        if args.full:
+            facts = morning(garmin, tz, now, {}, force=True)
+            facts["planned_sessions"] = coach.find_today_sessions(load_optional_plan(args), facts["date"])
+            return facts
+        return morning_preview(garmin, tz, now)
+    if args.command == "bedtime" and args.preview:
+        if args.post or args.force:
+            raise Outcome(EXIT_CONFIG, "error", "bedtime preview cannot publish or replace a card")
+        return bedtime(make_garmin(args, garmin_factory), tz, now, args.wake, args.buffer,
+                       args.lead, {}, force=False, post=True)
     if getattr(args, "hold", False) and not args.post:
         raise Outcome(EXIT_CONFIG, "error", "--hold requires morning --post")
     if getattr(args, "post", False):
@@ -2467,7 +2322,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         facts["planned_sessions"] = coach.find_today_sessions(plan, facts["date"])
         evidence = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
                     facts["resting_hr"]["today"], facts["respiration"]["last_night"], facts["spo2_avg_sleep"],
-                    facts["body_battery"]["now"], facts["sleep_debt_7d_minutes"])
+                    facts["body_battery"]["now"])
         if not any(value is not None for value in evidence) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
             facts["status"] = "awaiting_data"
             return facts

@@ -4,6 +4,8 @@
 
 用自己的 AI 助理查看昨晚的睡眠、心率變異度（HRV）與靜息心率。只要裝置已同步到 Garmin Connect，就能先在聊天裡看第一份摘要。想抬腕看建議或今天的課表，可以另外連接支援 Agent Mode 的 PacePal 錶面。每日問答留在私人聊天。
 
+Garmin 提供量測與個人基準。助理依昨晚恢復、近期有負荷紀錄的訓練日和你回報的感受，評估今天的恢復分數（滿分 100）與目標負荷區間，並用一句話說明今天的課表怎麼做。依據不足的數字留白。配對後，在聊天詢問會得到已發晨卡的同一份結論。睡前以 Garmin 已計入睡眠歷史的今晚需求推算上床時間，練後回顧沿用當晚目標。
+
 ## 開始或繼續設定
 
 PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊天讀 Garmin 資料。想把聊天裡的建議也送上錶，再把兩者配對。
@@ -23,7 +25,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，沿用我的課表，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
-助理會在你的私人工作區讀取 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，執行隨附的 Python 腳本。試用期間，請先確認助理有 repo 存取權，或讓它開啟已獲授權並完整解壓的試用包，再設定金鑰。[下載 ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
+助理會在你的私人工作區讀取 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，執行隨附的 Python 腳本。讓助理從這個 Git repo 的 main 更新。已有安裝可在原 checkout 執行 `git pull --ff-only origin main`，沿用配對、金鑰與排程。
 
 1. **連接我的助理。** 聊天模式先驗證 Garmin，再看今天已同步的資料。錶面模式先檢查版本與配對，首次才取短效碼。金鑰驗證後，助理可送一張測試卡，請你從手錶確認。只想看一次摘要，到這裡即可。
 2. **建立我的每日問答組。** 想持續記錄時，跟助理選好題目、選項與哪些答案代表平常狀況。預設五題，包含身體有沒有不舒服。日後在聊天回答，助理會按日期保存，日後可在聊天查看與更正。
