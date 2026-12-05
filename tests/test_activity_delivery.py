@@ -89,13 +89,45 @@ class ActivityDeliveryTest(unittest.TestCase):
         marker.touch()  # unrelated scheduled slots may update the shared legacy file later
         self.assertEqual(self.run_activity("20:00")["activity"]["id"], 102)
 
+    def test_bedtime_preview_checks_night_and_exact_expiry_even_if_bridge_retains_card(self):
+        self.garmin = fixtures.FullFakeGarmin(acts=[dict(workout(101, "00:00", "running"),
+                                                        duration=600, elapsedDuration=600)])
+        prior = (dt.date.fromisoformat(DAY) - dt.timedelta(days=1)).isoformat()
+        expiry = int(dt.datetime.fromisoformat(DAY + "T00:45+08:00").timestamp())
+        target = {"ver": 7, "headline": "IN BED BY 00:45", "detail": "Lights out by 00:45."}
+        night = dict(target, state="bedtime", for_date=prior, expires_at=expiry)
+        for clock, card, expected in (
+            ("00:20", night, target), ("00:45", night, None),
+            ("00:20", dict(night, for_date=DAY), None),
+            ("00:20", dict(night, state="easy"), None),
+            ("00:20", None, None),
+        ):
+            with self.subTest(clock=clock, card=card):
+                bridge = fixtures.FakeBridge(cards={"bedtime": card})
+                out = self.run_activity(clock, "--post", "--preview", bridge=bridge)
+                self.assertEqual(out["bedtime_context"], expected)
+                self.assertEqual(bridge.put_calls, [])
+                self.assertEqual(bridge.checkin_calls, [])
+
+    def test_remaining_session_requires_a_valid_final_review(self):
+        final = ("--post", "--activity-id", "101", "--coach-detail", "Walk tonight.")
+        for args in (("--post",), ("--preview",), (*final, "--preview"), (*final, "--withdraw")):
+            with self.subTest(args=args), self.assertRaises(brief.Outcome) as err:
+                self.run_activity("09:00", *args, "--coach-plan", "Walk")
+            self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+        for title in (" ", "a" * 73, "Walk\nRun"):
+            with self.subTest(title=title), self.assertRaises(brief.Outcome) as err:
+                self.run_activity("09:00", *final, "--coach-plan", title)
+            self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+
     def test_preview_is_read_only_and_coach_text_stays_bound_to_the_selected_id(self):
         class ReviewBridge(fixtures.FakeBridge):
             token = "synthetic-only"
             def status(self):
                 return dict(super().status(), activity_receipts=[])
 
-        bridge = ReviewBridge(cards={"morning": {"for_date": DAY, "state": "rest", "tone": "alert",
+        expires = int(dt.datetime.fromisoformat(DAY + "T23:59+08:00").timestamp())
+        bridge = ReviewBridge(cards={"morning": {"for_date": DAY, "expires_at": expires, "state": "rest", "tone": "alert",
                                                    "detail": "An earlier recovery summary", "views": 9}})
         flags = ("--post", "--preview")
         first = self.run_activity("20:00", *flags, bridge=bridge)

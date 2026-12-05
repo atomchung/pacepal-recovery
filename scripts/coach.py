@@ -758,6 +758,7 @@ def build_planned_activity_card(
     *,
     lang: str = "en",
     morning_card: dict[str, Any] | None = None,
+    coach_plan: str | None = None,
     timezone: dt.tzinfo | None = None,
 ) -> dict[str, Any] | None:
     """Enhance the post-workout card when the recorded sport matches a planned session."""
@@ -810,7 +811,9 @@ def build_planned_activity_card(
         "show_in_min": 0,
         "expires_in_min": 180,
     }
-    # Only identify a remaining session against a complete snapshot of today's activities.
+    # The original plan is evidence, never confirmation that the second session still applies.
+    if not coach_plan:
+        return card
     recorded = activity_facts.get("today_activities") or []
     sessions = find_today_sessions(plan, for_date)
     if (not activity_facts.get("activities_complete") or not recorded or len(sessions) != 2
@@ -829,11 +832,7 @@ def build_planned_activity_card(
             return card
         local_start = dt.datetime.fromisoformat(f"{for_date}T{start}")
         card["next_plan_until"] = int(local_start.replace(tzinfo=timezone).timestamp())
-    labels = ({"zht": "下一堂（原訂）", "zhs": "下一堂（原订）", "en": "Next planned: "} if start else
+    labels = ({"zht": "下一堂 ", "zhs": "下一堂 ", "en": "Next: "} if start else
               {"zht": "今日另排：", "zhs": "今日另排：", "en": "Also planned: "})
-    note = {"zht": "，強度依晨間建議", "zhs": "，强度依晨间建议", "en": " (follow morning advice)"}
-    prefix = labels[lang] + (start + " " if start else "")
-    suffix = note[lang] if morning_card["state"] == "easy" and morning_card.get("tone") != "neutral" else ""
-    title = clean_watch_text(other.get("title"), MAX_PLAN - len(prefix) - len(suffix))
-    card["plan"] = prefix + title + suffix
+    card["plan"] = labels[lang] + (start + " " if start else "") + coach_plan.strip()
     return card

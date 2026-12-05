@@ -1327,6 +1327,7 @@ def parse_args(argv):
                                         help="agent-selected training load range in Garmin activity load units")
     sub.choices["morning"].add_argument("--coach-plan", help="final watch text for today's accepted plan")
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
+    activity_cmd.add_argument("--coach-plan", help="confirm the remaining session at its accepted time with this reviewed title (omit if cancelled or uncertain)")
     activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
     sub.choices["morning"].add_argument("--full", action="store_true", help="include personal recovery and activity baselines in a read-only morning preview")
@@ -1588,9 +1589,13 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         if outcome.code == EXIT_LATER and not args.preview and args.activity_id is None:
             bridge.check_in("day", target_date, "not_synced", outcome.reason)
         raise
+    morning_context = _extract_slot_card(status_data, "morning")
+    if morning_context and (morning_context.get("for_date") != target_date
+                            or (morning_context.get("expires_at") or 0) <= now.timestamp()):
+        morning_context = None
     card = (
-        coach.build_planned_activity_card(facts, plan, lang=card_lang,
-                                          timezone=tz, morning_card=_extract_slot_card(status_data, "morning"))
+        coach.build_planned_activity_card(facts, plan, lang=card_lang, timezone=tz,
+                                          morning_card=morning_context, coach_plan=args.coach_plan)
         if plan is not None else None
     ) or build_activity_card(facts, lang=card_lang)
     if plan is not None:
@@ -1599,18 +1604,18 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             facts["planned_session"] = primary
     if args.coach_detail is not None:
         card["detail"] = args.coach_detail.strip()
-    if not per_activity:
-        card.pop("plan", None)  # Older Bridges forward this as a morning plan on older watches.
-        card.pop("next_plan_until", None)
+    if len(card.get("plan", "")) > MAX_PLAN:
+        raise Outcome(EXIT_CONFIG, "error", "shorten --coach-plan to fit 72 characters including the label and time")
     if args.preview:
-        morning_context = _extract_slot_card(status_data, "morning")
+        facts["planned_sessions"] = coach.find_today_sessions(plan, target_date)
         facts["morning_context"] = None
-        if morning_context and morning_context.get("for_date") == target_date:
+        if morning_context:
             facts["morning_context"] = {k: morning_context[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan")
                                         if morning_context.get(k) is not None}
         night = _extract_slot_card(status_data, "bedtime")
         facts["bedtime_context"] = None
-        if (night and night.get("for_date") == target_date and night.get("state") == "bedtime"
+        night_of = bedtime_anchor(now, post=True).isoformat()
+        if (night and night.get("for_date") == night_of and night.get("state") == "bedtime"
                 and (night.get("expires_at") or 0) > now.timestamp()):
             facts["bedtime_context"] = {k: night[k] for k in ("ver", "headline", "detail") if k in night}
         facts["status"] = "preview"
@@ -2106,6 +2111,12 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires a final morning --post")
         if args.coach_plan is not None and not args.coach_detail:
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires --coach-detail")
+    if args.command == "activity" and args.coach_plan is not None:
+        if not args.coach_detail:
+            raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires a final --coach-detail")
+        if (not args.coach_plan.strip() or len(args.coach_plan.strip()) > MAX_PLAN
+                or not coach.is_printable_watch_text(args.coach_plan)):
+            raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires 1–72 printable BMP characters including the label and time")
     if args.command == "activity" and args.night_action and not args.coach_detail:
         raise Outcome(EXIT_CONFIG, "error", "--night-action requires a final --coach-detail")
     if args.command == "activity" and (args.preview or args.activity_id is not None or args.coach_detail is not None):

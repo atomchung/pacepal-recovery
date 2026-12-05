@@ -49,7 +49,7 @@ The morning recommendation brings today's session together with last night's rec
 
 After exercise, your assistant checks what you did, any feedback you shared, the morning's recovery context and what else you have planned. It uses those facts to write one useful sentence. If you lifted this morning and want to run tonight, it can suggest when to reassess how your legs feel. It gives a rest range only when the evidence supports one. When there is no new action, the assistant can keep just the activity record.
 
-A plan can include two different sports on the same day. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. Each saved workout has its own receipt. When two recaps arrive before one watch sync, the single day slot shows the latest useful workout by its actual completion time.
+A plan can include two different sports on the same day. After exercise the agent confirms any remaining session against the morning assessment and actuals. Cancelled or uncertain arrangements are omitted. The same night's unexpired sleep target carries across midnight. Use local `start_time` (such as `19:00`) for a known start, or leave the sessions simply listed for today. A session whose start time has passed no longer appears as next. Workout feedback is triggered by a completed Garmin record. A planned start time is for display. Each saved workout has its own receipt. When two recaps arrive before one watch sync, the single day slot shows the latest useful workout by its actual completion time.
 
 ## Which assistant should I open?
 
