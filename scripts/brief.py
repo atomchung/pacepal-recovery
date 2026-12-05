@@ -6,9 +6,9 @@ Without --post, prints JSON facts (or --text) and tracks daily markers locally.
 With --post, runs statelessly against Wrist Bridge to publish watch cards and check-ins.
 
 Exit codes:
-  0   facts printed: morning "ready" or "awaiting_data", bedtime "due", activity "ready", fallback "due"
-  10  not yet: run again on the next scheduled check (or fallback inside sync guard window)
-  11  already done for this day (or fallback not needed / already sent); --force runs again
+  0   facts printed: morning "ready" or "awaiting_data", bedtime "due", activity "ready"
+  10  not yet: run again on the next scheduled check
+  11  already done for this day; legacy fallback always skips delivery
   2   configuration problem (no key, no timezone, missing Bridge config, bad option)
   3   Garmin or Wrist Bridge refused credentials (HTTP 401/403): fix credentials, do not retry
   4   rate limit (HTTP 429): back off / stop until tomorrow
@@ -69,7 +69,6 @@ MAX_NOTIFY_SUB = 30
 MAX_NOTIFY_BODY = 80
 MAX_CHECKIN_REASON = 120
 MAX_CARD_TTL_SECONDS = 64800
-FALLBACK_DEFAULT_GUARD_MIN = {"bedtime": 35, "morning": 80}
 
 
 class Outcome(Exception):
@@ -1004,25 +1003,6 @@ class BridgeClient:
             body["hold"] = True
         return self.request("DELETE", f"/v1/agent/cards/{slot}", body)
 
-    def ack_fallback(self, slot, ver):
-        return self.request(
-            "POST",
-            f"/v1/agent/cards/{slot}/fallback-ack",
-            {"ver": ver},
-            status_outcomes={
-                404: lambda detail: Outcome(
-                    EXIT_DONE,
-                    "no_card",
-                    detail or f"no active {slot} card to acknowledge fallback for",
-                ),
-                409: lambda detail: Outcome(
-                    EXIT_LATER,
-                    "not_due",
-                    detail or f"{slot} card changed or is not active yet",
-                ),
-            },
-        )
-
 
 def _extract_slot_card(status_data, slot):
     cards = (status_data or {}).get("cards")
@@ -1302,17 +1282,6 @@ def render_text(facts):
     if facts["kind"] == "activity":
         act = facts["activity"]
         return f"剛完成 {act.get('type') or '運動'}（{duration(act.get('minutes'))}）。"
-    if facts["kind"] == "fallback":
-        prefix = "睡前提醒" if facts["slot"] == "bedtime" else "晨間恢復提醒"
-        note = "手錶尚未同步" if facts["reason"] == "watch_not_synced_since_show" else "手錶未讀"
-        headline = facts.get("headline") or ""
-        sub = facts.get("sub") or ""
-        detail = facts.get("detail") or ""
-        show_sub = bool(sub) and not detail.lower().startswith(sub.lower())
-        head = f"{headline} — {sub}" if show_sub else headline
-        return f"{prefix}（{note}）：{head}。{detail}".strip()
-    if facts["kind"] == "fallback_ack":
-        return f"已標記 {facts['slot']} v{facts['ver']} 手機兜底已送出。"
     return f"今晚睡滿 {duration(facts['need_minutes'])}，{facts['in_bed_by']} 前上床，{facts['wake']} 起床。"
 
 
@@ -1371,18 +1340,14 @@ def parse_args(argv):
                                         help="obsolete; accepted for compatibility and ignored")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
 
-    fb = sub.add_parser("fallback")
-    fb.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
-    fb.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
-    fb.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
-    fb.add_argument("--bridge-token", help="Wrist Bridge agent token (or WRIST_BRIDGE_TOKEN)")
-    fb.add_argument("--token-file", help=f"file holding the Bridge token (default {DEFAULT_BRIDGE_TOKEN_FILE})")
-    fb.add_argument("--slot", required=True, choices=("morning", "bedtime"), help="card slot to check for unread phone fallback")
-    fb.add_argument("--min-shown-min", type=int, default=None, help="sync guard window in minutes after show_at (default 35 for bedtime, 80 for morning)")
-    fb.add_argument("--all-states", action="store_true", help="for morning slot, also trigger fallback for non-rest cards")
-    fb.add_argument("--dry-run", action="store_true", help="check eligibility without recording fallback_sent_at on Bridge")
-    fb.add_argument("--ack-ver", type=int, default=None, help="explicitly acknowledge fallback delivery for card version N (two-step mode)")
-    fb.add_argument("--text", action="store_true", help="print a short Traditional Chinese reminder instead of JSON")
+    fb = sub.add_parser("fallback", help="legacy phone reminder check (always skips delivery)",
+                        description="Accepts existing schedules. Exit 11 means no delivery. No credentials or network required.")
+    fb.add_argument("--slot", required=True, choices=("morning", "bedtime"))
+    for flag in ("--lang", "--tz", "--now", "--bridge-url", "--bridge-token", "--token-file",
+                 "--min-shown-min", "--ack-ver"):
+        fb.add_argument(flag, help="accepted for compatibility and ignored")
+    for flag in ("--all-states", "--dry-run", "--text"):
+        fb.add_argument(flag, action="store_true", help="accepted for compatibility")
 
     pair_cmd = sub.add_parser("pair")
     pair_cmd.add_argument("--code", required=True, help="8-character pairing code shown on PacePal")
@@ -1538,6 +1503,12 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         facts["planned_sessions"] = sessions
         if args.coach_detail is None:
             facts["status"] = "awaiting_agent"
+            facts["next_step"] = (
+                "Review today's evidence and private context per SKILL.md. "
+                "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
+                "Include --recovery-score N and --target-load LOW HIGH only when supported. "
+                "Scheduled runs stay silent."
+            )
             facts["bridge"] = {"action": "none", "slot": slot}
             return facts
         card = {"for_date": target_date, "state": "easy", "tone": "neutral",
@@ -1684,144 +1655,6 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         "card": {k: v for k, v in payload.items() if k != "activity_key"},
     }
     return facts
-
-
-def run_fallback(args, tz, now, bridge_factory=None):
-    """Check Wrist Bridge status for an unread watch card and acknowledge phone fallback once."""
-    if args.min_shown_min is not None and args.min_shown_min < 0:
-        raise Outcome(EXIT_CONFIG, "error", "--min-shown-min must be >= 0")
-    if args.dry_run and args.ack_ver is not None:
-        raise Outcome(EXIT_CONFIG, "error", "--dry-run and --ack-ver cannot be used together")
-    if args.ack_ver is not None and args.ack_ver < 1:
-        raise Outcome(EXIT_CONFIG, "error", "--ack-ver must be >= 1")
-
-    bridge = make_bridge(args, bridge_factory)
-    slot = args.slot
-    if args.ack_ver is not None:
-        ack_resp = bridge.ack_fallback(slot, int(args.ack_ver)) or {}
-        if ack_resp.get("already_seen"):
-            raise Outcome(
-                EXIT_DONE,
-                "already_seen",
-                f"{slot} card v{args.ack_ver} was already seen or acknowledged on the watch",
-            )
-        if ack_resp.get("already_acknowledged"):
-            raise Outcome(
-                EXIT_DONE,
-                "already_sent",
-                f"phone fallback for {slot} card v{args.ack_ver} was already sent",
-            )
-        return {
-            "kind": "fallback_ack",
-            "status": "acknowledged",
-            "slot": slot,
-            "ver": int(args.ack_ver),
-            "fallback_sent_at": ack_resp.get("fallback_sent_at"),
-        }
-
-    status_data = bridge.status() or {}
-    card = _extract_slot_card(status_data, slot)
-    now_ts = int(now.timestamp())
-
-    if card is None:
-        raise Outcome(EXIT_DONE, "no_card", f"no active {slot} card on Wrist Bridge")
-
-    expires_at = card.get("expires_at")
-    if expires_at is None or now_ts >= int(expires_at):
-        raise Outcome(EXIT_DONE, "no_card", f"{slot} card has expired")
-
-    ver = card.get("ver")
-    if card.get("fallback_sent_at") is not None:
-        raise Outcome(EXIT_DONE, "already_sent", f"phone fallback for {slot} card v{ver} was already sent")
-
-    if slot == "morning" and not args.all_states and card.get("state") != "rest":
-        raise Outcome(
-            EXIT_DONE,
-            "skipped_state",
-            f"morning card state '{card.get('state')}' does not trigger phone fallback (use --all-states to include)",
-        )
-
-    views = int(card.get("views") or 0)
-    dismissed_ver = card.get("dismissed_ver")
-    last_action = card.get("last_action")
-    if views >= 1 or (ver is not None and dismissed_ver == ver) or last_action is not None:
-        raise Outcome(EXIT_DONE, "already_seen", f"{slot} card v{ver} was already seen or acknowledged on the watch")
-
-    show_at = card.get("show_at")
-    if show_at is None:
-        raise Outcome(EXIT_LATER, "not_due", f"{slot} card has no show_at timestamp")
-    show_at_int = int(show_at)
-    expires_at_int = int(expires_at)
-
-    min_shown_min = (
-        args.min_shown_min
-        if args.min_shown_min is not None
-        else FALLBACK_DEFAULT_GUARD_MIN[slot]
-    )
-    if now_ts < show_at_int:
-        raise Outcome(EXIT_LATER, "not_due", f"{slot} card is not active on watch yet")
-    elapsed_sec = now_ts - show_at_int
-    if elapsed_sec < min_shown_min * 60:
-        raise Outcome(
-            EXIT_LATER,
-            "not_due",
-            f"{slot} card has only been shown for {elapsed_sec // 60}m (sync guard window is {min_shown_min}m)",
-        )
-
-    last_sync_at = status_data.get("last_sync_at")
-    if last_sync_at is not None and int(last_sync_at) > show_at_int:
-        reason = "unseen_on_watch"
-    else:
-        reason = "watch_not_synced_since_show"
-
-    if ver is None:
-        raise Outcome(EXIT_NETWORK, "error", f"{slot} card is missing version number")
-
-    if args.dry_run:
-        return {
-            "kind": "fallback",
-            "status": "due",
-            "dry_run": True,
-            "slot": slot,
-            "for_date": card.get("for_date"),
-            "ver": int(ver),
-            "state": card.get("state"),
-            "tone": card.get("tone"),
-            "headline": card.get("headline"),
-            "sub": card.get("sub"),
-            "plan": card.get("plan"),
-            "detail": card.get("detail"),
-            "show_at": show_at_int,
-            "expires_at": expires_at_int,
-            "last_sync_at": int(last_sync_at) if last_sync_at is not None else None,
-            "fallback_sent_at": None,
-            "reason": reason,
-        }
-
-    ack_resp = bridge.ack_fallback(slot, int(ver)) or {}
-    if ack_resp.get("already_seen"):
-        raise Outcome(EXIT_DONE, "already_seen", f"{slot} card v{ver} was already seen or acknowledged on the watch")
-    if ack_resp.get("already_acknowledged"):
-        raise Outcome(EXIT_DONE, "already_sent", f"phone fallback for {slot} card v{ver} was already sent")
-
-    return {
-        "kind": "fallback",
-        "status": "due",
-        "slot": slot,
-        "for_date": card.get("for_date"),
-        "ver": int(ver),
-        "state": card.get("state"),
-        "tone": card.get("tone"),
-        "headline": card.get("headline"),
-        "sub": card.get("sub"),
-        "plan": card.get("plan"),
-        "detail": card.get("detail"),
-        "show_at": show_at_int,
-        "expires_at": expires_at_int,
-        "last_sync_at": int(last_sync_at) if last_sync_at is not None else None,
-        "fallback_sent_at": ack_resp.get("fallback_sent_at"),
-        "reason": reason,
-    }
 
 
 def run_coach(args, garmin_factory=None):
@@ -2186,10 +2019,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             return run_journal(args)
         except (journal.JournalError, OSError, UnicodeError) as err:
             raise Outcome(EXIT_CONFIG, "invalid_journal", str(err)) from None
+    if args.command == "fallback":
+        raise Outcome(EXIT_DONE, "not_needed", "phone_fallback_disabled")
     tz = timezone(args)
     now = parse_now(args.now, tz)
-    if args.command == "fallback":
-        return run_fallback(args, tz, now, bridge_factory=bridge_factory)
     if args.command == "check":
         fixture = os.environ.get("GARMIN_BRIEF_FIXTURE", "").strip()
         token = None
@@ -2339,7 +2172,8 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None):
     try:
         facts = run(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     except Outcome as outcome:
-        print(json.dumps({"status": outcome.status, "reason": outcome.reason}, ensure_ascii=False))
+        if args.command != "fallback" or not args.text:
+            print(json.dumps({"status": outcome.status, "reason": outcome.reason}, ensure_ascii=False))
         return outcome.code
     print(render_text(facts) if getattr(args, "text", False) else json.dumps(facts, ensure_ascii=False, indent=2))
     return EXIT_OK

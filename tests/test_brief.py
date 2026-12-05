@@ -364,9 +364,6 @@ class FakeBridge:
         self.status_calls = 0
         self.put_calls = []
         self.checkin_calls = []
-        self.fallback_ack_calls = []
-        self.force_already_acknowledged = False
-        self.force_already_seen = False
         self.watch_lang = None
 
     def status(self):
@@ -402,40 +399,6 @@ class FakeBridge:
         self.cards[slot] = None
         self.check_in(slot, for_date, "quiet")
         return {"slot": slot, "for_date": for_date, "result": "quiet", "cleared": True}
-
-    def ack_fallback(self, slot, ver):
-        self.fallback_ack_calls.append((slot, ver))
-        card = self.cards.get(slot)
-        if not isinstance(card, dict) or card.get("ver") != ver:
-            raise brief.Outcome(brief.EXIT_NETWORK, "error", "card mismatch")
-        if self.force_already_seen:
-            return {
-                "acknowledged": False,
-                "already_acknowledged": False,
-                "already_seen": True,
-                "slot": slot,
-                "ver": ver,
-                "fallback_sent_at": None,
-            }
-        if self.force_already_acknowledged or card.get("fallback_sent_at") is not None:
-            ts = card.get("fallback_sent_at") or int(time.time())
-            card["fallback_sent_at"] = ts
-            return {
-                "acknowledged": False,
-                "already_acknowledged": True,
-                "slot": slot,
-                "ver": ver,
-                "fallback_sent_at": ts,
-            }
-        ts = int(time.time())
-        card["fallback_sent_at"] = ts
-        return {
-            "acknowledged": True,
-            "already_acknowledged": False,
-            "slot": slot,
-            "ver": ver,
-            "fallback_sent_at": ts,
-        }
 
 
 def load_limits():
@@ -577,6 +540,7 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertEqual(bridge.put_calls, [])
         self.assertEqual(bridge.checkin_calls, [])
         self.assertEqual(out["status"], "awaiting_agent")
+        self.assertIn("morning --post --coach-detail", out["next_step"])
 
     # --- T1: respiration valid_days & >= 5 nights threshold ---
 
@@ -1178,33 +1142,7 @@ class BridgeHttpTest(unittest.TestCase):
                     store["checkins"][body["slot"]] = body
                     self._send(200, {"ok": True})
                     return
-                if self.path.startswith("/v1/agent/cards/") and self.path.endswith("/fallback-ack"):
-                    slot = self.path.split("/")[-2]
-                    card = store["cards"].get(slot)
-                    if not isinstance(card, dict):
-                        self._send(404, {"error": "card_not_found"})
-                        return
-                    if card.get("ver") != body.get("ver"):
-                        self._send(409, {"error": "version_mismatch"})
-                        return
-                    if card.get("fallback_sent_at") is not None:
-                        self._send(200, {
-                            "acknowledged": False,
-                            "already_acknowledged": True,
-                            "slot": slot,
-                            "ver": card["ver"],
-                            "fallback_sent_at": card["fallback_sent_at"],
-                        })
-                        return
-                    card["fallback_sent_at"] = 1796134200
-                    self._send(200, {
-                        "acknowledged": True,
-                        "already_acknowledged": False,
-                        "slot": slot,
-                        "ver": card["ver"],
-                        "fallback_sent_at": 1796134200,
-                    })
-                    return
+
                 self._send(404, {"error": "not_found"})
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -1247,15 +1185,10 @@ class BridgeHttpTest(unittest.TestCase):
             self.assertEqual((code, out["bridge"]["slot"], out["bridge"]["ver"]), (brief.EXIT_OK, "day", 4))
             assert_card_valid(self, "day", store["cards"]["day"])
 
-            # 5. fallback --slot bedtime over localhost HTTP: due after 35m guard window, then exit 11 on rerun
-            bed_show = store["cards"]["bedtime"]["show_at"]
-            due_iso = dt.datetime.fromtimestamp(bed_show + 36 * 60, tz=brief.ZoneInfo(TZ)).isoformat()
-            code, out = run_cli("fallback", "--slot", "bedtime", "--tz", TZ, "--now", due_iso)
-            self.assertEqual((code, out["kind"], out["slot"], out["ver"]), (brief.EXIT_OK, "fallback", "bedtime", 3))
-            self.assertEqual(out["reason"], "watch_not_synced_since_show")
-            self.assertEqual(out["fallback_sent_at"], 1796134200)
-            code, out = run_cli("fallback", "--slot", "bedtime", "--tz", TZ, "--now", due_iso)
-            self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
+            # Legacy checks must leave the unread bedtime card unchanged.
+            code, out = run_cli("fallback", "--slot", "bedtime", "--lang", "zht")
+            self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "not_needed"))
+            self.assertIsNone(store["cards"]["bedtime"]["fallback_sent_at"])
         finally:
             server.shutdown()
             server.server_close()
@@ -1324,8 +1257,6 @@ class BridgeHttpTest(unittest.TestCase):
         self.assertEqual(result["workout_until_local"], "2026-01-11T00:35+08:00")
         self.assertEqual(bridge.put_calls[0][1]["workout_quiet_min"], 0)
 
-    # --- Issue #10: watch-first unread phone fallback ---
-
     def call(self, *argv, bridge=None):
         out = io.StringIO()
         b_factory = (lambda: bridge) if bridge is not None else None
@@ -1334,240 +1265,25 @@ class BridgeHttpTest(unittest.TestCase):
         text = out.getvalue()
         return code, (json.loads(text) if text.strip().startswith("{") else text)
 
-    def _sample_card(self, *, slot, state, show_at, expires_at, ver=5, views=0,
-                     dismissed_ver=None, last_action=None, fallback_sent_at=None):
-        return {
-            "for_date": "2026-01-10",
-            "ver": ver,
-            "state": state,
-            "tone": "alert" if state == "rest" else "calm",
-            "headline": "REST & HYDRATE" if state == "rest" else "IN BED BY 22:30",
-            "sub": "Body feels off today" if state == "rest" else "Need 8h00m tonight",
-            "detail": (
-                "HRV 52 (low), RHR +5. Go light, hydrate, rest early."
-                if state == "rest"
-                else "Need 8h00m tonight. Lights out by 22:30 for 07:00 wake."
-            ),
-            "decay": "window",
-            "show_at": show_at,
-            "expires_at": expires_at,
-            "views": views,
-            "dismissed_ver": dismissed_ver,
-            "last_action": last_action,
-            "fallback_sent_at": fallback_sent_at,
-        }
+    def test_legacy_fallback_is_silent_and_never_contacts_providers(self):
+        def forbidden(*args, **kwargs):
+            self.fail("legacy fallback must never contact Garmin or Bridge")
 
-    def test_fallback_never_calls_garmin_and_works_without_garmin_key(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 21, 45, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 23, 15, tzinfo=tz_obj).timestamp())
-        bridge = FakeBridge(
-            last_sync_at=show_at + 30 * 60,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at)},
-        )
-
-        def forbidden_garmin():
-            raise AssertionError("fallback must never contact Garmin Personal API")
-
-        with _unset("GARMIN_PERSONAL_API_KEY"), _unset("GARMIN_BRIEF_FIXTURE"):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code = brief.main(
-                    ["fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25"],
-                    garmin_factory=forbidden_garmin,
-                    bridge_factory=lambda: bridge,
-                )
-        out = json.loads(buf.getvalue())
-        self.assertEqual(code, brief.EXIT_OK)
-        self.assertEqual(out["reason"], "unseen_on_watch")
-        self.assertEqual(bridge.status_calls, 1)
-        self.assertEqual(bridge.fallback_ack_calls, [("bedtime", 5)])
-
-    def test_fallback_bedtime_guard_window_reasons_text_and_dedup(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 21, 45, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 23, 15, tzinfo=tz_obj).timestamp())
-        card = self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=7)
-        bridge = FakeBridge(last_sync_at=show_at + 30 * 60, cards={"bedtime": card})
-
-        # Before show_at -> EXIT_LATER (not_due)
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T21:40", bridge=bridge)
-        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "not_due"))
-
-        # Inside 35m sync guard window (34m elapsed) -> EXIT_LATER (not_due), no ack
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:19", bridge=bridge)
-        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "not_due"))
-        self.assertEqual(bridge.fallback_ack_calls, [])
-
-        # Exactly at 35m elapsed, views==0, last_sync_at > show_at -> EXIT_OK unseen_on_watch
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:20", bridge=bridge)
-        self.assertEqual(code, brief.EXIT_OK)
-        for key in ("slot", "ver", "state", "headline", "sub", "detail", "show_at", "expires_at", "last_sync_at", "reason"):
-            self.assertIn(key, out)
-        self.assertEqual((out["slot"], out["ver"], out["state"], out["reason"]),
-                         ("bedtime", 7, "bedtime", "unseen_on_watch"))
-        self.assertEqual(out["detail"], card["detail"])
-        self.assertEqual(bridge.fallback_ack_calls, [("bedtime", 7)])
-
-        # Stateless rerun after fallback_sent_at is set -> EXIT_DONE already_sent, no second ack
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=bridge)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
-        self.assertEqual(bridge.fallback_ack_calls, [("bedtime", 7)])
-
-        # Unsynced watch cases: last_sync_at <= show_at and last_sync_at is None
-        for sync_ts in (show_at, show_at - 600, None):
-            fresh_card = self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=8)
-            b2 = FakeBridge(last_sync_at=sync_ts, cards={"bedtime": fresh_card})
-            code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:20", bridge=b2)
-            self.assertEqual((code, out["reason"], out["last_sync_at"]),
-                             (brief.EXIT_OK, "watch_not_synced_since_show", sync_ts))
-
-        # --text mode renders direct Traditional Chinese without hedging or duplicated sub
-        text_card = self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=9)
-        b_text = FakeBridge(last_sync_at=show_at + 1800, cards={"bedtime": text_card})
-        code, text = self.call("fallback", "--slot", "bedtime", "--text", "--tz", TZ, "--now", "2026-01-10T22:20", bridge=b_text)
-        self.assertEqual(code, brief.EXIT_OK)
-        self.assertIn("IN BED BY 22:30", text)
-        self.assertIn(text_card["detail"], text)
-        self.assertEqual(text.count("Need 8h00m tonight"), 1)
-        self.assertNotIn("估計", text)
-
-    def test_fallback_skips_seen_dismissed_actioned_missing_and_expired_cards(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 21, 45, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 23, 15, tzinfo=tz_obj).timestamp())
-
-        # 1. views >= 1
-        b_views = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, views=1)},
-        )
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=b_views)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_seen"))
-        self.assertEqual(b_views.fallback_ack_calls, [])
-
-        # 2. dismissed_ver == ver
-        b_dismiss = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=5, dismissed_ver=5)},
-        )
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=b_dismiss)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_seen"))
-
-        # 3. last_action non-null (e.g. ok / snooze tapped on watch notification)
-        b_action = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(
-                slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at,
-                last_action={"notify_id": "2026-01-10-bedtime", "action": "ok", "at": show_at + 60},
-            )},
-        )
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=b_action)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_seen"))
-
-        # 4. Card at or past expires_at -> no_card (never sends after expiry)
-        b_exp = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at)},
-        )
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T23:15", bridge=b_exp)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "no_card"))
-        self.assertEqual(b_exp.fallback_ack_calls, [])
-
-        # 5. Missing slot card -> no_card
-        b_empty = FakeBridge(last_sync_at=show_at + 1800)
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=b_empty)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "no_card"))
-
-    def test_fallback_morning_rest_only_default_80m_guard_and_all_states_flag(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 7, 15, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 13, 15, tzinfo=tz_obj).timestamp())
-
-        # easy / push skipped by default on morning slot
-        for st_name in ("easy", "push"):
-            b_skip = FakeBridge(
-                last_sync_at=show_at + 3600,
-                cards={"morning": self._sample_card(slot="morning", state=st_name, show_at=show_at, expires_at=expires_at)},
-            )
-            code, out = self.call("fallback", "--slot", "morning", "--tz", TZ, "--now", "2026-01-10T08:45", bridge=b_skip)
-            self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "skipped_state"))
-            # Passing --all-states opts in
-            code2, out2 = self.call("fallback", "--slot", "morning", "--all-states", "--tz", TZ, "--now", "2026-01-10T08:45", bridge=b_skip)
-            self.assertEqual((code2, out2["state"], out2["reason"]), (brief.EXIT_OK, st_name, "unseen_on_watch"))
-
-        # rest card respects default 80m guard window (79m -> not_due, 80m -> due; leaves 10m margin for 90m cron)
-        b_rest = FakeBridge(
-            last_sync_at=show_at + 3600,
-            cards={"morning": self._sample_card(slot="morning", state="rest", show_at=show_at, expires_at=expires_at)},
-        )
-        code, out = self.call("fallback", "--slot", "morning", "--tz", TZ, "--now", "2026-01-10T08:34", bridge=b_rest)
-        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "not_due"))
-
-        # Custom --min-shown-min overrides default
-        b_custom = FakeBridge(
-            last_sync_at=show_at + 600,
-            cards={"morning": self._sample_card(slot="morning", state="rest", show_at=show_at, expires_at=expires_at)},
-        )
-        code_c, out_c = self.call("fallback", "--slot", "morning", "--min-shown-min", "20", "--tz", TZ, "--now", "2026-01-10T07:35", bridge=b_custom)
-        self.assertEqual((code_c, out_c["reason"]), (brief.EXIT_OK, "unseen_on_watch"))
-
-        # At 80m exact boundary -> EXIT_OK
-        code, out = self.call("fallback", "--slot", "morning", "--tz", TZ, "--now", "2026-01-10T08:35", bridge=b_rest)
-        self.assertEqual((code, out["state"], out["reason"]), (brief.EXIT_OK, "rest", "unseen_on_watch"))
-
-    def test_fallback_dry_run_two_step_ack_seen_race_and_404_409_convergence(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 21, 45, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 23, 15, tzinfo=tz_obj).timestamp())
-        bridge = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=5)},
-        )
-
-        # 1. --dry-run does not burn fallback_sent_at
-        code, out = self.call("fallback", "--slot", "bedtime", "--dry-run", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=bridge)
-        self.assertEqual((code, out["dry_run"], out["fallback_sent_at"]), (brief.EXIT_OK, True, None))
-        self.assertEqual(bridge.fallback_ack_calls, [])
-
-        # 2. --ack-ver records acknowledgement explicitly after delivery
-        code2, out2 = self.call("fallback", "--slot", "bedtime", "--ack-ver", "5", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=bridge)
-        self.assertEqual((code2, out2["kind"], out2["status"], out2["ver"]), (brief.EXIT_OK, "fallback_ack", "acknowledged", 5))
-        self.assertEqual(bridge.fallback_ack_calls, [("bedtime", 5)])
-
-        # 3. Race where watch syncs views=1 between GET and ACK -> EXIT_DONE already_seen
-        b_race = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at, ver=6)},
-        )
-        b_race.force_already_seen = True
-        code3, out3 = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=b_race)
-        self.assertEqual((code3, out3["status"]), (brief.EXIT_DONE, "already_seen"))
-
-        # 4. BridgeClient.ack_fallback maps HTTP 404 -> EXIT_DONE (no_card) and 409 -> EXIT_LATER (not_due)
-        for status_code, expected_exit, expected_status in (
-            (404, brief.EXIT_DONE, "no_card"),
-            (409, brief.EXIT_LATER, "not_due"),
-        ):
-            def opener(request, timeout, sc=status_code):
-                raise urllib.error.HTTPError(request.full_url, sc, "err", {}, io.BytesIO(b'{"error":"race"}'))
-
-            client = brief.BridgeClient("https://bridge.example", "tok", opener=opener, sleep=lambda _: None)
-            with self.assertRaises(brief.Outcome) as caught:
-                client.ack_fallback("bedtime", 5)
-            self.assertEqual((caught.exception.code, caught.exception.status), (expected_exit, expected_status))
-
-    def test_fallback_concurrent_race_already_acknowledged_returns_already_sent(self):
-        tz_obj = brief.ZoneInfo(TZ)
-        show_at = int(dt.datetime(2026, 1, 10, 21, 45, tzinfo=tz_obj).timestamp())
-        expires_at = int(dt.datetime(2026, 1, 10, 23, 15, tzinfo=tz_obj).timestamp())
-        bridge = FakeBridge(
-            last_sync_at=show_at + 1800,
-            cards={"bedtime": self._sample_card(slot="bedtime", state="bedtime", show_at=show_at, expires_at=expires_at)},
-        )
-        bridge.force_already_acknowledged = True
-        code, out = self.call("fallback", "--slot", "bedtime", "--tz", TZ, "--now", "2026-01-10T22:25", bridge=bridge)
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
+        for slot in ("morning", "bedtime"):
+            for flags in ([], ["--lang", "zh-TW", "--dry-run", "--all-states"],
+                          ["--lang", "zht", "--ack-ver", "12", "--min-shown-min", "0"],
+                          ["--text", "--lang", "en"]):
+                with self.subTest(slot=slot, flags=flags):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        code = brief.main(["fallback", "--slot", slot, "--tz", TZ, *flags],
+                                          garmin_factory=forbidden, bridge_factory=forbidden)
+                    self.assertEqual(code, brief.EXIT_DONE)
+                    if "--text" in flags:
+                        self.assertEqual(output.getvalue(), "")
+                    else:
+                        self.assertEqual(json.loads(output.getvalue()),
+                                         {"status": "not_needed", "reason": "phone_fallback_disabled"})
 
     def test_auto_watch_lang_zht_zhs_fallback_and_overrides(self):
         # 1. Bridge reports watch_lang="zht" -> morning, bedtime, check, activity all emit Traditional Chinese

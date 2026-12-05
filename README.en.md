@@ -27,6 +27,8 @@ Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choi
 
 Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. Give your assistant access to this Git repository. In an existing checkout, run `git pull --ff-only origin main` to update and keep the existing pairing, credentials and schedules.
 
+Legacy `fallback` calls accept `--lang` and skip delivery without reading or changing any card. Exit 11 means nothing to send. The independent `morning --post` flow needs an agent to finish an `awaiting_agent` result per the guide and stop on `published`. A Git update alone cannot turn a shell-only schedule into an agent.
+
 1. **Connect my assistant.** In chat, verify your Garmin key and read the first available measurements. For watch delivery, check the installed face and pairing first, then verify Garmin and confirm the test card on your wrist. You can stop after a one-time summary.
 2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date so you can review and correct them later.
 3. **Confirm my plan and service.** Choose recovery only, bring your existing plan, or ask for a draft based on your recent training, goals and available time. Review it before activation. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
