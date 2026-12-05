@@ -71,7 +71,7 @@ Options:
 | --- | --- | --- |
 | 0 | Facts or disposition returned | Check `bridge.action` and version before reporting publication |
 | 10 | Not ready yet | Stop; wait for next scheduled run |
-| 11 | Already done, skipped or expired | Stop; stay silent |
+| 11 | Already done, held, superseded or expired | End the scheduled run quietly. In a user-requested check, explain the returned result. |
 | 2 | Configuration error | Fix env vars or flags named in JSON `reason` |
 | 3 | Garmin or Bridge refused credentials | Keep the error available for a user-requested status check |
 | 4 | Rate limit (`429`) | Stop for today |
@@ -85,7 +85,7 @@ The journal stays in its existing private log. Relevant conversations may contin
 
 Bedtime starts at the agreed `show_at`. After its action time, the watch keeps the received night context with “Syncing” (同步中) until it accepts a valid daytime replacement. While waiting, preserve the underlying read or delivery result. Leave the card untouched while drafting. For example, “Preparing your morning” belongs in neither the night nor the morning slot.
 
-For unresolved pain, illness, chest pain or dizziness, or when a scheduled job cannot check its private safety context, run `morning --post --hold` and verify `held`. Keep the reason in private chat. Use `morning --post --withdraw` or `activity --post --withdraw` for a correction to that slot. Explain material revisions in the conversation. Use `--force` with a reviewed morning replacement only after checking the new evidence; ordinary sync and repeat reading keep the same conclusion.
+For unresolved pain, illness, chest pain or dizziness, or when a scheduled job cannot check its private safety context, run `morning --post --hold` and verify `held`. Keep the reason in private chat. While the hold applies, process activities as records only. Use `morning --post --withdraw` or `activity --post --withdraw` for a correction to that slot. Explain material revisions in the conversation. Use `--force` with a reviewed morning replacement only after checking the new evidence; ordinary sync and repeat reading keep the same conclusion.
 
 ### Processing synced activities
 

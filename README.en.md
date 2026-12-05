@@ -26,7 +26,7 @@ Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choi
 Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. During the private trial it needs authorized repo access or the trial package. Extract the entire package into its private workspace before setting up keys. [Download ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
 
 1. **Connect my assistant.** In chat, verify your Garmin key and read the first available measurements. For watch delivery, check the installed face and pairing first, then verify Garmin and confirm the test card on your wrist. You can stop after a one-time summary.
-2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date and can compare them with Garmin measurements once enough records accumulate.
+2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date so you can review and correct them later.
 3. **Confirm my plan and service.** Choose recovery only, bring your existing plan, or ask for a draft based on your recent training, goals and available time. Review it before activation. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
 
 Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
@@ -37,7 +37,7 @@ For workout recaps, you can ask your assistant to check Garmin on a schedule. To
 
 The bedtime card appears at the agreed time. Once its action time has passed, the watch hides the timed instruction, keeps the last night card and shows “Syncing”. The next daytime card takes over when your assistant has finished the recommendation and the watch receives it. You can ask about progress in private chat.
 
-The assistant can work with complete, partial or missing overnight measurements and explains the evidence available. Routine syncs and rereads keep the same recommendation. You can give the assistant new information and ask it to revise or withdraw advice. The watch applies that change on its next successful sync. Updates are silent, with no vibration, phone follow-up or morning replay. Recovery keeps its own private context and plan, separate from Long Run Hybrid Coach.
+The assistant can work with complete, partial or missing overnight measurements and explains the evidence available. Routine syncs and rereads keep the same recommendation. You can give the assistant new information and ask it to revise or withdraw advice. The watch applies that change on its next successful sync. Updates are silent, with no vibration, phone follow-up or morning replay. You can ask the assistant to list, correct or remove its saved context. Recovery keeps its own private context and plan, separate from Long Run Hybrid Coach.
 
 ## What will I see with a plan?
 
