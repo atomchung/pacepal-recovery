@@ -9,6 +9,7 @@ from pathlib import Path
 
 FILES = (
     'README.md', 'README.en.md', 'SKILL.md', 'COPY_AND_TYPOGRAPHY_SPEC.md', 'RELEASE-BUNDLE.md',
+    'workflows/post-workout.md',
     'bridge/LICENSE', 'bridge/contracts/limits.json',
     'journal/example-personal.json', 'journal/library.json',
     'scripts/brief.py', 'scripts/coach.py', 'scripts/journal.py', 'scripts/services.py',

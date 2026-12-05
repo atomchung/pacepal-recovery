@@ -1326,6 +1326,7 @@ def parse_args(argv):
     activity_cmd = sub.choices["activity"]
     activity_cmd.add_argument("--preview", action="store_true", help="inspect the next activity without marking it delivered in the selected channel")
     activity_cmd.add_argument("--activity-id", help="select this Garmin activity for the local date")
+    activity_cmd.add_argument("--record-only", action="store_true", help="mark this reviewed activity handled without publishing a card")
     for name in ("morning", "activity"):
         sub.choices[name].add_argument("--withdraw", action="store_true", help="withdraw this date's slot")
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation, up to 120 printable BMP characters")
@@ -1463,7 +1464,10 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     """Stateless Wrist Bridge mode: pre-check Bridge before Garmin, never read/write sent.json."""
     bridge = make_bridge(args, bridge_factory)
     status_data = bridge.status() or {}
-    read_only = (args.command == "activity" and args.preview) or (
+    awaiting_activity_review = args.command == "activity" and not (
+        args.preview or args.withdraw or args.coach_detail or args.record_only)
+    activity_read_only = args.command == "activity" and (args.preview or awaiting_activity_review)
+    read_only = activity_read_only or (
         args.command == "morning" and not (args.coach_detail or args.hold or args.withdraw))
     if not read_only and status_data.get("card_contract") != 2:
         raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge needs the current card contract before --post")
@@ -1486,7 +1490,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         return {"kind": args.command, "status": "withdrawn", "date": target_date,
                 "bridge": {"action": "clear_card", "slot": slot}}
     per_activity = args.command == "activity" and isinstance(status_data.get("activity_receipts"), list)
-    if args.command == "activity" and not args.preview and not per_activity:
+    if args.command == "activity" and not activity_read_only and not per_activity:
         raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not provide per-activity receipts")
     if not args.force and not per_activity:
         done, reason = bridge_slot_done(status_data, slot, target_date)
@@ -1591,13 +1595,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     def key_for_id(activity_id):
         return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    try:
-        facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
-                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
-    except Outcome as outcome:
-        if outcome.code == EXIT_LATER and not args.preview and args.activity_id is None:
-            bridge.check_in("day", target_date, "not_synced", outcome.reason)
-        raise
+    facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
+                     key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
     morning_context = _extract_slot_card(status_data, "morning")
     if morning_context and (morning_context.get("for_date") != target_date
                             or (morning_context.get("expires_at") or 0) <= now.timestamp()):
@@ -1615,7 +1614,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         card["detail"] = args.coach_detail.strip()
     if len(card.get("plan", "")) > MAX_PLAN:
         raise Outcome(EXIT_CONFIG, "error", "shorten --coach-plan to fit 72 characters including the label and time")
-    if args.preview:
+    if activity_read_only:
         facts["planned_sessions"] = coach.find_today_sessions(plan, target_date)
         facts["morning_context"] = None
         if morning_context:
@@ -1627,12 +1626,12 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         if (night and night.get("for_date") == night_of and night.get("state") == "bedtime"
                 and (night.get("expires_at") or 0) > now.timestamp()):
             facts["bedtime_context"] = {k: night[k] for k in ("ver", "headline", "detail") if k in night}
-        facts["status"] = "preview"
+        facts["status"] = "awaiting_agent" if awaiting_activity_review else "preview"
         facts["bridge"] = {"action": "preview", "per_activity": per_activity, "card_lang": card_lang, "card": card}
         return facts
     end_at = facts["activity"]["activity_end_at"]
     deadline = end_at + (30 if args.night_action else 180) * 60 if end_at is not None else None
-    record_only = not args.coach_detail or deadline is None or deadline <= now.timestamp()
+    record_only = args.record_only or deadline is None or deadline <= now.timestamp()
     payload = {"state": "payoff", "for_date": target_date, "record_only": True} if record_only else dict(card)
     if end_at is not None:
         payload["activity_end_at"] = end_at
@@ -2128,6 +2127,9 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires 1–72 printable BMP characters including the label and time")
     if args.command == "activity" and args.night_action and not args.coach_detail:
         raise Outcome(EXIT_CONFIG, "error", "--night-action requires a final --coach-detail")
+    if args.command == "activity" and args.record_only:
+        if not args.post or not args.activity_id or args.preview or args.withdraw or args.coach_detail is not None:
+            raise Outcome(EXIT_CONFIG, "error", "--record-only requires --post and --activity-id as a separate final action")
     if args.command == "activity" and (args.preview or args.activity_id is not None or args.coach_detail is not None):
         if args.force or args.text:
             raise Outcome(EXIT_CONFIG, "error", "activity review cannot use --force or --text")
