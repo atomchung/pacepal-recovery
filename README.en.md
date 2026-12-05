@@ -4,6 +4,8 @@
 
 Ask your own AI assistant how you slept and which recovery signals your Garmin recorded. You can read your first summary in chat with any device that syncs the relevant measurements to Garmin Connect. To see a short card or today's workout on your wrist, add a compatible PacePal watch face with Agent Mode. Journal answers stay in your private assistant workspace.
 
+Garmin supplies measurements and personal baselines. Your assistant uses overnight recovery, your recorded training loads and how you feel to estimate a recovery score out of 100 and a target range in Garmin activity-load units. It explains how the plan fits today and leaves unsupported numbers out. After pairing, asking in chat returns the published morning assessment. The bedtime card uses Garmin’s sleep need for tonight, including its history adjustment. Workout recaps use that same bedtime.
+
 ## Start or resume setup
 
 The PacePal watch face works on its own as a walking companion. PacePal Recovery works in chat with Garmin data. Pair them when you want to read your assistant’s cards on your wrist.
@@ -23,7 +25,7 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, journal questions in chat, and my existing training plan.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
-Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. During the private trial it needs authorized repo access or the trial package. Extract the entire package into its private workspace before setting up keys. [Download ZIP](https://github.com/atomchung/pacepal-recovery/archive/refs/heads/main.zip)
+Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. Give your assistant access to this Git repository. In an existing checkout, run `git pull --ff-only origin main` to update and keep the existing pairing, credentials and schedules.
 
 1. **Connect my assistant.** In chat, verify your Garmin key and read the first available measurements. For watch delivery, check the installed face and pairing first, then verify Garmin and confirm the test card on your wrist. You can stop after a one-time summary.
 2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date so you can review and correct them later.

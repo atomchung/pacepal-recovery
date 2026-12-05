@@ -94,27 +94,6 @@ def make_sample_plan():
     }
 
 
-def make_morning_facts(level="green", reasons=None, hrv_last=80, rhr_today=48, rhr_avg=48, sleep_min=450, need_min=460, debt=20, y_mins=30, y_load=50, date="2026-12-02"):
-    return {
-        "kind": "morning",
-        "status": "ready",
-        "date": date,
-        "timezone": "Asia/Taipei",
-        "hint": {
-            "level": level,
-            "reasons": reasons or [],
-            "coverage": {"hrv": True, "resting_hr": True, "sleep": True, "respiration": True},
-        },
-        "sleep": {"minutes": sleep_min, "need_minutes": need_min},
-        "sleep_debt_7d_minutes": debt,
-        "hrv": {"last_night": hrv_last, "balanced_low": 65, "balanced_high": 85, "status": "BALANCED"},
-        "resting_hr": {"today": rhr_today, "avg_7d": rhr_avg},
-        "respiration": {"last_night": 13.5, "avg_prev_7": 13.4, "valid_days": 7},
-        "yesterday_activities": [{"type": "strength_training", "minutes": y_mins, "training_load": y_load}] if y_mins else [],
-        "yesterday_workout_minutes": y_mins,
-    }
-
-
 def assert_card_matches_contract(tc: unittest.TestCase, card: dict):
     ml = LIMITS["max_lengths"]
     tc.assertIn(card["state"], LIMITS["states"])
@@ -182,7 +161,7 @@ class CoachCoreTests(unittest.TestCase):
         res = coach.validate_plan(plan)
         self.assertFalse(res["valid"])
         joined = "\n".join(res["errors"])
-        self.assertIn("back-to-back quality runs", joined)
+        self.assertNotIn("back-to-back quality runs", joined)
         self.assertIn("printable UTF-8 BMP", joined)
 
         # Valid Traditional Chinese watch_plan & title pass validation cleanly
@@ -208,7 +187,7 @@ class CoachCoreTests(unittest.TestCase):
         zht_res = coach.validate_plan(zht_plan)
         self.assertTrue(zht_res["valid"], zht_res["errors"])
 
-    def test_guardrails_reject_too_many_quality_and_missing_recovery_day(self):
+    def test_agent_can_prescribe_a_personal_training_week(self):
         # 7 consecutive days of moderate/quality (4 quality, 0 rest/easy)
         sessions = []
         for i in range(7):
@@ -222,10 +201,7 @@ class CoachCoreTests(unittest.TestCase):
                 "watch_plan": f"Workout day {i + 1}",
             })
         res = coach.validate_plan({"version": 1, "sessions": sessions})
-        self.assertFalse(res["valid"])
-        joined = "\n".join(res["errors"])
-        self.assertIn("max 3", joined)
-        self.assertIn("no rest or easy day", joined)
+        self.assertTrue(res["valid"], res["errors"])
 
     def test_guardrails_and_scheduling_use_normalized_sport_and_intensity(self):
         sessions = [
@@ -237,19 +213,12 @@ class CoachCoreTests(unittest.TestCase):
             for i in (3, 5, 7)
         )
         result = coach.validate_plan({"sessions": sessions})
-        self.assertFalse(result["valid"])
-        errors = "\n".join(result["errors"])
-        self.assertIn("back-to-back quality runs on 2026-12-01 and 2026-12-02", errors)
-        self.assertIn("4 quality sessions (max 3)", errors)
-        self.assertNotIn("no rest or easy day", errors)
+        self.assertTrue(result["valid"], result["errors"])
 
         quality = sessions[0]
         lift = dict(sessions[-1], date=quality["date"], intensity="moderate")
         plan = {"sessions": [lift, quality]}
         self.assertTrue(coach.validate_plan(plan)["valid"])
-        _, card = coach.adapt_today_plan(plan, make_morning_facts(date=quality["date"]))
-        self.assertEqual(card["headline"], "TEMPO")
-
     def test_activity_cards_only_use_plans_for_the_recorded_sport(self):
         plan = make_sample_plan()
         date = "2026-12-02"
@@ -266,21 +235,6 @@ class CoachCoreTests(unittest.TestCase):
                 card = coach.build_planned_activity_card(facts, plan, lang=lang)
                 self.assertEqual(card["headline"], expected)
                 assert_card_matches_contract(self, card)
-
-    def test_morning_recovery_evidence_is_shared_with_optional_plan(self):
-        facts = make_morning_facts(debt=125, y_mins=62)
-        for lang, yesterday in (("zht", "昨練62分"), ("zhs", "昨练62分"), ("en", "62min workout yesterday")):
-            with self.subTest(lang=lang):
-                _, planned = coach.adapt_today_plan(make_sample_plan(), facts, lang=lang)
-                recovery_only = brief.build_morning_card(facts, lang=lang)
-                prefix = coach.recovery_summary_prefix(facts, lang)
-                self.assertIn(yesterday, prefix)
-                self.assertIn("HRV 80", prefix)
-                self.assertIn(prefix, planned["detail"])
-                self.assertIn(prefix, recovery_only["detail"])
-                self.assertTrue(planned["plan"])
-                self.assertNotIn("plan", recovery_only)
-                assert_card_matches_contract(self, planned)
 
     def test_next_plan_requires_complete_unambiguous_activity_evidence(self):
         date = "2026-12-02"
@@ -356,64 +310,6 @@ class CoachCoreTests(unittest.TestCase):
         self.assertEqual(rec["summary"]["completed"], 1)
         self.assertEqual(rec["summary"]["missed"], 1)
 
-    def test_adapt_today_plan_all_decisions_and_contract_compliance(self):
-        plan = make_sample_plan()
-
-        # 1. Green + quality -> execute with push & plan & 16h TTL
-        meta_go, card_go = coach.adapt_today_plan(plan, make_morning_facts(level="green", date="2026-12-02"))
-        self.assertEqual(meta_go["decision"], "execute")
-        self.assertEqual(card_go["state"], "push")
-        self.assertEqual(card_go["headline"], "TEMPO 20M")
-        self.assertEqual(card_go["plan"], "10min WU + 20min @ 4:40-4:50 + 10min CD")
-        self.assertEqual(card_go["expires_in_min"], 960)
-        assert_card_matches_contract(self, card_go)
-
-        # 2. Yellow + quality -> downgrade to easy_fallback
-        meta_swap, card_swap = coach.adapt_today_plan(
-            plan,
-            make_morning_facts(
-                level="yellow",
-                reasons=[{"signal": "sleep_below_need", "level": "yellow", "ratio": 0.8}],
-                sleep_min=370,
-                date="2026-12-02",
-            ),
-        )
-        self.assertEqual(meta_swap["decision"], "downgrade")
-        self.assertEqual(card_swap["state"], "easy")
-        self.assertEqual(card_swap["headline"], "SWAP TO EASY")
-        self.assertIn("35m easy <142 bpm", card_swap["plan"])
-        assert_card_matches_contract(self, card_swap)
-
-        # 3. Red + multiple signals (is_rest) + quality -> skip & rest with notify
-        meta_skip, card_skip = coach.adapt_today_plan(
-            plan,
-            make_morning_facts(
-                level="red",
-                reasons=[
-                    {"signal": "hrv_below_balanced_range", "level": "red", "value": 55, "balanced_low": 65},
-                    {"signal": "resting_hr_above_7d_avg", "level": "red", "diff": 6},
-                ],
-                hrv_last=55,
-                rhr_today=54,
-                date="2026-12-02",
-            ),
-        )
-        self.assertEqual(meta_skip["decision"], "skip")
-        self.assertEqual(card_skip["state"], "rest")
-        self.assertEqual(card_skip["headline"], "SKIP & REST")
-        self.assertIsNotNone(card_skip.get("notify"))
-        assert_card_matches_contract(self, card_skip)
-
-        # 4. Planned rest day
-        meta_rest, card_rest = coach.adapt_today_plan(plan, make_morning_facts(level="green", date="2026-12-03"))
-        self.assertEqual(meta_rest["decision"], "rest_day")
-        self.assertEqual(card_rest["headline"], "REST DAY")
-        self.assertEqual(card_rest["plan"], "Off today. Walk or mobility 15m")
-        assert_card_matches_contract(self, card_rest)
-
-        # 5. Date not in plan -> returns None (pure recovery fallback)
-        self.assertIsNone(coach.adapt_today_plan(plan, make_morning_facts(level="green", date="2026-12-10")))
-
     def test_zht_and_zhs_step_rendering_and_plan_adaptation(self):
         plan = make_sample_plan()
         tempo_sess = plan["sessions"][2]
@@ -425,42 +321,6 @@ class CoachCoreTests(unittest.TestCase):
             coach.render_session_watch_plan(plan["sessions"][4], lang="zhs"),
             "10分暖 + 4x1k@4:25(2分慢跑) + 5分收",
         )
-
-        # Traditional Chinese execute, downgrade, skip, rest_day, and planned activity
-        _, card_zht_go = coach.adapt_today_plan(plan, make_morning_facts(level="green", date="2026-12-02"), lang="zht")
-        self.assertEqual(card_zht_go["plan"], "10分暖 + 20分@4:40-4:50 + 10分收")
-        self.assertIn("綠燈", card_zht_go["sub"])
-        assert_card_matches_contract(self, card_zht_go)
-
-        _, card_zht_swap = coach.adapt_today_plan(
-            plan,
-            make_morning_facts(level="yellow", reasons=[{"signal": "sleep_below_need", "level": "yellow", "ratio": 0.8}], sleep_min=360, date="2026-12-02"),
-            lang="zht",
-        )
-        self.assertEqual(card_zht_swap["headline"], "改輕鬆跑")
-        assert_card_matches_contract(self, card_zht_swap)
-
-        _, card_zhs_skip = coach.adapt_today_plan(
-            plan,
-            make_morning_facts(
-                level="red",
-                reasons=[
-                    {"signal": "hrv_below_balanced_range", "level": "red", "value": 55, "balanced_low": 65},
-                    {"signal": "resting_hr_above_7d_avg", "level": "red", "diff": 6},
-                ],
-                hrv_last=55,
-                rhr_today=54,
-                date="2026-12-02",
-            ),
-            lang="zhs",
-        )
-        self.assertEqual(card_zhs_skip["headline"], "停练休息")
-        self.assertIsNotNone(card_zhs_skip.get("notify"))
-        assert_card_matches_contract(self, card_zhs_skip)
-
-        _, card_zht_rest = coach.adapt_today_plan(plan, make_morning_facts(level="green", date="2026-12-03"), lang="zht")
-        self.assertEqual(card_zht_rest["headline"], "休息日")
-        assert_card_matches_contract(self, card_zht_rest)
 
         act_facts = {
             "date": "2026-12-02",

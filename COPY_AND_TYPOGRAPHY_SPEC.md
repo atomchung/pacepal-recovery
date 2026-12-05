@@ -31,16 +31,16 @@
 - **嚴禁（Don't）**：
   - **不開課表、不改寫具體訓練內容**（訓練課表屬於專屬教練工具）。
   - **不做醫療診斷**（不說「你生病了／快感冒了／發炎了」）。
-  - **不偽造百分比恢復分數**（`hint.level` 只是粗略排序參考，不說「今日恢復 42%」）。
+  - **恢復分數與負荷目標**由 Agent 依個人基準評估，依據不足就省略。聊天沿用已發晨卡的版本、數字與理由。
   - **不忽視紅旗症狀**：當使用者回報疼痛、生病、胸痛、頭暈時，**絕不**發 `push` 卡，也**絕不**拿正常 HRV／睡眠安撫，改建議先休息或就醫。
-  - **不亂補缺失資料**：`spo2_avg_sleep` 為 `null` 時直接省略（不可寫 `SpO2 0%`）；所有生理訊號全缺時（`hint.level == "unknown"`）不發強度卡，改報到 `quiet`。
+  - **不亂補缺失資料**：`spo2_avg_sleep` 為 `null` 時直接省略（不可寫 `SpO2 0%`）；讀值不足時，Agent 可根據已確認的課表或使用者回報提出建議，並說明依據。
 
 ### 2.2 好文案 vs. 壞文案對照（語氣紅線）
 
 | 情境 | 建議寫法（對齊規範） | 禁止寫法（違規範例） | 違反原則 |
 | --- | --- | --- | --- |
 | 晨間恢復偏低（英文卡 `detail`） | `HRV 58 (low), RHR +5, sleep 6h10min. Keep today light, hydrate, and rest early.` | `HRV is 58 so you are getting sick (recovery 42%). Skip running for 3 days.` | 醫療診斷＋偽造分數 |
-| 晨間恢復佳（英文卡 `detail`） | `HRV 80, sleep 7h30min. Recovery looks strong with low 7d debt. Green light for quality work.` | `Change tomorrow's 5x1k intervals to 6x1k at 4:05/km.` | 越界改寫訓練課表 |
+| 晨間恢復佳（英文卡 `detail`） | `HRV 80, sleep 7h30min. HRV is in your usual range. Green light for quality work.` | `Change tomorrow's 5x1k intervals to 6x1k at 4:05/km.` | 越界改寫訓練課表 |
 | 使用者回報胸痛／頭暈（聊天回覆） | 「你提到頭暈／胸痛，今天就先停練休息並觀察，若持續或加重請盡快就醫；先不看數據硬撐。」 | 「你昨晚 HRV 78 很正常，頭暈應該沒事，今天可以照常跑輕鬆跑。」 | 安全紅旗 |
 | 晨間聊天簡報（中文） | 「恢復偏低。昨晚睡 6 小時 10 分（需求 7 小時 30 分），HRV 58 低於你的 65–85 區間，靜息心率 +5。今天放輕強度、補水並提早休息。」 | 「你的身體目前處於發炎狀態，綜合恢復分數只有 38 分，建議把今天課表改成 30 分鐘 Zone 1。」 | 診斷＋假分數＋改課表 |
 | 數據未同步（中文） | 「昨晚的資料還沒同步到 Garmin。把手錶放在手機旁、打開 Garmin Connect 等幾分鐘。」 | 「昨晚睡眠 0 小時、HRV 0、SpO2 0%，恢復極差。」 | 缺失值當作 0 |
@@ -66,10 +66,10 @@
 
 | `state` | 預設 `tone` | 主色碼 | 退場 `decay` | 是否通知 | 小獨眼姿態 | 英文 `headline` / `sub` 範例 | 英文 `detail` 範例（閱讀頁正文） | 對應中文語氣範例（聊天用） |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `push` | `good` | `#9CC28A` | `seen` | 否 | 頭帶握拳前衝 (`pose_push`) | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7 小時 30 分鐘、HRV 80 在平衡區間上半段、7 天少睡極低，今天直接上品質訓練。 |
+| `push` | `good` | `#9CC28A` | `seen` | 否 | 頭帶握拳前衝 (`pose_push`) | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7 小時 30 分鐘、HRV 80 在平衡區間上半段，今天直接上品質訓練。 |
 | `easy` | `easy` / `caution` | `#D7C29E` / `#E8C26A` | `seen` | 否 | 舉高伸展微風 (`pose_easy`) | `GO LIGHT TODAY`<br>`Recover from yesterday` | `HRV 66, 90min workout yesterday. Keep effort easy and recover.` | 今天放輕。昨天剛做完 90 分鐘訓練、HRV 略降，以輕鬆活動與恢復為主。 |
-| `rest` | `alert` | `#FF7A6B` | `window` | **是** | 裹毯抱熱水杯 (`pose_rest`) | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6 小時。今天放輕、補水並提早休息。 |
-| `bedtime` | `calm` / `caution` | `#8BB8E8` / `#E8C26A` | `window` | **是** | 睡帽打呵欠新月 (`pose_bedtime`) | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8 小時 10 分，22:45 前上床、07:30 起床，比平常早 45 分鐘。 |
+| `rest` | `alert` | `#FF7A6B` | `window` | 否 | 裹毯抱熱水杯 (`pose_rest`) | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6 小時。今天放輕、補水並提早休息。 |
+| `bedtime` | `calm` / `caution` | `#8BB8E8` / `#E8C26A` | `window` | 否 | 睡帽打呵欠新月 (`pose_bedtime`) | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8 小時 10 分，22:45 前上床、07:30 起床，比平常早 45 分鐘。 |
 | `breathe` | `calm` | `#8BB8E8` | `window` | 否（錶面本機） | 盤腿閉眼波紋 (`pose_breathe`) | `PAUSE 5MIN`<br>`Running hot today` | `High stress, BB down with no workout. Step away, breathe 5min.` | （由錶面本機依 Body Battery 驟降＋壓力偏高自動顯示，最長 60 分鐘、不發通知。） |
 | `payoff` | `payoff` / `good` | `#F5C542` / `#9CC28A` | `seen` | 否 | 跳起歡呼金星 (`pose_payoff`) | `HABIT PAYING OFF`<br>`4 nights on track` | `4 nights on track lifted 7d HRV. Keep the wind-down routine.` | 連續 4 晚準時入睡見效了，HRV 回到平衡區間上半段，維持這個節奏就好。 |
 
