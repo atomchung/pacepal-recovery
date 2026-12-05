@@ -17,15 +17,15 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 **Starting from the website or chat?** Copy this message:
 
-> Use the SKILL.md at https://github.com/atomchung/pacepal-recovery to help me see my first Garmin recovery summary in chat.
+> Follow the PacePal website guide and help me read my first Garmin recovery summary in chat. https://paceandstaystrong.com/pacepal-agent.txt
 
-**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → the installed PacePal face (PacePal Beta for testers) → Settings. In Beta 1.1.6, select and copy the entire **Start message for your AI assistant** field. Here is the same message:
+**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → PacePal → Settings. In 1.1.6, copy the entire **Start message for your AI assistant** field. The phone uses the following wording. If you started on the website, continue in the same chat.
 
 > Set up morning questions in chat and daily advice on my PacePal watch face. https://github.com/atomchung/pacepal-recovery
 
 Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, morning questions in chat.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
-Use a private workspace with Python 3.9+, HTTPS and secure secret storage. Your assistant opens [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and runs the included scripts. Give your assistant access to this Git repository. In an existing checkout, run `git pull --ff-only origin main` to update and keep the existing pairing, credentials and schedules.
+Use a private workspace with Python 3.9+, HTTPS and secure secret storage. From the website, follow its assistant guide to download and verify the kit, then open the bundled SKILL.md. An authorized Git installation can also open [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) and update in place with `git pull --ff-only origin main`. Reuse the existing pairing, credentials and schedules.
 
 Legacy `fallback` calls accept `--lang` and skip delivery without reading or changing any card. Exit 11 means nothing to send. The independent `morning --post` flow needs an agent to finish an `awaiting_agent` result per the guide and stop on `published`. A Git update alone cannot turn a shell-only schedule into an agent.
 
@@ -53,7 +53,7 @@ A plan can include two different sports on the same day. After exercise the agen
 
 ## Which assistant should I open?
 
-- **Grok Bot.** Open a private chat with your own Bot. Pairing with live Garmin data and morning and bedtime cards on a Forerunner 570 have been confirmed. In a manual workout-recap request, the Bot reported sending a card. The matching Bridge receipt and wrist display still await confirmation. For an event-driven workout recap, set up a [Grok Routine](#workout-recap). Check the event receipt, Routine run, Bridge card version and recap on your watch in order. This workout-to-wrist path still awaits a live test.
+- **Grok Bot.** Open a private chat with your own Bot. Pairing with live Garmin data and morning and bedtime cards on a Forerunner 570 have been confirmed. On 1.1.5 the wearer opened a manually resent workout recap and its synced version matched the Bridge receipt. For an event-driven workout recap, set up a [Grok Routine](#workout-recap). Check the event receipt, Routine run, Bridge card version and recap on your watch in order. This workout-to-wrist path still awaits a live test.
 - **OpenAI Dot.** Open your own Dot in ChatGPT and give it access to the authorized kit. Try “Run a workout recap with the sample activity.” A manual chat request delivered a card to an isolated Bridge and a simulated watch read it back. Before using live data, verify that the runner can store secrets privately and retrieve them in a later task. A direct external webhook for a personal Dot is unverified. For scheduled checks, inspect the job under Scheduled and a completed run in Activity. A one-time scheduled test ran without another chat message. Dot reported separate cards for two late-arriving sample workouts and simulated watch readbacks of v2 and v3. Reusing live credentials across tasks, recurring delivery and physical watch display still await verification.
 
 ## Connect Garmin and read the first summary
@@ -68,7 +68,7 @@ A plan can include two different sports on the same day. After exercise the agen
 **Already paired?** To keep your existing pairing, leave Agent Mode on. Your assistant runs `python3 scripts/brief.py watch-status` to check the pairing and last reported version and sync time. A missing or old version may need another sync. Switching Agent Mode off unpairs the face.
 
 1. Open the listing on your phone, check compatible devices and install or update PacePal in Connect IQ Store. Sync with Garmin Connect and select PacePal on your watch. You'll see the walking creature. [PacePal on Connect IQ](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)
-2. In Connect IQ Store, open the installed PacePal face's settings. The public listing checked on December 4 offers the 1.0.0 journey face. Invited testers use the Beta installation link from the trial team and open **PacePal Beta** 1.1.6. To connect a new watch, enable **Agent Mode** and save. If your installed version only shows the walking face (such as 1.0.0), check for an update or use chat until a compatible version is available.
+2. Open the installed PacePal face in Connect IQ Store → Settings. The public PacePal 1.1.6 listing includes Agent Mode. To pair a new watch, enable **Agent Mode** and save. Keep an existing pairing enabled and check its status. If the option is missing, check device compatibility, update PacePal and sync Garmin Connect. You can use chat while waiting.
 3. For a new pairing, keep the phone and watch connected. Reopen the settings for the **AI assistant pairing code**, or read it on the watch if your version only shows the switch. The eight-character code is single-use and expires in 15 minutes. In private chat, give the code to your assistant. It runs `python3 scripts/brief.py pair --code <CODE>` and saves the long-lived credential privately. If the host only stores secrets as environment variables, enter the code on the pairing page yourself and save its `WRIST_BRIDGE_TOKEN` and `WRIST_BRIDGE_URL` in Secrets. Use one pairing method. [Wrist Bridge pairing](https://wrist-bridge-production.up.railway.app/p?lang=en)
 
 Wrist Bridge receives the text sent to the watch, which can include recovery measurements. The Garmin key stays with your assistant. [Bridge privacy](https://wrist-bridge-production.up.railway.app/privacy?lang=en)

@@ -17,15 +17,15 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 **先從官網或聊天開始**，複製這句：
 
-> 請依 https://github.com/atomchung/pacepal-recovery 的 SKILL.md，帶我在聊天查看第一份 Garmin 恢復摘要。
+> 請依 PacePal 官網的助理指南，帶我在聊天查看第一份 Garmin 恢復摘要。 https://paceandstaystrong.com/pacepal-agent.txt
 
-**先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal（試用者選 PacePal Beta）→ 設定。Beta 1.1.6 裡，全選並複製「**給 AI 助理的開始訊息**」整欄。也可以直接複製同一句：
+**先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal → 設定。1.1.6 可全選並複製「**給 AI 助理的開始訊息**」。手機內建文字如下。從官網開始的人可直接在原聊天繼續。
 
 > 幫我設定晨間問題，把每日建議送到 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
-助理會在你的私人工作區讀取 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，執行隨附的 Python 腳本。讓助理從這個 Git repo 的 main 更新。已有安裝可在原 checkout 執行 `git pull --ff-only origin main`，沿用配對、金鑰與排程。
+從官網開始時，助理依同一網站的指南下載並驗證發行包，在私人工作區開啟包內的 SKILL.md。已有獲授權的 Git 安裝也可讀取 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，在原 checkout 用 `git pull --ff-only origin main` 更新。沿用既有配對、金鑰與排程。
 
 舊排程的 `fallback` 即使帶有 `--lang` 也會安靜略過。退出碼 11 表示無需發送，不讀寫卡片。晨卡由獨立的 `morning --post` 流程處理。助理收到 `awaiting_agent` 時依指南完稿，收到 `published` 就結束。Git 更新無法讓只執行固定指令的排程自動產生判讀。
 
@@ -53,13 +53,13 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 ## 可以用哪個 AI 助理？
 
-- **Grok Bot**：打開自己的 Bot 私人聊天。已有使用者用真實 Garmin 資料配對，並在 Forerunner 570 看到晨間與睡前卡。手動要求練後回顧時，Bot 已回報發卡；該次的 Bridge 收據與真錶顯示仍待核對。想由運動事件啟動，需另外設定 [Grok Routine](#workout-recap)。請依序核對事件送達、Routine 執行紀錄、Bridge 卡片版本及錶上回顧。這條運動事件到真錶的完整路徑仍待驗。
-- **OpenAI Dot**：在 ChatGPT 打開自己的 Dot，讓它先從有權讀取的位置開啟試用包。可先說「用合成活動幫我試一次練後回顧」。已驗證手動聊天啟動、隔離 Bridge 收卡與模擬錶讀回。使用真實資料前，先確認執行環境可安全保存金鑰且下次仍能取用。目前尚無已驗證的個人 Dot 外部 webhook。若選定時，請在「已排程」核對工作，並在 Activity 查看一次實際執行。已觀察到一次性排程自行啟動合成測試並回報完成。Dot 回報兩筆晚到的合成運動各有一張卡，模擬錶依序讀回 v2、v3。正式金鑰跨任務使用、長期排程與真錶收卡仍待驗。
+- **Grok Bot**：打開自己的 Bot 私人聊天。已有使用者用真實 Garmin 資料配對，並在 Forerunner 570 看到晨間與睡前卡。1.1.5 已在手腕讀到手動補送的練後回顧，並核對 Bridge 同步版本。想由運動事件啟動，需另外設定 [Grok Routine](#workout-recap)。請依序核對事件送達、Routine 執行紀錄、Bridge 卡片版本及錶上回顧。這條運動事件到真錶的完整路徑仍待驗。
+- **OpenAI Dot**：在 ChatGPT 打開自己的 Dot，讓它先從有權讀取的位置開啟助理包。可先說「用合成活動幫我試一次練後回顧」。已驗證手動聊天啟動、隔離 Bridge 收卡與模擬錶讀回。使用真實資料前，先確認執行環境可安全保存金鑰且下次仍能取用。目前尚無已驗證的個人 Dot 外部 webhook。若選定時，請在「已排程」核對工作，並在 Activity 查看一次實際執行。已觀察到一次性排程自行啟動合成測試並回報完成。Dot 回報兩筆晚到的合成運動各有一張卡，模擬錶依序讀回 v2、v3。正式金鑰跨任務使用、長期排程與真錶收卡仍待驗。
 
 ## 連接 Garmin 資料的操作說明
 
 1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從右上角「基本資料和帳號」進入 **個人 API 金鑰**（Personal API Key），選 **建立金鑰**（Create Key），閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)
-2. 在實際執行試用包的私人環境中，透過其 **Secrets／祕密設定** 新增 `GARMIN_PERSONAL_API_KEY`，值填剛產生的金鑰。另設 `GARMIN_BRIEF_TZ` 為你的時區，例如 `Asia/Taipei`。若由自己的電腦執行，也可由本人直接存入只有自己能讀寫的檔案（`~/.config/garmin/connect-personal-api-key`，權限 600）。請勿把金鑰貼到聊天、GitHub 或錶面設定。
+2. 在實際執行助理包的私人環境中，透過其 **Secrets／祕密設定** 新增 `GARMIN_PERSONAL_API_KEY`，值填剛產生的金鑰。另設 `GARMIN_BRIEF_TZ` 為你的時區，例如 `Asia/Taipei`。若由自己的電腦執行，也可由本人直接存入只有自己能讀寫的檔案（`~/.config/garmin/connect-personal-api-key`，權限 600）。請勿把金鑰貼到聊天、GitHub 或錶面設定。
 3. 請助理在含有 `SKILL.md` 的專案根目錄執行 `python3 scripts/brief.py check`。程式只用 Python 標準函式庫。助理的私人工作區需有 Python 3.9 以上及 HTTPS 網路。
 
 看到 `"status": "ok"` 和 `"key_verified": true` 就代表 Garmin 已接受金鑰。接著請助理執行 `python3 scripts/brief.py morning --preview`，在聊天解讀今天實際取得的指標。缺少的指標會標示為尚無讀值。若你昨晚有佩戴，也確認裝置尚未上傳，可與 Garmin Connect 同步後再看。這個預覽會保留今日正式晨報，也不會發錶卡。金鑰到期或遺失時，到同一個 Garmin 設定頁重新產生，再更新 Secrets。
@@ -68,15 +68,15 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 1. 用手機開啟 [PacePal 的 Garmin Connect IQ 商店頁](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)。確認相容裝置清單包含你的手錶，再到手機的 Connect IQ Store 選擇該手錶，按「安裝」。已經安裝的人請先檢查是否有更新。
 2. 打開 Garmin Connect，保持手機和手錶連線並同步。在手錶的錶面選單選用 **PacePal**；看到隨步數登山的小怪獸，就已安裝成功。
-3. 要在手錶上收卡，請到手機 Connect IQ Store 裡已安裝的 **PacePal → 設定**，開啟 **Agent 模式** 並儲存。已由試用團隊協助安裝的使用者，請開 **PacePal Beta** 的設定。
+3. 要在手錶上收卡，請到手機 Connect IQ Store 裡已安裝的 **PacePal → 設定**，開啟 **Agent 模式** 並儲存。已配對的使用者保持 Agent 模式開啟，先請助理查看現有連線。
 
-**找不到 Agent 模式？** 12 月 4 日核對的正式商店版為 1.0.0，提供步行旅程。含 Agent 模式的 PacePal Beta 1.1.6 使用試用團隊提供的 Beta 安裝入口。請先檢查商店是否已為你的裝置提供含 Agent Mode 的新版。若仍只有 1.0.0，你可以先連接 Garmin，在聊天中收摘要，等手錶收到更新再配對。[查詢版本或回報安裝問題](https://github.com/atomchung/pacepal-recovery/issues)
+**找不到 Agent 模式？** Garmin 正式商店的 PacePal 1.1.6 提供此選項。先核對相容錶款、更新已安裝的 PacePal，再與 Garmin Connect 同步。等待更新時，可以先在聊天看摘要。
 
 ## 透過 Wrist Bridge 配對並收到第一張卡
 
 Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
 
-1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent 模式開關（例如 Beta 1.1.1），直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
+1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent 模式開關，直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
 2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。設定並驗證上方的 Garmin 金鑰後，要驗收首卡再請它執行 `python3 scripts/brief.py check --bridge`。
 
    如果助理只能保存環境變數，改在手機開啟 [Wrist Bridge 配對頁](https://wrist-bridge-production.up.railway.app/p?lang=zh-Hant)，輸入同一組碼。把頁面顯示的 `WRIST_BRIDGE_TOKEN` 與 `WRIST_BRIDGE_URL` 存進助理的 Secrets，用 `python3 scripts/brief.py watch-status` 確認配對。驗證上方的 Garmin 金鑰後，可執行 `python3 scripts/brief.py check --bridge` 發測試卡。兩種方式選一種即可。
@@ -92,7 +92,7 @@ Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片�
 
 已經用過 Grok Routine 的人，先讓助理用 `watch-status` 查現有登記，並在 Grok 的 Routines 核對實際用途及啟用狀態。若已對上要用的 Routine，直接從第 3 步查執行結果。
 
-1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，依這份試用包的 SKILL.md 查我的 Garmin 紀錄，準備運動後回顧。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。若設定事件篩選，請用 `reason = activity_completed`。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
+1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，依這份助理包的 SKILL.md 查我的 Garmin 紀錄，準備運動後回顧。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。若設定事件篩選，請用 `reason = activity_completed`。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
 2. **讓配對好的 Bridge 知道要通知哪個 Routine。** 在私人 Secrets 設定 `PACEPAL_WAKE_URL` 為 Routine URL，`PACEPAL_WAKE_AUTHORIZATION` 可直接貼入該頁複製的完整 Authorization 標頭，也可使用以 `Bearer ` 開頭的值。請直接在 Secrets 輸入這兩項，再讓助理執行 `python3 scripts/brief.py wake register`，用 `python3 scripts/brief.py watch-status` 確認 `webhook_configured` 為 true。請勿把 URL 或授權貼到聊天、截圖或 issue。
 3. **運動後分段查結果。** 錶面下次將運動完成事件同步給 Bridge 後，請助理用 `watch-status` 讀取 `webhook_delivery` 的時間、結果與可用的 HTTP 狀態。收到 HTTP 200 表示 Grok 接受請求；事件篩選未匹配時也可能回 200。打開自己的 Grok Bot 聊天，看這次 Routine 的執行紀錄與結果，才能確認助理真的執行。支援版本可依 SKILL.md 取回實績，預覽後送出指定活動的錶卡。Bridge 回傳卡片版本後，還要等手錶同步並看到該次回顧，才確認錶上顯示。若 `webhook_delivery_supported` 為 false 或狀態沒有該欄位，送達狀態未知。支援回執但 `webhook_delivery` 為 null 時，目前沒有可讀的結果。
 4. **已觸發，Garmin 尚無新紀錄？** Bridge 對同一配對的事件有 30 分鐘冷卻期；狀態為 `cooldown` 時，這次不會再通知 Grok。先讓手錶同步到 Garmin Connect。可在同一個聊天手動重查；若你已授權宿主進行內部安靜補查，也可依約定檢查。這不會主動通知你。每人只保留一個待執行的補查，執行後就結束。若另有已啟用的當日運動檢查，可在那次接續。助理用實際取得的 Garmin 活動 ID 去重，不能從 webhook 的時間推定是哪一堂；讀不到紀錄時先不發卡。若宿主無法安排稍後執行，助理會告訴你如何手動再查。請在宿主讀回下次執行時間，才把補查視為已安排。
