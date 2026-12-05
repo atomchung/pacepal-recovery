@@ -2188,8 +2188,17 @@ def wake_status_fields(status):
                     or (200 <= code <= 299) != (receipt["result"] == "http_accepted")):
                 raise Outcome(EXIT_NETWORK, "error", "invalid webhook HTTP receipt from Wrist Bridge")
             public["http_status"] = code
-    return {"webhook_configured": configured, "webhook_delivery_supported": "webhook_delivery" in status,
-            "webhook_delivery": public}
+    result = {"webhook_configured": configured, "webhook_delivery_supported": "webhook_delivery" in status,
+              "webhook_delivery": public}
+    if "webhook_event" in status:
+        event = status["webhook_event"]
+        if event is not None:
+            if (not isinstance(event, dict) or type(event.get("at")) is not int or event["at"] < 0
+                    or event.get("result") not in {"pending", "cooldown", "internal_error"}):
+                raise Outcome(EXIT_NETWORK, "error", "invalid webhook event from Wrist Bridge")
+            event = {"at": event["at"], "result": event["result"]}
+        result["webhook_event"] = event
+    return result
 
 
 def watch_receipts(status):

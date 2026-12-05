@@ -137,6 +137,15 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(self.call("watch-status")[0], brief.EXIT_NETWORK)
         self.assertTrue(all(r.method == "GET" and r.data is None for r in self.requests))
 
+    def test_watch_status_exposes_event_separately_from_delivery(self):
+        self.reply = {"paired": True, "webhook_configured": True,
+                      "webhook_event": {"at": 200, "result": "cooldown"},
+                      "webhook_delivery": {"at": 100, "result": "http_accepted", "http_status": 200}}
+        code, output = self.call("watch-status")
+        self.assertEqual(code, 0)
+        self.assertEqual(output["webhook_event"], {"at": 200, "result": "cooldown"})
+        self.assertEqual(output["webhook_delivery"]["at"], 100)
+
     def test_legacy_registration_status_is_distinct_from_no_delivery(self):
         self.reply = {"paired": True, "webhook_configured": False}
         _, old = self.call("watch-status")
