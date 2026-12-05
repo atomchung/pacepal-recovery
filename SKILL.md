@@ -91,7 +91,7 @@ For unresolved pain, illness, chest pain or dizziness, or when a scheduled job c
 
 ### Processing synced activities
 
-**Watch.** Follow [the published post-workout workflow](workflows/post-workout.md) for both manual and automatic reviews. For a Git-backed routine, run `git pull --ff-only origin main` in the existing release checkout before opening the workflow. A failed Git update stops the run before any card publication.
+**Watch.** Follow [the published post-workout workflow](workflows/post-workout.md) for both manual and automatic reviews. For a Git-backed routine, run `git pull --ff-only origin main` in the existing release checkout before opening the workflow. Require a clean tracked checkout and HEAD matching the fetched FETCH_HEAD before following the workflow. Stop before publishing if these checks or the update fail.
 
 **Chat.** Run `python3 scripts/brief.py activity --preview` without `--post`. Send the review in the selected private chat using the date and activity ID as its delivery key. After confirmed delivery, run `activity --activity-id ID` to mark that record in local state. A failed send leaves it pending. Serialize workers and use the host’s delivery receipt to resolve an uncertain send before retrying.
 
