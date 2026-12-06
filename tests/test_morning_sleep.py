@@ -162,6 +162,30 @@ class MorningSleepTest(unittest.TestCase):
                 self.assertEqual((code, card["detail"]), (0, ADVICE))
                 self.assertNotIn("awaiting_sleep_until", card)
 
+    def test_other_overnight_gaps_publish_without_the_mark(self):
+        stale_hrv = {"hrvSummary": {**fixtures.READY_HRV["hrvSummary"], "calendarDate": "2026-01-09",
+                                    "createTimeStamp": "2026-01-09T00:30:00.0"}}
+        for label, garmin_kwargs in (
+            ("no overnight HRV", {"hrv": {}}),
+            ("stale HRV record", {"hrv": stale_hrv}),
+            ("no resting HR", {"rhr": {}}),
+        ):
+            with self.subTest(label):
+                bridge = MarkBridge()
+
+                def garmin():
+                    return fixtures.FullFakeGarmin(**garmin_kwargs)
+
+                code, out = self.run_brief(bridge, garmin, "07:15")
+                self.assertEqual((code, out["status"]), (0, "awaiting_agent"))
+                self.assertNotIn("sleep_pending", out)
+                code, out = self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
+                card = out["bridge"]["card"]
+                self.assertEqual((code, card["detail"]), (0, ADVICE))
+                self.assertNotIn("awaiting_sleep_until", card)
+                code, out = self.run_brief(bridge, garmin, "08:15")
+                self.assertEqual((code, out["status"]), (0, "published"))
+
     # --- waiting and the one update -----------------------------------------------
 
     def test_runs_while_waiting_read_garmin_and_end_quietly(self):
