@@ -71,8 +71,10 @@ MAX_CHECKIN_REASON = 120
 MAX_CARD_TTL_SECONDS = 64800
 
 # A morning card published before last night's sleep reached Garmin waits for it until
-# local 12:00 and is then updated once. The card text never names a cause.
+# local 12:00 and is then updated once. The card text never names a cause. Only a usual
+# wearer waits: sleep recorded on at least SLEEP_USUAL_NIGHTS of the 7 nights before last night.
 SLEEP_WAIT_HOUR = 12
+SLEEP_USUAL_NIGHTS = 4
 SLEEP_PENDING_NOTE = {
     "en": "Sleep not in yet. Wore your watch? Open Garmin Connect; card will update.",
     "zht": "昨晚睡眠還沒到；有戴錶睡覺請打開 Garmin Connect 同步，到了會更新。",
@@ -512,9 +514,15 @@ def overnight_readings(garmin, tz, today):
     hrv_arrived = summary.get("calendarDate") == today.isoformat() and arrived is not None and arrived.date() == today
     if not hrv_arrived:
         summary, arrived = {}, None  # no HRV for last night (not synced, stale, or a device without overnight HRV)
-    nights = nights_list(garmin.sleep_nights((today - dt.timedelta(days=7)).isoformat(), today.isoformat()))
+    raw_nights = garmin.sleep_nights((today - dt.timedelta(days=7)).isoformat(), today.isoformat())
+    nights = nights_list(raw_nights)
     last = next((n for n in nights if n["calendarDate"] == today.isoformat()), {})
-    return summary, arrived, nights, last
+    # The same dailySleepSummariesByDate read gives the wearer's history: distinct nights with recorded
+    # sleep among the 7 before last night, or None when Garmin returned no sleep history at all.
+    earlier = {(today - dt.timedelta(days=d)).isoformat() for d in range(1, 8)}
+    recorded = (None if raw_nights is None else
+                len({n["calendarDate"] for n in nights if n["calendarDate"] in earlier and n.get("sleepTimeSeconds")}))
+    return summary, arrived, nights, last, recorded
 
 
 def dated_reading(raw, today):
@@ -527,7 +535,7 @@ def dated_reading(raw, today):
 def morning_preview(garmin, tz, now):
     """Summarize currently available readings for a private, on-demand chat preview."""
     today = now.date()
-    summary, _, _, last = overnight_readings(garmin, tz, today)
+    summary, _, _, last, _ = overnight_readings(garmin, tz, today)
     slept = last.get("sleepTimeSeconds")
     heart = dated_reading(garmin.heart_rate(today.isoformat()), today)
     return {
@@ -545,7 +553,7 @@ def morning(garmin, tz, now, state, force):
     today = now.date()
     if not force and state.get("morning") == today.isoformat():
         raise Outcome(EXIT_DONE, "already_sent", f"morning brief for {today} was already printed")
-    summary, arrived, nights, last = overnight_readings(garmin, tz, today)
+    summary, arrived, nights, last, recorded = overnight_readings(garmin, tz, today)
     slept = round(last["sleepTimeSeconds"] / 60) if last.get("sleepTimeSeconds") else None
     need = need_minutes(last)
     wake = wall_clock(last["sleepEndTimestampLocal"]) if last.get("sleepEndTimestampLocal") else None
@@ -553,7 +561,8 @@ def morning(garmin, tz, now, state, force):
              "end": hhmm(wake) if wake else None, "minutes": slept, "need_minutes": need,
              "shortfall_minutes": max(0, need - slept) if need and slept else None,
              "score": ((last.get("sleepScores") or {}).get("overall") or {}).get("value"),
-             "need_feedback": (last.get("sleepNeed") or {}).get("feedback")}
+             "need_feedback": (last.get("sleepNeed") or {}).get("feedback"),
+             "recorded_prev_7": recorded}
     previous = [n["averageRespirationValue"] for n in nights
                 if n["calendarDate"] != today.isoformat() and n.get("averageRespirationValue") is not None]
     resp = {"last_night": last.get("averageRespirationValue"),
@@ -1561,9 +1570,13 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                               f"check again on the next wake or scheduled run before {SLEEP_WAIT_HOUR}:00")
             raise Outcome(EXIT_DONE, "already_sent", f"morning card for {target_date} already exists and awaits sleep")
         sleep_update = sleep_wait is not None and not sleep_missing
+        # Wait only for a usual wearer; someone who rarely records sleep gets a normal card without the note.
+        recorded = facts["sleep"]["recorded_prev_7"]
+        usual_wearer = recorded is None or recorded >= SLEEP_USUAL_NIGHTS
         # Bridges that report morning_wake_delivery keep the mark; older ones would silently drop it.
         wait_until = (sleep_wait_until(now, tz)
-                      if sleep_missing and not sleep_update and "morning_wake_delivery" in status_data else None)
+                      if sleep_missing and usual_wearer and not sleep_update and "morning_wake_delivery" in status_data
+                      else None)
         note = (SLEEP_ADDED_NOTE if sleep_update else SLEEP_PENDING_NOTE if wait_until else {}).get(card_lang)
         detail_limit = MAX_DETAIL - (len(with_sleep_note("x", note, card_lang, before=sleep_update)) - 1 if note else 0)
         if args.coach_detail is None:

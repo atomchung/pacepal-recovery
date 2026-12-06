@@ -67,15 +67,24 @@ class MarkBridge(fixtures.FakeBridge):
 
 
 class GarminDay:
-    """Synthetic Garmin account whose last-night sleep appears at a given local time."""
+    """Synthetic Garmin account whose last-night sleep appears at a given local time.
 
-    def __init__(self, sleep_at=None):
+    `prior` is how many of the 7 nights before last night have recorded sleep; `history=False`
+    makes Garmin return no sleep history at all."""
+
+    def __init__(self, sleep_at=None, *, prior=7, history=True):
         self.sleep_at = sleep_at
+        self.prior = prior
+        self.history = history
         self.now = None
 
     def __call__(self):
         arrived = self.sleep_at is not None and self.now >= self.sleep_at
-        return fixtures.FullFakeGarmin(nights=fixtures.NIGHTS if arrived else fixtures.NIGHTS_BEFORE_SYNC)
+        earlier = fixtures.NIGHTS_BEFORE_SYNC[len(fixtures.NIGHTS_BEFORE_SYNC) - self.prior:]
+        garmin = fixtures.FullFakeGarmin(nights=earlier + (fixtures.NIGHTS[-1:] if arrived else []))
+        if not self.history:
+            garmin.sleep_nights = lambda start, end: None
+        return garmin
 
 
 class MorningSleepTest(unittest.TestCase):
@@ -186,6 +195,36 @@ class MorningSleepTest(unittest.TestCase):
                 code, out = self.run_brief(bridge, garmin, "08:15")
                 self.assertEqual((code, out["status"]), (0, "published"))
 
+    def test_mark_only_for_a_usual_wearer(self):
+        for label, garmin, marked in (
+            ("4 of the previous 7 nights", GarminDay(prior=4), True),
+            ("3 of the previous 7 nights", GarminDay(prior=3), False),
+            ("no sleep history from Garmin", GarminDay(history=False), True),
+        ):
+            with self.subTest(label):
+                bridge = MarkBridge()
+                code, out = self.run_brief(bridge, garmin, "07:15")
+                self.assertEqual("sleep_pending" in out, marked)
+                code, out = self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
+                card = out["bridge"]["card"]
+                self.assertEqual(code, 0)
+                self.assertEqual("awaiting_sleep_until" in card, marked)
+                self.assertEqual(card["detail"].endswith(brief.SLEEP_PENDING_NOTE["en"]), marked)
+
+    def test_non_wearer_gets_one_plain_card_on_both_host_types(self):
+        for webhook in (True, False):
+            with self.subTest(webhook=webhook):
+                code, out = self.run_brief(MarkBridge(webhook=webhook), GarminDay(prior=0), "07:15")
+                self.assertEqual(out["sleep"]["recorded_prev_7"], 0)
+                self.assertNotIn("sleep_pending", out)
+                bridge, runs = self.simulate(webhook=webhook, sleep_at=None, prior=0)
+                self.assertEqual([card["detail"] for _, card in bridge.put_calls], [ADVICE])
+                self.assertIsNone(bridge.cards["morning"]["awaiting_sleep_until"])
+                if webhook:
+                    self.assertEqual(runs, [])  # no mark, so watch syncs wake nobody
+                else:
+                    self.assertTrue(runs and all(status == "published" for _, status in runs))
+
     # --- waiting and the one update -----------------------------------------------
 
     def test_runs_while_waiting_read_garmin_and_end_quietly(self):
@@ -246,10 +285,10 @@ class MorningSleepTest(unittest.TestCase):
 
     # --- whole mornings on both host types --------------------------------------------
 
-    def simulate(self, *, webhook, sleep_at):
+    def simulate(self, *, webhook, sleep_at, prior=7):
         """Run one synthetic morning. Webhook hosts are woken by watch syncs every 20 minutes
         (at most once per 30 minutes while the mark is set); schedule-only hosts run hourly."""
-        bridge, garmin = MarkBridge(webhook=webhook), GarminDay(sleep_at=sleep_at)
+        bridge, garmin = MarkBridge(webhook=webhook), GarminDay(sleep_at=sleep_at, prior=prior)
         start = dt.datetime(2026, 1, 10, 7, 15, tzinfo=LOCAL)
         self.host_run(bridge, garmin, "07:15", ADVICE)  # the host's morning schedule
         runs, last_wake = [], None
