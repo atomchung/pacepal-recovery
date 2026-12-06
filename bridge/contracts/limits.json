@@ -61,6 +61,7 @@
   "inactive_pair_ttl_days": 30,
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
+  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
   "rate_limits": {
     "pair_start_per_ip": { "limit": 10, "window_seconds": 600 },
     "pair_start_global": { "limit": 120, "window_seconds": 600 },
