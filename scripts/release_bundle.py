@@ -9,13 +9,14 @@ from pathlib import Path
 
 FILES = (
     'README.md', 'README.en.md', 'SKILL.md', 'COPY_AND_TYPOGRAPHY_SPEC.md', 'RELEASE-BUNDLE.md',
-    'workflows/post-workout.md',
+    'workflows/morning-sleep.md', 'workflows/post-workout.md',
     'bridge/LICENSE', 'bridge/contracts/limits.json',
     'journal/example-personal.json', 'journal/library.json',
     'scripts/brief.py', 'scripts/coach.py', 'scripts/journal.py', 'scripts/services.py',
     'scripts/release_bundle.py',
     'tests/fixture_sample.json', 'tests/test_activity_delivery.py', 'tests/test_brief.py',
-    'tests/test_coach.py', 'tests/test_journal.py', 'tests/test_reconcile_evidence.py',
+    'tests/test_coach.py', 'tests/test_journal.py', 'tests/test_morning_sleep.py',
+    'tests/test_reconcile_evidence.py',
     'tests/test_services.py', 'tests/test_wake.py', 'tests/test_release_bundle.py',
 )
 MANIFEST = 'release-manifest.json'

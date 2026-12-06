@@ -70,6 +70,16 @@ MAX_NOTIFY_BODY = 80
 MAX_CHECKIN_REASON = 120
 MAX_CARD_TTL_SECONDS = 64800
 
+# A morning card published before last night's sleep reached Garmin waits for it until
+# local 12:00 and is then updated once. The card text never names a cause.
+SLEEP_WAIT_HOUR = 12
+SLEEP_PENDING_NOTE = {
+    "en": "Sleep not in yet. Wore your watch? Open Garmin Connect; card will update.",
+    "zht": "昨晚睡眠還沒到；有戴錶睡覺請打開 Garmin Connect 同步，到了會更新。",
+    "zhs": "昨晚睡眠还没到；有戴表睡觉请打开 Garmin Connect 同步，到了会更新。",
+}
+SLEEP_ADDED_NOTE = {"en": "Sleep added.", "zht": "已補上昨晚睡眠。", "zhs": "已补上昨晚睡眠。"}
+
 
 class Outcome(Exception):
     """A non-fact result: wait, already done, or stop with an exit code."""
@@ -1021,6 +1031,34 @@ def _extract_slot_card(status_data, slot):
     return None
 
 
+def awaiting_sleep_card(status_data, target_date, now):
+    """Today's morning card while the Bridge still holds its awaiting-sleep mark, else None."""
+    card = _extract_slot_card(status_data, "morning")
+    if not card or card.get("for_date") != target_date:
+        return None
+    until = card.get("awaiting_sleep_until")
+    if type(until) is not int or until <= now.timestamp():
+        return None
+    return card
+
+
+def sleep_wait_until(now, tz):
+    """Local 12:00 today as Unix seconds, or None once it has passed."""
+    noon = dt.datetime.combine(now.date(), dt.time(SLEEP_WAIT_HOUR), tzinfo=tz)
+    return int(noon.timestamp()) if now < noon else None
+
+
+def with_sleep_note(text, note, lang, *, before=False):
+    """Join the agent's sentence and the fixed sleep note in the card language."""
+    text = text.strip()
+    cjk = lang in ("zht", "zhs")
+    if before:
+        return note + ("" if cjk else " ") + text
+    if text[-1] not in ".!?。！？；;":
+        text += "。" if cjk else "."
+    return text + ("" if cjk else " ") + note
+
+
 def bridge_slot_done(status_data, slot, target_date):
     """Return (True, reason) if Wrist Bridge already has a card or completed checkin for slot/date."""
     card = _extract_slot_card(status_data, slot)
@@ -1492,7 +1530,9 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     per_activity = args.command == "activity" and isinstance(status_data.get("activity_receipts"), list)
     if args.command == "activity" and not activity_read_only and not per_activity:
         raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not provide per-activity receipts")
-    if not args.force and not per_activity:
+    # While today's card awaits last night's sleep, every run reads Garmin again.
+    sleep_wait = awaiting_sleep_card(status_data, target_date, now) if args.command == "morning" else None
+    if not args.force and not per_activity and sleep_wait is None:
         done, reason = bridge_slot_done(status_data, slot, target_date)
         if done and args.command == "morning" and not args.coach_detail:
             current = _extract_slot_card(status_data, slot)
@@ -1513,6 +1553,19 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         facts = morning(garmin, tz, now, {}, force=True)
         sessions = coach.find_today_sessions(plan, target_date)
         facts["planned_sessions"] = sessions
+        sleep_missing = not facts["sleep"]["minutes"]
+        if sleep_wait is not None and sleep_missing and not args.force:
+            if args.coach_detail is None:
+                raise Outcome(EXIT_LATER, "awaiting_sleep",
+                              f"today's morning card still awaits last night's sleep, which has not reached Garmin; "
+                              f"check again on the next wake or scheduled run before {SLEEP_WAIT_HOUR}:00")
+            raise Outcome(EXIT_DONE, "already_sent", f"morning card for {target_date} already exists and awaits sleep")
+        sleep_update = sleep_wait is not None and not sleep_missing
+        # Bridges that report morning_wake_delivery keep the mark; older ones would silently drop it.
+        wait_until = (sleep_wait_until(now, tz)
+                      if sleep_missing and not sleep_update and "morning_wake_delivery" in status_data else None)
+        note = (SLEEP_ADDED_NOTE if sleep_update else SLEEP_PENDING_NOTE if wait_until else {}).get(card_lang)
+        detail_limit = MAX_DETAIL - (len(with_sleep_note("x", note, card_lang, before=sleep_update)) - 1 if note else 0)
         if args.coach_detail is None:
             facts["status"] = "awaiting_agent"
             facts["next_step"] = (
@@ -1523,12 +1576,35 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "Include --recovery-score N and --target-load LOW HIGH only when supported. "
                 "Scheduled runs stay silent."
             )
+            if sleep_update:
+                facts["sleep_update"] = {"previous_card": {k: sleep_wait[k] for k in ("ver", "headline", "sub", "detail", "plan")
+                                                           if sleep_wait.get(k) is not None},
+                                         "card_note": note, "coach_detail_max_chars": detail_limit}
+                facts["next_step"] = (
+                    "Last night's sleep arrived after today's provisional morning card. Re-assess with all evidence "
+                    "and publish this one update with morning --post --coach-detail TEXT, preserving job options. "
+                    "brief.py puts card_note before TEXT. If the recommendation differs from previous_card, "
+                    "say why in TEXT. Publish even when it is unchanged."
+                )
+            elif wait_until:
+                facts["sleep_pending"] = {"update_until": dt.datetime.fromtimestamp(wait_until, tz).isoformat(),
+                                          "card_note": note, "coach_detail_max_chars": detail_limit}
+                facts["next_step"] += (
+                    " Last night's sleep has not reached Garmin: advise from the available evidence and "
+                    "name no cause. brief.py appends card_note to TEXT."
+                )
             facts["bridge"] = {"action": "none", "slot": slot}
             return facts
+        detail = args.coach_detail.strip()
+        if note:
+            if len(detail) > detail_limit:
+                raise Outcome(EXIT_CONFIG, "error",
+                              f"--coach-detail must fit {detail_limit} characters beside the sleep note")
+            detail = with_sleep_note(detail, note, card_lang, before=sleep_update)
         card = {"for_date": target_date, "state": "easy", "tone": "neutral",
                 "headline": "TODAY" if card_lang == "en" else "今日",
                 "sub": ascii_clean(args.coach_detail, MAX_SUB),
-                "detail": args.coach_detail.strip(), "decay": "seen", "show_at": int(now.timestamp()),
+                "detail": detail, "decay": "seen", "show_at": int(now.timestamp()),
                 "expires_at": min(int(dt.datetime.combine(now.date() + dt.timedelta(days=1),
                                                            dt.time(), tzinfo=tz).timestamp()),
                                   int(now.timestamp()) + MAX_CARD_TTL_SECONDS)}
@@ -1543,7 +1619,9 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             if not sessions:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
             card["plan"] = args.coach_plan.strip()
-        resp = publish_daily_card(bridge, status_data, slot, card, args.force)
+        if wait_until:
+            card["awaiting_sleep_until"] = wait_until
+        resp = publish_daily_card(bridge, status_data, slot, card, args.force or sleep_update)
         facts["bridge"] = {
             "action": "set_card",
             "slot": "morning",
@@ -1553,6 +1631,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             "card_lang": card_lang,
             "card": card,
         }
+        if sleep_update:
+            facts["bridge"]["sleep_update"] = True
         return facts
 
     if args.command == "bedtime":
@@ -1892,6 +1972,24 @@ def paired_watch_status(bridge):
     return status
 
 
+def wake_receipt(receipt):
+    """Validate one Bridge delivery receipt; None stays None."""
+    if receipt is None:
+        return None
+    known = {"pending", "http_accepted", "http_error", "network_error", "blocked", "cooldown", "internal_error"}
+    if (not isinstance(receipt, dict) or not isinstance(receipt.get("result"), str)
+            or receipt["result"] not in known or type(receipt.get("at")) is not int or receipt["at"] < 0):
+        raise Outcome(EXIT_NETWORK, "error", "invalid webhook delivery receipt from Wrist Bridge")
+    public = {"at": receipt["at"], "result": receipt["result"]}
+    if receipt["result"] in ("http_accepted", "http_error"):
+        code = receipt.get("http_status")
+        if (type(code) is not int or not 100 <= code <= 599
+                or (200 <= code <= 299) != (receipt["result"] == "http_accepted")):
+            raise Outcome(EXIT_NETWORK, "error", "invalid webhook HTTP receipt from Wrist Bridge")
+        public["http_status"] = code
+    return public
+
+
 def wake_status_fields(status):
     """Return only the Bridge's registration and most recent HTTP delivery evidence."""
     if "webhook_configured" not in status and "webhook_delivery" not in status:
@@ -1899,22 +1997,15 @@ def wake_status_fields(status):
     configured = status.get("webhook_configured")
     if configured is not None and type(configured) is not bool:
         raise Outcome(EXIT_NETWORK, "error", "invalid webhook registration status from Wrist Bridge")
-    receipt = status.get("webhook_delivery")
-    public = None
-    if receipt is not None:
-        known = {"pending", "http_accepted", "http_error", "network_error", "blocked", "cooldown", "internal_error"}
-        if (not isinstance(receipt, dict) or not isinstance(receipt.get("result"), str)
-                or receipt["result"] not in known or type(receipt.get("at")) is not int or receipt["at"] < 0):
-            raise Outcome(EXIT_NETWORK, "error", "invalid webhook delivery receipt from Wrist Bridge")
-        public = {"at": receipt["at"], "result": receipt["result"]}
-        if receipt["result"] in ("http_accepted", "http_error"):
-            code = receipt.get("http_status")
-            if (type(code) is not int or not 100 <= code <= 599
-                    or (200 <= code <= 299) != (receipt["result"] == "http_accepted")):
-                raise Outcome(EXIT_NETWORK, "error", "invalid webhook HTTP receipt from Wrist Bridge")
-            public["http_status"] = code
     result = {"webhook_configured": configured, "webhook_delivery_supported": "webhook_delivery" in status,
-              "webhook_delivery": public}
+              "webhook_delivery": wake_receipt(status.get("webhook_delivery"))}
+    if "morning_wake_delivery" in status:
+        result["morning_wake_delivery"] = wake_receipt(status["morning_wake_delivery"])
+    if "webhook_deferred_at" in status:
+        deferred = status["webhook_deferred_at"]
+        if deferred is not None and (type(deferred) is not int or deferred < 0):
+            raise Outcome(EXIT_NETWORK, "error", "invalid deferred wake from Wrist Bridge")
+        result["webhook_deferred_at"] = deferred
     if "webhook_event" in status:
         event = status["webhook_event"]
         if event is not None:

@@ -40,7 +40,7 @@ def host_job(row):
     trigger = row.get("trigger")
     if (row.get("service") not in NAMES or row.get("channel") not in CHANNELS
             or type(row.get("enabled")) is not bool or trigger not in ("schedule", "webhook")
-            or (trigger == "webhook" and row["service"] != "activity")):
+            or (trigger == "webhook" and row["service"] not in ("activity", "morning"))):
         raise ValueError("invalid service, channel, enabled state or trigger in host listing")
     next_run = row.get("next_run")
     if trigger == "schedule" and row["enabled"]:
