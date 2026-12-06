@@ -77,7 +77,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
 
 1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent 模式開關，直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
-2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。設定並驗證上方的 Garmin 金鑰後，要驗收首卡再請它執行 `python3 scripts/brief.py check --bridge`。
+2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。這一步會同時送出「連線成功」測試卡；長按錶面中央同步，看到卡片就告訴助理。若錶面仍顯示配對碼或沒有卡片，代表手錶沒收到憑證，到 PacePal 設定把助理模式關掉再打開，用新的配對碼重配。
 
    如果助理只能保存環境變數，改在手機開啟 [Wrist Bridge 配對頁](https://wrist-bridge-production.up.railway.app/p?lang=zh-Hant)，輸入同一組碼。把頁面顯示的 `WRIST_BRIDGE_TOKEN` 與 `WRIST_BRIDGE_URL` 存進助理的 Secrets，用 `python3 scripts/brief.py watch-status` 確認配對。驗證上方的 Garmin 金鑰後，可執行 `python3 scripts/brief.py check --bridge` 發測試卡。兩種方式選一種即可。
 3. 助理回傳 `test_card_ver` 為正整數，代表 Bridge 已接收卡片。保持手錶與手機連線，等下一次錶面同步（想提早收到可長按手錶中間觸發 5 分鐘內同步）。手錶顯示 **「連線成功」或「SETUP OK」**，長按中間能看到內容，即確認手錶收到首卡。測試卡會寫入日間卡位，效期會自動涵蓋下一次同步時間。定時晨報或睡前卡要在上方第三步另行啟用。

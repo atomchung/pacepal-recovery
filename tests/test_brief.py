@@ -1407,6 +1407,7 @@ class BridgeHttpTest(unittest.TestCase):
     def test_pair_command_claims_token_saves_0600_and_never_prints_secret(self):
         secret_token = "fixture-token"
         claimed_codes = []
+        put_paths = []
 
         class PairHandler(http.server.BaseHTTPRequestHandler):
             def log_message(self, fmt, *args):
@@ -1443,6 +1444,7 @@ class BridgeHttpTest(unittest.TestCase):
 
             def do_PUT(self):
                 if self.headers.get("Authorization") == f"Bearer {secret_token}":
+                    put_paths.append(self.path)
                     self._send(200, {"ver": 1})
                     return
                 self._send(401, {"error": "unauthorized"})
@@ -1457,12 +1459,19 @@ class BridgeHttpTest(unittest.TestCase):
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                code = brief.main(["pair", "--code", "AP3H MEXQ", "--bridge-url", bridge_url, "--token-file", str(token_file)])
+                code = brief.main(["pair", "--code", "AP3H MEXQ", "--bridge-url", bridge_url,
+                                   "--token-file", str(token_file), "--tz", TZ, "--now", "2026-12-01T09:00"])
             raw_out = buf.getvalue()
             self.assertEqual(code, brief.EXIT_OK)
             self.assertNotIn(secret_token, raw_out, "pair command must never print the raw token")
             parsed = json.loads(raw_out)
             self.assertEqual(parsed["status"], "paired")
+            # Pairing writes the first (setup) card itself, so no pairing stops at a status read.
+            self.assertEqual((parsed["setup_card"], parsed["test_card_ver"], parsed["card_lang"]), ("sent", 1, "zht"))
+            self.assertEqual(parsed["test_card_headline"], "連線成功")
+            self.assertIn("Agent Mode off and back on", parsed["next_step"])
+            self.assertNotIn("bridge_status", parsed)
+            self.assertEqual(len(put_paths), 1)
             self.assertEqual(claimed_codes, ["AP3HMEXQ"])
             self.assertEqual(token_file.read_text(encoding="utf-8").strip(), secret_token)
             self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
@@ -1480,6 +1489,24 @@ class BridgeHttpTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+    def test_pair_keeps_claimed_token_when_setup_card_fails(self):
+        token_file = pathlib.Path(self.tmp.name) / "wrist-bridge-token"
+
+        class Opener:
+            def __call__(self, req, timeout=None):
+                return contextlib.closing(io.BytesIO(json.dumps({"token": "fixture-token"}).encode()))
+
+        class DownBridge:
+            def status(self):
+                raise brief.Outcome(brief.EXIT_NETWORK, "error", "Wrist Bridge unreachable")
+
+        args = brief.parse_args(["pair", "--code", "AP3HMEXQ", "--bridge-url", "https://bridge.test",
+                                 "--token-file", str(token_file)])
+        with _unset("GARMIN_BRIEF_TZ"):
+            out = brief.run(args, bridge_factory=DownBridge, opener=Opener())
+        self.assertEqual((out["status"], out["setup_card"]), ("paired", "failed"))
+        self.assertIn("check --bridge", out["next_step"])
+        self.assertEqual(token_file.read_text(encoding="utf-8").strip(), "fixture-token")
 
 
 
