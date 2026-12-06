@@ -1396,6 +1396,9 @@ def parse_args(argv):
     pair_cmd.add_argument("--code", required=True, help="8-character pairing code shown on PacePal")
     pair_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
     pair_cmd.add_argument("--token-file", help=f"where to save the claimed token (mode 600; default {DEFAULT_BRIDGE_TOKEN_FILE})")
+    pair_cmd.add_argument("--tz", help="IANA timezone of the user for the setup card's sync estimate (or GARMIN_BRIEF_TZ; default UTC)")
+    pair_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    pair_cmd.add_argument("--lang", help="setup card language override: en, zht, zhs (default: follow watch_lang)")
 
     coach_cmd = sub.add_parser("coach")
     coach_sub = coach_cmd.add_subparsers(dest="coach_command", required=True)
@@ -2034,6 +2037,55 @@ def configure_wake(args, bridge_factory):
     return output
 
 
+def send_setup_card(bridge, now, args):
+    """Write the SETUP OK test card so a new pairing shows its first card on the next watch sync."""
+    status_data = paired_watch_status(bridge)
+    today_str = now.date().isoformat()
+    day_already_done, _ = bridge_slot_done(status_data, "day", today_str)
+    last_sync_at = status_data.get("last_sync_at")
+    wait_min = expected_watch_sync_within_min(now, last_sync_at)
+    card_lang = resolve_card_lang(args, status_data)
+    test_card = build_check_test_card(today_str, lang=card_lang, expires_in_min=max(40, wait_min + 20))
+    version = extract_ver(bridge.put_card("day", test_card))
+    if type(version) is not int or version < 1:
+        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not return a valid setup card version")
+    # Avoid poisoning today's `day` check-in with result="card" from the setup test card,
+    # so a real post-workout `activity --post` later today is never skipped.
+    if not day_already_done:
+        bridge.check_in("day", today_str, "not_synced", "setup test card")
+    expires_min = test_card["expires_in_min"]
+    return {
+        "bridge_status": status_data,
+        "paired": True,
+        "last_sync_at": last_sync_at,
+        "watch_lang": status_data.get("watch_lang"),
+        "card_lang": card_lang,
+        "test_card_ver": version,
+        "test_card_headline": test_card["headline"],
+        "test_card_expires_in_min": expires_min,
+        "expected_watch_sync_within_min": wait_min,
+        "watch_delivery_note": (
+            f"{test_card['headline']} card expires in {expires_min} minutes; "
+            f"expect the watch to fetch it within {wait_min} minutes "
+            f"(or hold the center of the watch face to trigger a sync within 5 minutes)."
+        ),
+    }
+
+
+PAIR_NEXT_STEP = (
+    "Ask the user to hold the center of the PacePal face and confirm it shows the setup card ({headline}). "
+    "If the face still shows the pairing code or no card after that sync, the watch did not receive its "
+    "credential: have the user turn Agent Mode off and back on in PacePal Settings and run pair with the new code."
+)
+
+
+def pair_timezone(args):
+    """Pairing must not fail for a missing timezone; fall back to UTC for the setup card's sync estimate."""
+    if (getattr(args, "tz", None) or os.environ.get("GARMIN_BRIEF_TZ") or "").strip():
+        return timezone(args)
+    return dt.timezone.utc
+
+
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     if args.command == "services":
         try:
@@ -2059,13 +2111,28 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         url = bridge_url_only(args)
         token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen)
         saved_path = write_private_text(bridge_token_file(args), token)
-        return {
+        result = {
             "kind": "pair",
             "status": "paired",
             "bridge_url": url,
             "token_file": str(saved_path),
-            "watch_sync_note": "Keep the phone connected until the next watch sync, then verify receipt of the setup card.",
         }
+        # The pairing is already claimed and saved; a failed setup card must not hide that.
+        try:
+            tz = pair_timezone(args)
+            bridge = bridge_factory() if bridge_factory is not None else BridgeClient(url, token)
+            setup = send_setup_card(bridge, parse_now(getattr(args, "now", None), tz), args)
+        except Outcome as err:
+            result.update({
+                "setup_card": "failed",
+                "setup_card_error": err.reason,
+                "next_step": "Run `python3 scripts/brief.py check --bridge` to send the setup card before any other step.",
+            })
+            return result
+        setup.pop("bridge_status", None)
+        result.update({"setup_card": "sent", **setup,
+                       "next_step": PAIR_NEXT_STEP.format(headline=setup["test_card_headline"])})
+        return result
     if args.command == "coach":
         return run_coach(args, garmin_factory=garmin_factory)
     if args.command == "journal":
@@ -2106,37 +2173,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         if token:
             result["key_verified"] = True
         if args.bridge:
-            bridge = make_bridge(args, bridge_factory)
-            status_data = paired_watch_status(bridge)
-            today_str = now.date().isoformat()
-            day_already_done, _ = bridge_slot_done(status_data, "day", today_str)
-            last_sync_at = status_data.get("last_sync_at")
-            wait_min = expected_watch_sync_within_min(now, last_sync_at)
-            card_lang = resolve_card_lang(args, status_data)
-            test_card = build_check_test_card(today_str, lang=card_lang, expires_in_min=max(40, wait_min + 20))
-            version = extract_ver(bridge.put_card("day", test_card))
-            if type(version) is not int or version < 1:
-                raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not return a valid setup card version")
-            # Avoid poisoning today's `day` check-in with result="card" from the setup test card,
-            # so a real post-workout `activity --post` later today is never skipped.
-            if not day_already_done:
-                bridge.check_in("day", today_str, "not_synced", "setup test card")
-            expires_min = test_card["expires_in_min"]
-            result.update({
-                "bridge_status": status_data,
-                "paired": True,
-                "last_sync_at": last_sync_at,
-                "watch_lang": status_data.get("watch_lang"),
-                "card_lang": card_lang,
-                "test_card_ver": version,
-                "test_card_expires_in_min": expires_min,
-                "expected_watch_sync_within_min": wait_min,
-                "watch_delivery_note": (
-                    f"{test_card['headline']} card expires in {expires_min} minutes; "
-                    f"expect the watch to fetch it within {wait_min} minutes "
-                    f"(or hold the center of the watch face to trigger a sync within 5 minutes)."
-                ),
-            })
+            result.update(send_setup_card(make_bridge(args, bridge_factory), now, args))
         return result
 
     if getattr(args, "withdraw", False):
