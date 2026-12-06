@@ -19,9 +19,9 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 > Follow the PacePal website guide and help me read my first Garmin recovery summary in chat. https://paceandstaystrong.com/pacepal-agent.txt
 
-**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → PacePal → Settings. In 1.1.6, copy the entire **Start message for your AI assistant** field. The phone uses the following wording. If you started on the website, continue in the same chat.
+**Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → PacePal → Settings. Copy step **1. Start message for your AI assistant**. The phone uses the following wording. If you started on the website, continue in the same chat.
 
-> Set up morning questions in chat and daily advice on my PacePal watch face. https://github.com/atomchung/pacepal-recovery
+> Connect my Garmin for my first recovery summary and send daily advice to my PacePal watch face. https://github.com/atomchung/pacepal-recovery
 
 Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, morning questions in chat.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
@@ -29,9 +29,9 @@ Use a private workspace with Python 3.9+, HTTPS and secure secret storage. From 
 
 Legacy `fallback` calls accept `--lang` and skip delivery without reading or changing any card. Exit 11 means nothing to send. The independent `morning --post` flow needs an agent to finish an `awaiting_agent` result per the guide and stop on `published`. A Git update alone cannot turn a shell-only schedule into an agent.
 
-1. **Connect my assistant.** In chat, verify your Garmin key and read the first available measurements. For watch delivery, check the installed face and pairing first, then verify Garmin and confirm the test card on your wrist. You can stop after a one-time summary.
-2. **Choose my daily questions.** To keep a journal, agree on questions, options and usual answers with your assistant. The default set includes five questions, including symptoms. Answer in chat. Your assistant saves replies by date so you can review and correct them later.
-3. **Confirm delivery.** Existing accepted plans stay active. A new plan is drafted only on request and activated after your acceptance. For automatic delivery, your assistant checks the actual jobs, timezone and next run, and explains what to expect and how to change or pause it. On-demand use is available independently.
+1. **Connect Garmin and pair your watch without detour.** Verify your Garmin key first. For a chat-only reading, you immediately get your full baseline-backed recovery summary and can stop there. For watch cards, your assistant continues straight into pairing (enable **2. Enable Agent Mode**, save, reopen, paste the 8-character code from step 3, and send the test card) before delivering your full summary—hold the center of the watch face to trigger a sync within 5 minutes and confirm **SETUP OK**.
+2. **Start light with daily questions.** Ongoing chat starts with just two default questions (symptoms and how you feel today)—no upfront 5-question interview required; add habit questions anytime later.
+3. **Confirm delivery and optional plan.** Existing accepted plans stay active, and new plans are drafted only on request. For automatic delivery, your assistant checks actual host jobs, timezone and next run, and explains how to change or pause them. On-demand use is always available.
 
 Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
 
@@ -75,7 +75,7 @@ Wrist Bridge receives the text sent to the watch, which can include recovery mea
 
 ## Confirm the first card
 
-Once Garmin and pairing are verified, ask for a first-card test. Your assistant runs `python3 scripts/brief.py check --bridge`. This writes a 40-minute setup card to the day slot. A positive `test_card_ver` confirms Bridge acceptance. Keep the phone connected until **SETUP OK** appears on the watch, then long-press the center to read it. Tell the assistant you saw it. Scheduled services are a separate choice in step 3 above.
+Once Garmin and pairing are verified, ask for a first-card test. Your assistant runs `python3 scripts/brief.py check --bridge`. This writes a setup card to the day slot sized to cover the expected sync window. A positive `test_card_ver` confirms Bridge acceptance. Keep the phone connected until **SETUP OK** appears on the watch (or hold the center of the watch face to trigger a sync within 5 minutes), then long-press the center to read it. Tell the assistant you saw it. Scheduled services are a separate choice in step 3 above.
 
 If it doesn't appear, check that the paired face is selected, open Garmin Connect and sync. Ask the assistant for `last_sync_at` and `expected_watch_sync_within_min` from the test. If a new code expires, wait for the next code on the watch and reopen its phone settings. Follow the watch's retry instruction if it explicitly shows **Pair paused**. For support, share the model, version and redacted error, keeping codes, keys and health data private. [Report a problem](https://github.com/atomchung/pacepal-recovery/issues)
 
