@@ -37,7 +37,6 @@
     {
       "id": "alcohol",
       "category": "substances",
-      "default": true,
       "measures": ["hrv", "resting_hr", "sleep"],
       "prompt": {"zht": "昨晚喝酒？", "en": "Alcohol last night?"},
       "options": [
@@ -50,7 +49,6 @@
     {
       "id": "caffeine_last",
       "category": "substances",
-      "default": true,
       "measures": ["sleep", "hrv"],
       "prompt": {"zht": "昨天最後一杯咖啡？", "en": "Last caffeine yesterday?"},
       "options": [
@@ -64,7 +62,6 @@
     {
       "id": "late_meal",
       "category": "food",
-      "default": true,
       "measures": ["sleep", "resting_hr"],
       "prompt": {"zht": "晚餐／宵夜？", "en": "Dinner or late snack?"},
       "options": [
