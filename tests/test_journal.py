@@ -29,8 +29,8 @@ class LibraryTest(unittest.TestCase):
     def test_library_is_well_formed(self):
         library = journal.load_library()
         self.assertEqual(len(library), 25)
-        defaults = [q for q in library.values() if q.get("default")]
-        self.assertEqual(len(defaults), journal.DEFAULT_MAX_QUESTIONS)
+        defaults = [q["id"] for q in library.values() if q.get("default")]
+        self.assertEqual(defaults, ["symptoms", "feel_today"])
         for qid, q in library.items():
             values = [o["value"] for o in q["options"]]
             self.assertEqual(len(values), len(set(values)), qid)
@@ -104,7 +104,7 @@ class PersonalSetLimitsTest(unittest.TestCase):
 class ReviewTest(unittest.TestCase):
     def test_comparable_after_five_each_and_no_variance_flag(self):
         library = journal.load_library()
-        questions, _ = journal.validate_personal(journal.default_personal(library), library)
+        questions, _ = journal.validate_personal(journal.load_personal(EXAMPLE), library)
         today = dt.date(2026, 12, 31)
         by_date = {}
         for i in range(20):

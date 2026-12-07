@@ -19,9 +19,9 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 > 請依 PacePal 官網的助理指南，帶我在聊天查看第一份 Garmin 恢復摘要。 https://paceandstaystrong.com/pacepal-agent.txt
 
-**先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal → 設定。1.1.6 可全選並複製「**給 AI 助理的開始訊息**」。手機內建文字如下。從官網開始的人可直接在原聊天繼續。
+**先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal → 設定。複製第 1 步的「**1. 複製給 AI 助理的訊息**」。手機內建文字如下。從官網開始的人可直接在原聊天繼續。
 
-> 幫我設定晨間問題，把每日建議送到 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
+> 幫我連上 Garmin 看第一份恢復摘要，並把每日建議送到 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
@@ -29,9 +29,9 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 舊排程的 `fallback` 即使帶有 `--lang` 也會安靜略過。退出碼 11 表示無需發送，不讀寫卡片。晨卡由獨立的 `morning --post` 流程處理。助理收到 `awaiting_agent` 時依指南完稿，收到 `published` 就結束。Git 更新無法讓只執行固定指令的排程自動產生判讀。
 
-1. **連接我的助理。** 聊天模式先驗證 Garmin，再看今天已同步的資料。錶面模式先檢查版本與配對，首次才取短效碼。金鑰驗證後，助理可送一張測試卡，請你從手錶確認。只想看一次摘要，到這裡即可。
-2. **建立我的每日問答組。** 想持續記錄時，跟助理選好題目、選項與哪些答案代表平常狀況。預設五題，包含身體有沒有不舒服。日後在聊天回答，助理會按日期保存，日後可在聊天查看與更正。
-3. **確認收卡方式。** 已接受的課表繼續使用。只有你要求排課時，助理才會擬稿，確認後啟用。想定時收到時，助理會核對排程的時區與下次執行時間，說明會收到什麼，以及如何更改或暫停。也可以隨時手動詢問。
+1. **一次完成 Garmin 金鑰與錶面配對。** 先驗證 Garmin 個人 API 金鑰；若只想在聊天試看一次，驗證完立刻拿到含個人基準的完整恢復摘要。若要送到手錶，助理會緊接著請你在手機設定開「2. 開啟 Agent 模式」儲存重開、貼第 3 步 8 碼配對並送出測試卡（中間不插隊打斷），接著一次給你完整恢復摘要與首卡驗收（長按手錶中間可觸發 5 分鐘內同步）。
+2. **輕量開始每日問答。** 晨間問答預設先用 2 題（身體有無不適與今日體感）直接開始，不用一開始就做問卷設定；日後想追蹤咖啡、睡眠習慣隨時再加題。
+3. **確認排程與選用課表。** 已接受的課表繼續使用，只有你要求排課時才會擬稿。想定時收到時，助理會核對排程時區與下次執行時間，說明會收到什麼，以及如何更改或暫停。也可以隨時手動詢問。
 
 隨時可問「我開了哪些服務？下一次什麼時候、在哪裡收到？」助理會核對 Grok 的 Routines 或 Dot 的「已排程」，列出已啟用、已暫停及仍待設定的服務。定時服務列當地時間，運動事件列觸發條件。讀不到排程時會標為未知。
 
@@ -41,7 +41,11 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 睡前卡到約定時間才出現。過點仍可看上次就寢目標，長按看日期與完整安排。次日有效晨報到錶才交接，練後回顧可暫時優先。明確撤回的卡片不保留。
 
-晨間有完整、部分或缺少夜間量測時，助理會說明當下可用的依據。一般同步、重看或重送會沿用同一份建議。有重要的新資訊時，你可以請助理修訂或撤回；手錶下次成功同步時更新。卡片安靜送達，沒有震動、手機補提醒或隔天重播。你可請助理列出、修正或移除它記下的私人情境。Recovery 的私人情境與課表獨立於 Long Run Hybrid Coach。
+晨間有完整、部分或缺少夜間量測時，助理會說明當下可用的依據。一般同步、重看或重送會沿用同一份建議。平常有睡眠紀錄（前 7 晚至少 4 晚）的人，要等昨晚睡眠進了 Garmin 才會收到晨卡。睡眠進來之前，身體能量還停在睡前的低點，靜息心率也只算了部分資料，兩者都比實際差，所以晨卡不會先用它們下判斷。等待時錶面照常顯示；長按看到平常的內容，內容裡多一行「到 Garmin Connect app 同步睡眠資料」，同時請助理重查。睡眠一進 Garmin，晨卡就會出現；當地 18:00 前任何時間都可以，下午或傍晚才練也用得上。到 18:00 睡眠仍沒進來，當天就沒有晨卡，錶面也不另外提示。平常不戴錶睡覺的人不受影響，照舊立刻收到不含睡眠的晨卡。
+
+錶上的晨卡靠下方的[運動事件 webhook](#workout-recap)叫醒助理：早上第一次抬腕、之後再看錶、長按更新，以及助理排好的重查時間都會叫醒它；另外保留至少一個早上的定時晨間檢查，萬一叫醒沒送到也補得上。助理收不到 webhook 時，要在設定時經你同意，於當地 06:00 到 18:00（含 18:00）每小時排一次晨間檢查；否則晚睡晚同步的日子可能等不到晨卡。睡前卡不受影響：晨卡一出，或到 18:00 還沒有睡眠，助理會順便補出還沒出的睡前卡。今天的睡眠到 18:00 還沒進來，或你平常不戴錶睡覺，助理會改用平常的睡眠需求與起床時間推算。
+
+有重要的新資訊時，你可以請助理修訂或撤回；手錶下次成功同步時更新。卡片安靜送達，沒有震動、手機補提醒或隔天重播。你可請助理列出、修正或移除它記下的私人情境。Recovery 的私人情境與課表獨立於 Long Run Hybrid Coach。
 
 ## 有課表時會收到什麼？
 
@@ -77,10 +81,10 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片交給它，手錶連上手機後定期取回。每人各自使用自己的 Garmin 金鑰；金鑰留在助理端，Bridge 會收到卡片文字，其中可能包含恢復指標。[Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)
 
 1. 保持手機連著手錶，讓手錶顯示 PacePal。若手機設定有 **AI 助理配對碼**，關閉再重開同一個設定頁即可查看。若你的版本只有 Agent 模式開關，直接看錶面上的同一組碼。配對碼只能用一次，15 分鐘內有效。若已經連過，手機顯示 **已配對** 或這個欄位空白時，保留 Agent Mode 開啟，告訴原本的助理：「請只查我的錶面版本與上次同步時間。」助理可執行 `python3 scripts/brief.py watch-status --tz Asia/Taipei`。版本是手錶最後回報的值，時間早於更新時需等下次同步。下面的發卡步驟供首次收卡測試使用。
-2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。設定並驗證上方的 Garmin 金鑰後，要驗收首卡再請它執行 `python3 scripts/brief.py check --bridge`。
+2. 首次配對時，在同一個私人助理聊天提供 8 碼，請它執行 `python3 scripts/brief.py pair --code <8碼>`，把長期憑證存在自己的私密目錄。這一步會同時送出「連線成功」測試卡；長按錶面中央同步，看到卡片就告訴助理。若錶面仍顯示配對碼或沒有卡片，代表手錶沒收到憑證，到 PacePal 設定把助理模式關掉再打開，用新的配對碼重配。
 
    如果助理只能保存環境變數，改在手機開啟 [Wrist Bridge 配對頁](https://wrist-bridge-production.up.railway.app/p?lang=zh-Hant)，輸入同一組碼。把頁面顯示的 `WRIST_BRIDGE_TOKEN` 與 `WRIST_BRIDGE_URL` 存進助理的 Secrets，用 `python3 scripts/brief.py watch-status` 確認配對。驗證上方的 Garmin 金鑰後，可執行 `python3 scripts/brief.py check --bridge` 發測試卡。兩種方式選一種即可。
-3. 助理回傳 `test_card_ver` 為正整數，代表 Bridge 已接收卡片。保持手錶與手機連線，等下一次錶面同步。手錶顯示 **「連線成功」或「SETUP OK」**，長按中間能看到內容，即確認手錶收到首卡。測試卡會寫入日間卡位，有效 40 分鐘。定時晨報或睡前卡要在上方第三步另行啟用。
+3. 助理回傳 `test_card_ver` 為正整數，代表 Bridge 已接收卡片。保持手錶與手機連線，等下一次錶面同步（想提早收到可長按手錶中間觸發 5 分鐘內同步）。手錶顯示 **「連線成功」或「SETUP OK」**，長按中間能看到內容，即確認手錶收到首卡。測試卡會寫入日間卡位，效期會自動涵蓋下一次同步時間。定時晨報或睡前卡要在上方第三步另行啟用。
 
 如果一直沒收到，先打開手機 Garmin Connect 同步，再確認手錶目前選用的是當初配對的那個 PacePal 錶面。請助理查看上一次檢查回傳的 `last_sync_at` 與預估等待分鐘 `expected_watch_sync_within_min`。配對碼過期時，保持連線，等錶面出現下一組碼後重開手機設定。若錶面明確顯示「配對已暫停」，才依錶上提示重試。已配對的人請保持 Agent Mode 開啟；關閉會解除配對。需要協助可以[回報問題](https://github.com/atomchung/pacepal-recovery/issues)，請只附錶款、版本和錯誤訊息，遮掉配對碼、金鑰和健康資料。
 
@@ -92,10 +96,10 @@ Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片�
 
 已經用過 Grok Routine 的人，先讓助理用 `watch-status` 查現有登記，並在 Grok 的 Routines 核對實際用途及啟用狀態。既有 Routine 可保留原本的 webhook。把仍直接執行 `activity --post` 的練後工作（含定時檢查或補查）改成第 1 步的入口後，從第 3 步驗證。ZIP 安裝先換有流程檔的新版。舊指令讀到活動會回 `awaiting_agent`，保留該筆待處理。
 
-1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，在既有 Git 安裝上先執行 `git pull --ff-only origin main`，確認已追蹤的檔案沒有本機修改、HEAD 等於這次拉取的 FETCH_HEAD，再讀取並執行 [`workflows/post-workout.md`](workflows/post-workout.md)。檢查或更新失敗時停止並回報。ZIP 安裝直接讀已安裝的流程。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。若設定事件篩選，請用 `reason = activity_completed`。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
+1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，在既有 Git 安裝上先執行 `git pull --ff-only origin main`，確認已追蹤的檔案沒有本機修改、HEAD 等於這次拉取的 FETCH_HEAD，再讀取並執行 [`workflows/post-workout.md`](workflows/post-workout.md)。檢查或更新失敗時停止並回報。ZIP 安裝直接讀已安裝的流程。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。每個配對只登記一個網址，所以這個 Routine 也會收到晨卡的 `morning_awaiting_sleep`：今天還沒有晨卡時，早上第一次抬腕、長按更新或助理排好的重查時間到了都會送出，流程檔會轉交 [`workflows/morning-sleep.md`](workflows/morning-sleep.md)。若設定事件篩選，請允許 `reason = activity_completed` 與 `morning_awaiting_sleep`；只允許前者時，晨卡只能靠每小時的晨間排程。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
 2. **讓配對好的 Bridge 知道要通知哪個 Routine。** 在私人 Secrets 設定 `PACEPAL_WAKE_URL` 為 Routine URL，`PACEPAL_WAKE_AUTHORIZATION` 可直接貼入該頁複製的完整 Authorization 標頭，也可使用以 `Bearer ` 開頭的值。請直接在 Secrets 輸入這兩項，再讓助理執行 `python3 scripts/brief.py wake register`，用 `python3 scripts/brief.py watch-status` 確認 `webhook_configured` 為 true。請勿把 URL 或授權貼到聊天、截圖或 issue。
-3. **運動後分段查結果。** 錶面下次將運動完成事件同步給 Bridge 後，請助理用 `watch-status` 讀取 `webhook_delivery` 的時間、結果與可用的 HTTP 狀態。收到 HTTP 200 表示 Grok 接受請求；事件篩選未匹配時也可能回 200。打開自己的 Grok Bot 聊天，看這次 Routine 的執行紀錄與結果，才能確認助理真的執行。Git 安裝可請助理提供本次執行的 commit。回傳 `set_card` 時核對 Bridge 卡片版本。Bridge 回傳卡片版本後，還要等手錶同步並看到該次回顧，才確認錶上顯示。若 `webhook_delivery_supported` 為 false 或狀態沒有該欄位，送達狀態未知。支援回執但 `webhook_delivery` 為 null 時，目前沒有可讀的結果。
-4. **已觸發，Garmin 尚無新紀錄？** Bridge 對同一配對的事件有 30 分鐘冷卻期；狀態為 `cooldown` 時，這次不會再通知 Grok。先讓手錶同步到 Garmin Connect。可在同一個聊天手動重查；若你已授權宿主進行內部安靜補查，也可依約定檢查。這不會主動通知你。每人只保留一個待執行的補查，執行後就結束。若另有已啟用的當日運動檢查，可在那次接續。助理用實際取得的 Garmin 活動 ID 去重，不能從 webhook 的時間推定是哪一堂；讀不到紀錄時先不發卡。若宿主無法安排稍後執行，助理會告訴你如何手動再查。請在宿主讀回下次執行時間，才把補查視為已安排。
+3. **運動後分段查結果。** 錶面下次將運動完成事件同步給 Bridge 後，請助理用 `watch-status` 讀取 `webhook_delivery` 的時間、結果與可用的 HTTP 狀態；晨卡叫醒助理的結果另記在 `morning_wake_delivery`。收到 HTTP 200 表示 Grok 接受請求；事件篩選未匹配時也可能回 200。打開自己的 Grok Bot 聊天，看這次 Routine 的執行紀錄與結果，才能確認助理真的執行。Git 安裝可請助理提供本次執行的 commit。回傳 `set_card` 時核對 Bridge 卡片版本。Bridge 回傳卡片版本後，還要等手錶同步並看到該次回顧，才確認錶上顯示。若 `webhook_delivery_supported` 為 false 或狀態沒有該欄位，送達狀態未知。支援回執但 `webhook_delivery` 為 null 時，目前沒有可讀的結果。
+4. **已觸發，Garmin 尚無新紀錄？** Bridge 對同一配對的運動事件有 30 分鐘冷卻期。結果為 `cooldown` 時，這次事件會記成一個待補通知（`watch-status` 的 `webhook_deferred_at`），冷卻結束後手錶第一次同步時補叫一次 Grok；冷卻內的多筆事件只補叫一次。先讓手錶同步到 Garmin Connect。可在同一個聊天手動重查；若你已授權宿主進行內部安靜補查，也可依約定檢查。這不會主動通知你。每人只保留一個待執行的補查，執行後就結束。若另有已啟用的當日運動檢查，可在那次接續。助理用實際取得的 Garmin 活動 ID 去重，不能從 webhook 的時間推定是哪一堂；讀不到紀錄時先不發卡。若宿主無法安排稍後執行，助理會告訴你如何手動再查。請在宿主讀回下次執行時間，才把補查視為已安排。
 
 要停用運動事件，請助理執行 `python3 scripts/brief.py wake remove` 並用 `watch-status` 確認，再暫停 Grok Routine 與為它建立的補查。晨報、睡前卡和手錶配對可分別管理。
 

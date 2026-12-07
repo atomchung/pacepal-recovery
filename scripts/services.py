@@ -40,7 +40,7 @@ def host_job(row):
     trigger = row.get("trigger")
     if (row.get("service") not in NAMES or row.get("channel") not in CHANNELS
             or type(row.get("enabled")) is not bool or trigger not in ("schedule", "webhook")
-            or (trigger == "webhook" and row["service"] != "activity")):
+            or (trigger == "webhook" and row["service"] not in ("activity", "morning"))):
         raise ValueError("invalid service, channel, enabled state or trigger in host listing")
     next_run = row.get("next_run")
     if trigger == "schedule" and row["enabled"]:
@@ -53,6 +53,23 @@ def host_job(row):
     else:
         next_run = None
     return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
+
+
+def service_gaps(selected, jobs):
+    """Known gaps between the selection and the host jobs; None when the jobs were not listed.
+
+    The watch morning card appears only after last night's sleep reaches Garmin, so it needs an
+    enabled webhook job (the same endpoint as post-workout, routed by reason) and at least one
+    enabled scheduled morning run in case a wake is lost."""
+    if jobs is None:
+        return None
+    watch_morning = ((selected is not None and selected["channel"] == "watch" and "morning" in selected["services"])
+                     or any(job["service"] == "morning" and job["channel"] == "watch" for job in jobs))
+    if not watch_morning:
+        return []
+    return [{"service": "morning", "channel": "watch", "missing": trigger} for trigger in ("webhook", "schedule")
+            if not any(job["service"] == "morning" and job["channel"] == "watch"
+                       and job["trigger"] == trigger and job["enabled"] for job in jobs)]
 
 
 def run(args, path, write_private, timezone):
@@ -73,4 +90,4 @@ def run(args, path, write_private, timezone):
         if not isinstance(rows, list):
             raise ValueError("host job listing must be a JSON array")
         jobs = [host_job(row) for row in rows]
-    return {"kind": "service_status", "selection": selected, "host_jobs": jobs}
+    return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}

@@ -26,7 +26,8 @@ class ServiceTest(unittest.TestCase):
         return brief.run(brief.parse_args(["services", *args]))
 
     def test_existing_jobs_without_local_preferences_and_missing_observations(self):
-        self.assertEqual(self.services("status"), {"kind": "service_status", "selection": None, "host_jobs": None})
+        self.assertEqual(self.services("status"),
+                         {"kind": "service_status", "selection": None, "host_jobs": None, "gaps": None})
         with patch("sys.stdin", io.StringIO("[]")):
             self.assertEqual(self.services("status", "--jobs", "-")["host_jobs"], [])
         self.assertFalse(list(self.root.iterdir()))
@@ -57,6 +58,28 @@ class ServiceTest(unittest.TestCase):
             with self.assertRaises(brief.Outcome) as err:
                 self.services("status", "--jobs", str(path))
             self.assertEqual(err.exception.code, 2)
+
+    def test_watch_morning_without_a_webhook_job_or_a_scheduled_run_is_a_gap(self):
+        self.services("select", "morning", "activity", "--channel", "watch", "--tz", "Asia/Taipei")
+        hourly = {"id": "morning-07", "service": "morning", "channel": "watch", "trigger": "schedule",
+                  "enabled": True, "next_run": "2030-01-02T07:00:00+08:00"}
+        webhook = {"id": "pacepal-wake", "service": "morning", "channel": "watch", "trigger": "webhook", "enabled": True}
+        no_webhook = [{"service": "morning", "channel": "watch", "missing": "webhook"}]
+        no_schedule = [{"service": "morning", "channel": "watch", "missing": "schedule"}]
+        for rows, expected in (([], no_webhook + no_schedule), ([hourly], no_webhook),
+                               ([hourly, dict(webhook, enabled=False)], no_webhook),
+                               ([webhook], no_schedule), ([webhook, dict(hourly, enabled=False)], no_schedule),
+                               ([hourly, webhook], [])):
+            with self.subTest(rows=[r["id"] + str(r["enabled"]) for r in rows]), patch("sys.stdin", io.StringIO(json.dumps(rows))):
+                self.assertEqual(self.services("status", "--jobs", "-")["gaps"], expected)
+        self.assertIsNone(self.services("status")["gaps"])
+        # Chat delivery has no watch card to wait for; an unsaved selection is read from the jobs.
+        self.services("select", "morning", "--channel", "chat", "--tz", "Asia/Taipei")
+        with patch("sys.stdin", io.StringIO("[]")):
+            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], [])
+        (self.root / "services.json").unlink()
+        with patch("sys.stdin", io.StringIO(json.dumps([hourly]))):
+            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], no_webhook)
 
     def test_watch_evidence_hides_card_copy_and_distinguishes_old_bridge(self):
         status = {"cards": {"day": {"ver": 3, "for_date": "2030-01-02", "views": 0, "detail": "private"}},
