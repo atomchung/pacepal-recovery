@@ -74,7 +74,7 @@
 | `payoff` | `payoff` / `good` | `seen` | 否 | `HABIT PAYING OFF`<br>`4 nights on track` | `4 nights on track lifted 7d HRV. Keep the wind-down routine.` | 連續 4 晚準時入睡見效了，HRV 回到平衡區間上半段，維持這個節奏就好。 |
 
 補充系統卡片範例：
-- 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，正文多一行「到 Garmin Connect app 同步睡眠資料」（簡中「到 Garmin Connect app 同步睡眠数据」，英文 `Sync sleep in the Garmin Connect app`），這行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
+- 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，最後多一頁「到 Garmin Connect app 同步睡眠資料」（簡中「到 Garmin Connect app 同步睡眠数据」，英文 `Sync sleep in the Garmin Connect app`），這行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
 - 運動後恢復（`activity --post`）：`easy` / `good` 或 `easy` — `WORKOUT DONE` 或 `RECOVER WELL` / `45min run logged`
 - 連線測試（`check --bridge`）：`payoff` / `good` — `SETUP OK` / `Bridge connected`（效期 40 分鐘）
 
