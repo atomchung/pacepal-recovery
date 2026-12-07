@@ -697,16 +697,23 @@ def morning_window_closed(now, tz, today):
     return now.timestamp() >= sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS
 
 
+def bridge_limits(*path):
+    """A positive integer limit from the Wrist Bridge contract (LIMITS_PATH) shipped with the release."""
+    try:
+        value = json.loads(LIMITS_PATH.read_text(encoding="utf-8"))
+        for key in path:
+            value = value[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        value = None
+    if type(value) is not int or value <= 0:
+        raise Outcome(EXIT_CONFIG, "error", f"bridge/contracts/limits.json lacks {'.'.join(path)}; reinstall the release")
+    return value
+
+
 def morning_wait_limits():
     """(max recheck times, max seconds from now to the cutoff) from the Wrist Bridge contract."""
-    try:
-        block = json.loads(LIMITS_PATH.read_text(encoding="utf-8"))["morning_wait"]
-        limits = (block["max_rechecks"], block["max_until_ahead_seconds"])
-    except (OSError, ValueError, KeyError, TypeError):
-        limits = None
-    if not limits or not all(type(value) is int and value > 0 for value in limits):
-        raise Outcome(EXIT_CONFIG, "error", "bridge/contracts/limits.json lacks the morning_wait limits; reinstall the release")
-    return limits
+    return (bridge_limits("morning_wait", "max_rechecks"),
+            bridge_limits("morning_wait", "max_until_ahead_seconds"))
 
 
 def recent_recorded_nights(nights, today, limit):
@@ -1730,6 +1737,63 @@ def withdraw_card(bridge, slot, target_date, *, hold=False):
         raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm this dated withdrawal")
 
 
+# Bridge sizes a card's watch sync response with versions and times at their largest.
+WIRE_MAX_VER = 999999
+WIRE_MAX_TIME = 1999999999
+
+
+def watch_card_kind(slot, state, headline):
+    """The card kind Bridge sends to the watch (mirrors Bridge's validator)."""
+    if state == "payoff" and headline in ("SETUP OK", "連線成功", "连接成功"):
+        return "setup"
+    if slot == "morning":
+        return "today"
+    return "workout" if slot == "day" and state == "payoff" else "other"
+
+
+def sync_response_bytes(slot, card):
+    """Bytes of the largest watch sync response Bridge projects before accepting `card`.
+
+    Mirrors Bridge's card validator: the full wire card, and the card without its optional plan
+    and notify but with its date and kind, each in an envelope with the largest versions and times."""
+    wire = {"ver": WIRE_MAX_VER, "state": card["state"], "tone": card["tone"], "headline": card["headline"],
+            "sub": card["sub"], "detail": card["detail"], "decay": card["decay"],
+            "show_at": card["show_at"], "expires_at": card["expires_at"], "notify": card.get("notify")}
+    if card.get("plan") is not None:
+        wire["plan"] = card["plan"]
+    if card.get("activity_end_at") is not None:
+        wire["ae"] = card["activity_end_at"]
+    if card.get("night_action"):
+        wire["na"] = True
+    envelope = {"ver": WIRE_MAX_VER, "card": wire, "next_at": max(card["expires_at"], WIRE_MAX_TIME),
+                "agent_seen_at": WIRE_MAX_TIME, "mv": WIRE_MAX_VER, "bv": WIRE_MAX_VER}
+    required = {k: v for k, v in wire.items() if k not in ("plan", "notify")}
+    required.update(for_date=card["for_date"], kind=watch_card_kind(slot, card["state"], card["headline"]))
+
+    def size(payload):
+        return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+    return max(size(envelope), size(dict(envelope, card=required)))
+
+
+def fit_plan_to_watch(slot, card):
+    """Shorten, then drop, the card's plan so Bridge accepts the card's watch sync size.
+
+    Returns None when the card already fits or has no plan, "shortened" when the plan keeps at least
+    half of its characters and ends with "…", and "dropped" otherwise. Other fields are left as written."""
+    limit = bridge_limits("max_sync_response_bytes")
+    plan = card.get("plan")
+    if not plan or sync_response_bytes(slot, card) <= limit:
+        return None
+    for keep in range(len(plan) - 1, len(plan) // 2 - 1, -1):
+        card["plan"] = plan[:keep].rstrip() + "…"
+        if sync_response_bytes(slot, card) <= limit:
+            return "shortened"
+    card.pop("plan")
+    card.pop("next_plan_until", None)  # Bridge accepts this only with a plan
+    return "dropped"
+
+
 def publish_daily_card(bridge, status, slot, card, force):
     """Bind this recommendation to the slot the agent observed before its Garmin read."""
     revision = (status.get("slot_revisions") or {}).get(slot)
@@ -1839,6 +1903,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             if not sessions:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
             card["plan"] = args.coach_plan.strip()
+        plan_fit = fit_plan_to_watch(slot, card)
         resp = publish_daily_card(bridge, status_data, slot, card, args.force)
         facts["bridge"] = {
             "action": "set_card",
@@ -1848,6 +1913,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             "ver": extract_ver(resp),
             "card_lang": card_lang,
             "card": card,
+            **({"plan_fit": plan_fit} if plan_fit else {}),
         }
         return facts
 
@@ -1941,6 +2007,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         payload["expires_at"] = deadline
         if args.night_action:
             payload["night_action"] = True
+    plan_fit = None if record_only else fit_plan_to_watch("day", payload)
     payload["activity_key"] = key_for_id(facts["activity"]["id"])
     resp = bridge.put_card("day", payload)
     if isinstance(resp, dict) and resp.get("duplicate") is True:
@@ -1962,6 +2029,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         "per_activity": per_activity,
         "card_lang": card_lang,
         "card": {k: v for k, v in payload.items() if k != "activity_key"},
+        **({"plan_fit": plan_fit} if plan_fit else {}),
     }
     return facts
 

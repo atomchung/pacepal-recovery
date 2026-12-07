@@ -475,7 +475,7 @@ def assert_card_valid(test, slot, card, now_ts=None):
         test.assertTrue(is_printable_text(notify["body"]))
         test.assertLessEqual(len(notify["body"]), max_len["notify_body"])
 
-    # Verify projected watch sync response stays within max_sync_response_bytes (768 UTF-8 bytes)
+    # Verify projected watch sync response stays within max_sync_response_bytes
     wire_card = {k: v for k, v in card.items() if k not in ("for_date", "show_in_min", "expires_in_min")}
     wire_card.setdefault("show_at", 1796083200)
     wire_card.setdefault("expires_at", 1796095800)
@@ -737,6 +737,58 @@ class CloudAndMetricsTest(unittest.TestCase):
             self.assertFalse(bridge.put_calls)
             self.assertEqual(bridge.checkin_calls[-1]["result"], "awaiting_sleep")
         self.assertEqual(len(bridge.checkin_calls), 2)
+
+    ZH_DETAIL = ("昨晚睡眠六小時，比平常少一小時，心率變異在正常範圍。今天保持輕鬆，下午可以散步三十分鐘，"
+                 "晚上早點上床，明天再看恢復情況決定是否加量。" * 2)[:120]
+    ZH_PLAN = ("今日另排：" + "輕鬆跑三十分鐘配速六分半，結束後伸展十分鐘並補充水分與蛋白質" * 3)[:72]
+
+    def zh_card(self, **fields):
+        return {"for_date": "2026-01-10", "state": "easy", "tone": "neutral", "headline": "恢復 100/100",
+                "sub": "目標負荷 120-240", "detail": self.ZH_DETAIL, "decay": "seen",
+                "show_at": 1796083200, "expires_at": 1796086800, **fields}
+
+    def test_a_long_chinese_plan_is_shortened_to_the_largest_size_bridge_accepts(self):
+        limit = load_limits()["max_sync_response_bytes"]
+        card = self.zh_card(plan=self.ZH_PLAN)
+        # Bridge's card validator measures this card at 869 bytes and rejects it.
+        self.assertEqual(brief.sync_response_bytes("morning", card), 869)
+        self.assertEqual(brief.fit_plan_to_watch("morning", card), "shortened")
+        self.assertEqual(card["plan"], self.ZH_PLAN[:57] + "…")
+        self.assertLessEqual(brief.sync_response_bytes("morning", card), limit)
+        longer = dict(card, plan=self.ZH_PLAN[:58] + "…")
+        self.assertGreater(brief.sync_response_bytes("morning", longer), limit)
+        # Cards that already fit, or have no plan, are left alone.
+        for unchanged in (self.zh_card(), self.zh_card(detail=self.ZH_DETAIL[:40], plan=self.ZH_PLAN),
+                          self.zh_card(headline="RECOVERY 80/100", detail="Keep today easy.", plan="Also planned: run")):
+            with self.subTest(card=unchanged.get("plan")):
+                before = dict(unchanged)
+                self.assertIsNone(brief.fit_plan_to_watch("morning", unchanged))
+                self.assertEqual(unchanged, before)
+
+    def test_a_plan_that_must_lose_more_than_half_is_dropped_with_its_time(self):
+        card = self.zh_card(state="payoff", tone="payoff", headline="練後回顧完成了今天的課表內容",
+                            sub="下一堂課前先補水並伸展十分鐘以上讓身體恢復", plan=self.ZH_PLAN,
+                            next_plan_until=1796090000, activity_end_at=1796080000, night_action=True)
+        self.assertEqual(brief.fit_plan_to_watch("day", card), "dropped")
+        self.assertNotIn("plan", card)
+        self.assertNotIn("next_plan_until", card)
+        self.assertLessEqual(brief.sync_response_bytes("day", card), load_limits()["max_sync_response_bytes"])
+
+    def test_morning_post_with_a_long_chinese_plan_publishes_the_shortened_plan(self):
+        session = {"date": "2026-01-10", "sport": "run", "intensity": "easy", "title": "輕鬆跑"}
+        plan_path = pathlib.Path(self.tmp.name) / "accepted.json"
+        plan_path.write_text(json.dumps({"version": 1, "sessions": [session]}))
+        bridge = FakeBridge()
+        bridge.watch_lang = "zht"
+        code, out = self.call("morning", "--post", "--coach-detail", self.ZH_DETAIL, "--coach-plan", self.ZH_PLAN,
+                              "--recovery-score", "100", "--target-load", "120", "240", "--plan", str(plan_path),
+                              "--tz", TZ, "--now", "2026-01-10T09:00", bridge=bridge)
+        self.assertEqual((code, out["bridge"]["action"], out["bridge"]["plan_fit"]), (0, "set_card", "shortened"))
+        posted = bridge.put_calls[-1][1]
+        self.assertEqual((posted["headline"], posted["sub"]), ("恢復 100/100", "目標負荷 120-240"))
+        self.assertTrue(posted["plan"].endswith("…"))
+        self.assertEqual(out["bridge"]["card"]["plan"], posted["plan"])
+        self.assertLessEqual(brief.sync_response_bytes("morning", posted), load_limits()["max_sync_response_bytes"])
 
     def test_bedtime_preview_and_final_use_the_same_time(self):
         bridge = FakeBridge()

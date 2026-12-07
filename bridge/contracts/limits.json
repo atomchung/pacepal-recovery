@@ -47,7 +47,7 @@
   },
   "max_card_ttl_seconds": 64800,
   "card_ttl_rule": "expires_at_from_now",
-  "max_sync_response_bytes": 768,
+  "max_sync_response_bytes": 829,
   "pairing": {
     "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
     "code_length": 8,
@@ -64,8 +64,9 @@
   "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
   "morning_wait": {
     "max_wakes_per_date": 12,
+    "max_refresh_wakes_per_day": 12,
     "refresh_wake_spacing_seconds": 300,
-    "raise_wake_spacing_seconds": 1800,
+    "raise_wake_spacing_seconds": 3600,
     "fetch_after_wake_seconds": 300,
     "max_rechecks": 4,
     "max_until_ahead_seconds": 64800

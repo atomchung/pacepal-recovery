@@ -109,7 +109,7 @@ def assert_card_matches_contract(tc: unittest.TestCase, card: dict):
         tc.assertTrue(coach.is_printable_watch_text(card["plan"]), f"invalid plan text: {card['plan']!r}")
     for key in ("headline", "sub", "detail"):
         tc.assertTrue(coach.is_printable_watch_text(card[key]), f"invalid {key}: {card[key]!r}")
-    # Worst-case wire sync envelope <= max_sync_response_bytes (768 UTF-8 bytes)
+    # Worst-case wire sync envelope <= max_sync_response_bytes
     wire_card = {
         "ver": 999999,
         "state": card["state"],
