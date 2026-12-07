@@ -346,8 +346,9 @@ class MorningWaitTest(unittest.TestCase):
                     code = brief.main(["morning", "--preview", "--tz", TZ, "--now", "2026-01-10T07:20"],
                                       garmin_factory=garmin)
                 preview = json.loads(out.getvalue())
-                self.assertEqual((code, preview["resting_hr_bpm"], preview["overnight_upload_pending"]), (0, None, True))
-                self.assertNotIn("heart_rate", {name for name, _ in garmin.calls})
+                self.assertEqual((code, preview["resting_hr"]["today"], preview["body_battery"]["now"],
+                                  preview["overnight_upload_pending"]), (0, None, None, True))
+                # --full stays a compatibility alias for the same full preview.
                 with contextlib.redirect_stdout(io.StringIO()) as full_out:
                     brief.main(["morning", "--preview", "--full", "--tz", TZ, "--now", "2026-01-10T07:20"],
                                garmin_factory=garmin)

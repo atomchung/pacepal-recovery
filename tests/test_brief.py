@@ -107,15 +107,18 @@ class BriefTest(unittest.TestCase):
         path.write_text("fake-key-for-tests\n", encoding="utf-8")
         return str(path)
 
-    def test_preview_is_on_demand_and_preserves_daily_delivery(self):
+    def test_preview_is_on_demand_with_full_baselines_and_preserves_daily_delivery(self):
         args = ("--tz", TZ, "--now", "2026-01-10T08:00")
         marker = pathlib.Path(self.tmp.name) / "sent.json"
         code, preview = self.call("morning", "--preview", *args)
         self.assertEqual(code, brief.EXIT_OK)
-        self.assertEqual(preview, {
-            "kind": "morning_preview", "status": "ready", "date": "2026-01-10", "timezone": TZ,
-            "sleep_minutes": 360, "hrv_ms": 70, "resting_hr_bpm": 50, "overnight_upload_pending": False,
-        })
+        self.assertEqual((preview["kind"], preview["status"], preview["date"], preview["timezone"]),
+                         ("morning", "ready", "2026-01-10", TZ))
+        self.assertEqual((preview["sleep"]["minutes"], preview["hrv"]["last_night"], preview["resting_hr"]["today"]),
+                         (360, 70, 50))
+        self.assertIn("balanced_low", preview["hrv"])
+        self.assertIn("personal_training_load", preview)
+        self.assertFalse(preview["overnight_upload_pending"])
         self.assertFalse(marker.exists())
         self.assertEqual(self.call("morning", *args)[0], brief.EXIT_OK)
         sent = marker.read_bytes()
@@ -130,15 +133,15 @@ class BriefTest(unittest.TestCase):
                 garmin = FullFakeGarmin(hrv=stale, nights=nights, rhr=rhr)
                 code, preview = self.call("morning", "--preview", "--tz", TZ, "--now", "2026-01-10T08:00",
                                           garmin=garmin)
-                self.assertEqual((code, preview["sleep_minutes"], preview["hrv_ms"], preview["resting_hr_bpm"]),
+                self.assertEqual((code, preview["sleep"]["minutes"], preview["hrv"]["last_night"], preview["resting_hr"]["today"]),
                                  (brief.EXIT_OK, sleep, None, rhr.get("restingHeartRate")))
                 message = brief.render_text(preview)
                 self.assertIn("昨晚 HRV：無可用紀錄", message)
                 self.assertNotIn("同步", message)
                 self.assertNotIn("None", message)
 
-    def test_preview_rejects_delivery_and_training_flags_before_contacting_services(self):
-        for flags in [("--post",), ("--hold",), ("--force",), ("--plan", "unused.json")]:
+    def test_preview_rejects_delivery_flags_before_contacting_services(self):
+        for flags in [("--post",), ("--hold",), ("--force",)]:
             with self.subTest(flags=flags):
                 code, result = self.call("morning", "--preview", "--tz", TZ, *flags)
                 self.assertEqual(code, brief.EXIT_CONFIG)
@@ -807,14 +810,35 @@ class CloudAndMetricsTest(unittest.TestCase):
         plan_path = pathlib.Path(self.tmp.name) / "accepted.json"
         plan_path.write_text(json.dumps({"version": 1, "sessions": [session]}))
         args = ("--tz", TZ, "--now", "2026-01-10T09:00", "--plan", str(plan_path))
-        code, preview = self.call("morning", "--preview", "--full", *args, garmin=FullFakeGarmin())
+        code, preview = self.call("morning", "--preview", *args, garmin=FullFakeGarmin())
+        code_alias, preview_alias = self.call("morning", "--preview", "--full", *args, garmin=FullFakeGarmin())
         pending_code, pending = self.call("morning", "--post", *args, garmin=FullFakeGarmin(), bridge=FakeBridge())
-        self.assertEqual((code, pending_code), (0, 0))
+        self.assertEqual((code, code_alias, pending_code), (0, 0, 0))
+        self.assertEqual(preview, preview_alias)
         for key in ("coverage", "personal_training_load", "hrv", "planned_sessions"):
             self.assertEqual(preview[key], pending[key])
         self.assertEqual(preview["planned_sessions"][0]["title"], "Easy run")
         self.assertNotIn("bridge", preview)
         self.assertEqual(self.call("morning", *args, garmin=FullFakeGarmin())[0], 0)
+
+    def test_morning_post_maps_dynamic_state_tone_decay_and_overrides(self):
+        cases = [
+            (["--recovery-score", "82", "--target-load", "120", "180"], "push", "good", "seen", "RECOVERY 82/100", "Target load 120-180"),
+            (["--recovery-score", "54"], "easy", "easy", "seen", "RECOVERY 54/100", "Keep today easy."),
+            (["--recovery-score", "28"], "rest", "alert", "window", "RECOVERY 28/100", "Keep today easy."),
+            (["--recovery-score", "80", "--state", "easy", "--headline", "legs sore", "--sub", "Take it light"], "easy", "easy", "seen", "LEGS SORE", "Take it light"),
+            (["--state", "rest", "--lang", "zht"], "rest", "alert", "window", "今天先休息", "Keep today easy."),
+        ]
+        for extra, exp_state, exp_tone, exp_decay, exp_head, exp_sub in cases:
+            with self.subTest(extra=extra):
+                bridge = FakeBridge()
+                code, out = self.call("morning", "--post", "--coach-detail", "Keep today easy.", *extra,
+                                      "--tz", TZ, "--now", "2026-01-10T09:00", garmin=FullFakeGarmin(), bridge=bridge)
+                self.assertEqual(code, brief.EXIT_OK)
+                slot, card = bridge.put_calls[0]
+                self.assertEqual((slot, card["state"], card["tone"], card["decay"], card["headline"], card["sub"]),
+                                 ("morning", exp_state, exp_tone, exp_decay, exp_head, exp_sub))
+                assert_card_valid(self, slot, card)
 
     def test_missing_tonight_need_cannot_reuse_last_nights_target(self):
         nights = [night("2026-01-10", 440, need=450)]
@@ -946,23 +970,40 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertTrue(out["paired"])
         self.assertEqual(out["last_sync_at"], 1796083200)
         self.assertEqual(out["test_card_ver"], 2)
-        self.assertEqual(out["test_card_expires_in_min"], 40)
+        self.assertEqual(out["test_card_expires_in_min"], 50)
         self.assertEqual(out["expected_watch_sync_within_min"], 30)
         self.assertIn("watch_delivery_note", out)
         self.assertIn("30", out["watch_delivery_note"])
+        self.assertIn("5 minutes", out["watch_delivery_note"])
         self.assertIn("bridge_status", out)
         slot, card = bridge.put_calls[0]
         self.assertEqual((slot, card["headline"], card["state"], card["tone"], card["expires_in_min"]),
-                         ("day", "SETUP OK", "payoff", "good", 40))
+                         ("day", "SETUP OK", "payoff", "good", 50))
         assert_card_valid(self, slot, card)
 
-        # Freshly paired watch (last_sync_at is None) expects first sync within 5 minutes
+        # Freshly paired watch (last_sync_at is None) expects first sync within 5 minutes and 40m TTL
         bridge_fresh = FakeBridge(paired=True, last_sync_at=None)
         code2, out2 = self.call("check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00",
                                 garmin_factory=None, bridge=bridge_fresh)
         self.assertEqual(code2, brief.EXIT_OK)
         self.assertEqual(out2["expected_watch_sync_within_min"], 5)
+        self.assertEqual(out2["test_card_expires_in_min"], 40)
         self.assertIn("5", out2["watch_delivery_note"])
+
+        # 00:45 is still daytime sync (30m); 02:30 is quiet window (120m) with extended 140m test card TTL
+        bridge_late = FakeBridge(paired=True, last_sync_at=1796083200)
+        code_late, out_late = self.call("check", "--bridge", "--lang", "zht", "--tz", TZ, "--now", "2026-12-01T00:45",
+                                        garmin_factory=None, bridge=bridge_late)
+        self.assertEqual((code_late, out_late["expected_watch_sync_within_min"], out_late["test_card_expires_in_min"]),
+                         (brief.EXIT_OK, 30, 50))
+        self.assertIn("助理已連上", bridge_late.put_calls[0][1]["detail"])
+        self.assertNotIn("代理", bridge_late.put_calls[0][1]["detail"])
+
+        bridge_quiet = FakeBridge(paired=True, last_sync_at=1796083200)
+        code_quiet, out_quiet = self.call("check", "--bridge", "--tz", TZ, "--now", "2026-12-01T02:30",
+                                          garmin_factory=None, bridge=bridge_quiet)
+        self.assertEqual((code_quiet, out_quiet["expected_watch_sync_within_min"], out_quiet["test_card_expires_in_min"]),
+                         (brief.EXIT_OK, 120, 140))
 
     def test_first_card_requires_pairing_and_version_receipts(self):
         os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
@@ -1433,6 +1474,7 @@ class BridgeHttpTest(unittest.TestCase):
     def test_pair_command_claims_token_saves_0600_and_never_prints_secret(self):
         secret_token = "fixture-token"
         claimed_codes = []
+        put_paths = []
 
         class PairHandler(http.server.BaseHTTPRequestHandler):
             def log_message(self, fmt, *args):
@@ -1469,6 +1511,7 @@ class BridgeHttpTest(unittest.TestCase):
 
             def do_PUT(self):
                 if self.headers.get("Authorization") == f"Bearer {secret_token}":
+                    put_paths.append(self.path)
                     self._send(200, {"ver": 1})
                     return
                 self._send(401, {"error": "unauthorized"})
@@ -1483,12 +1526,19 @@ class BridgeHttpTest(unittest.TestCase):
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                code = brief.main(["pair", "--code", "AP3H MEXQ", "--bridge-url", bridge_url, "--token-file", str(token_file)])
+                code = brief.main(["pair", "--code", "AP3H MEXQ", "--bridge-url", bridge_url,
+                                   "--token-file", str(token_file), "--tz", TZ, "--now", "2026-12-01T09:00"])
             raw_out = buf.getvalue()
             self.assertEqual(code, brief.EXIT_OK)
             self.assertNotIn(secret_token, raw_out, "pair command must never print the raw token")
             parsed = json.loads(raw_out)
             self.assertEqual(parsed["status"], "paired")
+            # Pairing writes the first (setup) card itself, so no pairing stops at a status read.
+            self.assertEqual((parsed["setup_card"], parsed["test_card_ver"], parsed["card_lang"]), ("sent", 1, "zht"))
+            self.assertEqual(parsed["test_card_headline"], "連線成功")
+            self.assertIn("Agent Mode off and back on", parsed["next_step"])
+            self.assertNotIn("bridge_status", parsed)
+            self.assertEqual(len(put_paths), 1)
             self.assertEqual(claimed_codes, ["AP3HMEXQ"])
             self.assertEqual(token_file.read_text(encoding="utf-8").strip(), secret_token)
             self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
@@ -1506,6 +1556,24 @@ class BridgeHttpTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+    def test_pair_keeps_claimed_token_when_setup_card_fails(self):
+        token_file = pathlib.Path(self.tmp.name) / "wrist-bridge-token"
+
+        class Opener:
+            def __call__(self, req, timeout=None):
+                return contextlib.closing(io.BytesIO(json.dumps({"token": "fixture-token"}).encode()))
+
+        class DownBridge:
+            def status(self):
+                raise brief.Outcome(brief.EXIT_NETWORK, "error", "Wrist Bridge unreachable")
+
+        args = brief.parse_args(["pair", "--code", "AP3HMEXQ", "--bridge-url", "https://bridge.test",
+                                 "--token-file", str(token_file)])
+        with _unset("GARMIN_BRIEF_TZ"):
+            out = brief.run(args, bridge_factory=DownBridge, opener=Opener())
+        self.assertEqual((out["status"], out["setup_card"]), ("paired", "failed"))
+        self.assertIn("check --bridge", out["next_step"])
+        self.assertEqual(token_file.read_text(encoding="utf-8").strip(), "fixture-token")
 
 
 

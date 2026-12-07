@@ -1500,14 +1500,14 @@ def build_activity_card(facts, *, lang="en"):
     }
 
 
-def build_check_test_card(for_date, *, lang="en"):
+def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
     lang = coach.normalize_lang(lang)
     if lang == "zht":
         headline, sub = "連線成功", "Bridge 已連接"
-        detail = "代理已連上 Wrist Bridge，之後恢復卡片會自動同步到手錶。"
+        detail = "助理已連上 Wrist Bridge，之後恢復卡片會自動同步到手錶。"
     elif lang == "zhs":
         headline, sub = "连接成功", "Bridge 已连接"
-        detail = "代理已连上 Wrist Bridge，之后恢复卡片会自动同步到手表。"
+        detail = "助理已连上 Wrist Bridge，之后恢复卡片会自动同步到手表。"
     else:
         headline, sub = "SETUP OK", "Bridge connected"
         detail = "Your agent reached Wrist Bridge. Watch cards will update automatically."
@@ -1520,7 +1520,7 @@ def build_check_test_card(for_date, *, lang="en"):
         "detail": ascii_clean(detail, MAX_DETAIL),
         "decay": "seen",
         "show_in_min": 0,
-        "expires_in_min": 40,
+        "expires_in_min": min(max(40, int(expires_in_min)), MAX_CARD_TTL_SECONDS // 60),
     }
 
 
@@ -1529,9 +1529,39 @@ def expected_watch_sync_within_min(now_local, last_sync_at):
     if last_sync_at is None:
         return 5
     minute_of_day = now_local.hour * 60 + now_local.minute
-    if 30 <= minute_of_day < 360:  # 00:30-06:00 quiet sync window
+    if 120 <= minute_of_day < 360:  # 02:00-06:00 quiet sync window
         return 120
     return 30
+
+
+def resolve_morning_card_style(state_arg, recovery_score):
+    """Select watch card state, tone, and decay from explicit state or recovery score."""
+    if state_arg == "push":
+        return "push", "good", "seen"
+    if state_arg == "rest":
+        return "rest", "alert", "window"
+    if state_arg == "easy":
+        return "easy", "easy", "seen"
+    if recovery_score is not None:
+        if recovery_score >= 67:
+            return "push", "good", "seen"
+        if recovery_score <= 33:
+            return "rest", "alert", "window"
+        return "easy", "easy", "seen"
+    return "easy", "neutral", "seen"
+
+
+def default_morning_headline(state, card_lang, recovery_score):
+    """Build a concise morning headline matching watch language and recovery direction."""
+    if recovery_score is not None:
+        label = {"en": "RECOVERY", "zht": "恢復", "zhs": "恢复"}[card_lang]
+        return f"{label} {recovery_score}/100"
+    defaults = {
+        "push": {"en": "GOOD TO PUSH", "zht": "今天可推進", "zhs": "今天可推进"},
+        "rest": {"en": "REST TODAY", "zht": "今天先休息", "zhs": "今天先休息"},
+        "easy": {"en": "TODAY", "zht": "今日", "zhs": "今日"},
+    }
+    return defaults.get(state, defaults["easy"])[card_lang]
 
 
 # ---------- text rendering for schedulers without a model ----------
@@ -1626,6 +1656,10 @@ def parse_args(argv):
     for name in ("morning", "activity"):
         sub.choices[name].add_argument("--withdraw", action="store_true", help="withdraw this date's slot")
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation, up to 120 printable BMP characters")
+    sub.choices["morning"].add_argument("--state", choices=("push", "easy", "rest"),
+                                        help="watch card pose and tone override (defaults from --recovery-score when provided)")
+    sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
+    sub.choices["morning"].add_argument("--sub", help="optional watch card subtitle override, up to 26 printable BMP characters")
     sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
     sub.choices["morning"].add_argument("--target-load", type=int, nargs=2, metavar=("LOW", "HIGH"),
                                         help="agent-selected training load range in Garmin activity load units")
@@ -1633,8 +1667,8 @@ def parse_args(argv):
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-plan", help="confirm the remaining session at its accepted time with this reviewed title (omit if cancelled or uncertain)")
     activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
-    sub.choices["morning"].add_argument("--preview", action="store_true", help="show available Garmin readings in chat without marking or posting a daily brief")
-    sub.choices["morning"].add_argument("--full", action="store_true", help="include personal recovery and activity baselines in a read-only morning preview")
+    sub.choices["morning"].add_argument("--preview", action="store_true", help="show personal recovery baselines and available Garmin readings in chat without marking or posting a daily brief")
+    sub.choices["morning"].add_argument("--full", action="store_true", help="compatibility alias; morning --preview already includes full personal baselines")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
     sub.choices["morning"].add_argument("--cutoff", default="11:00", help="legacy local cutoff, accepted for compatibility; partial readings are available at any time")
     sub.choices["bedtime"].add_argument("--preview", action="store_true", help="read tonight's estimated schedule without publishing or marking it sent")
@@ -1658,6 +1692,9 @@ def parse_args(argv):
     pair_cmd.add_argument("--code", required=True, help="8-character pairing code shown on PacePal")
     pair_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
     pair_cmd.add_argument("--token-file", help=f"where to save the claimed token (mode 600; default {DEFAULT_BRIDGE_TOKEN_FILE})")
+    pair_cmd.add_argument("--tz", help="IANA timezone of the user for the setup card's sync estimate (or GARMIN_BRIEF_TZ; default UTC)")
+    pair_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    pair_cmd.add_argument("--lang", help="setup card language override: en, zht, zhs (default: follow watch_lang)")
 
     coach_cmd = sub.add_parser("coach")
     coach_sub = coach_cmd.add_subparsers(dest="coach_command", required=True)
@@ -1885,20 +1922,27 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             )
             facts["bridge"] = {"action": "none", "slot": slot}
             return facts
-        card = {"for_date": target_date, "state": "easy", "tone": "neutral",
-                "headline": "TODAY" if card_lang == "en" else "今日",
-                "sub": ascii_clean(args.coach_detail, MAX_SUB),
-                "detail": args.coach_detail.strip(), "decay": "seen", "show_at": int(now.timestamp()),
+        state, tone, decay = resolve_morning_card_style(args.state, args.recovery_score)
+        headline = (
+            ascii_clean(args.headline.strip(), MAX_HEADLINE, uppercase=True)
+            if args.headline is not None
+            else default_morning_headline(state, card_lang, args.recovery_score)
+        )
+        if args.sub is not None:
+            sub_text = args.sub.strip()
+        elif args.target_load is not None:
+            label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
+            low, high = args.target_load
+            sub_text = f"{label} {low}-{high}"
+        else:
+            sub_text = ascii_clean(args.coach_detail, MAX_SUB)
+        card = {"for_date": target_date, "state": state, "tone": tone,
+                "headline": headline,
+                "sub": sub_text,
+                "detail": args.coach_detail.strip(), "decay": decay, "show_at": int(now.timestamp()),
                 "expires_at": min(int(dt.datetime.combine(now.date() + dt.timedelta(days=1),
                                                            dt.time(), tzinfo=tz).timestamp()),
                                   int(now.timestamp()) + MAX_CARD_TTL_SECONDS)}
-        if args.recovery_score is not None:
-            label = {"en": "RECOVERY", "zht": "恢復", "zhs": "恢复"}[card_lang]
-            card["headline"] = f"{label} {args.recovery_score}/100"
-        if args.target_load is not None:
-            label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
-            low, high = args.target_load
-            card["sub"] = f"{label} {low}-{high}"
         if args.coach_plan:
             if not sessions:
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
@@ -2368,6 +2412,55 @@ def configure_wake(args, bridge_factory):
     return output
 
 
+def send_setup_card(bridge, now, args):
+    """Write the SETUP OK test card so a new pairing shows its first card on the next watch sync."""
+    status_data = paired_watch_status(bridge)
+    today_str = now.date().isoformat()
+    day_already_done, _ = bridge_slot_done(status_data, "day", today_str)
+    last_sync_at = status_data.get("last_sync_at")
+    wait_min = expected_watch_sync_within_min(now, last_sync_at)
+    card_lang = resolve_card_lang(args, status_data)
+    test_card = build_check_test_card(today_str, lang=card_lang, expires_in_min=max(40, wait_min + 20))
+    version = extract_ver(bridge.put_card("day", test_card))
+    if type(version) is not int or version < 1:
+        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not return a valid setup card version")
+    # Avoid poisoning today's `day` check-in with result="card" from the setup test card,
+    # so a real post-workout `activity --post` later today is never skipped.
+    if not day_already_done:
+        bridge.check_in("day", today_str, "not_synced", "setup test card")
+    expires_min = test_card["expires_in_min"]
+    return {
+        "bridge_status": status_data,
+        "paired": True,
+        "last_sync_at": last_sync_at,
+        "watch_lang": status_data.get("watch_lang"),
+        "card_lang": card_lang,
+        "test_card_ver": version,
+        "test_card_headline": test_card["headline"],
+        "test_card_expires_in_min": expires_min,
+        "expected_watch_sync_within_min": wait_min,
+        "watch_delivery_note": (
+            f"{test_card['headline']} card expires in {expires_min} minutes; "
+            f"expect the watch to fetch it within {wait_min} minutes "
+            f"(or hold the center of the watch face to trigger a sync within 5 minutes)."
+        ),
+    }
+
+
+PAIR_NEXT_STEP = (
+    "Ask the user to hold the center of the PacePal face and confirm it shows the setup card ({headline}). "
+    "If the face still shows the pairing code or no card after that sync, the watch did not receive its "
+    "credential: have the user turn Agent Mode off and back on in PacePal Settings and run pair with the new code."
+)
+
+
+def pair_timezone(args):
+    """Pairing must not fail for a missing timezone; fall back to UTC for the setup card's sync estimate."""
+    if (getattr(args, "tz", None) or os.environ.get("GARMIN_BRIEF_TZ") or "").strip():
+        return timezone(args)
+    return dt.timezone.utc
+
+
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     if args.command == "services":
         try:
@@ -2393,13 +2486,28 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         url = bridge_url_only(args)
         token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen)
         saved_path = write_private_text(bridge_token_file(args), token)
-        return {
+        result = {
             "kind": "pair",
             "status": "paired",
             "bridge_url": url,
             "token_file": str(saved_path),
-            "watch_sync_note": "Keep the phone connected until the next watch sync, then verify receipt of the setup card.",
         }
+        # The pairing is already claimed and saved; a failed setup card must not hide that.
+        try:
+            tz = pair_timezone(args)
+            bridge = bridge_factory() if bridge_factory is not None else BridgeClient(url, token)
+            setup = send_setup_card(bridge, parse_now(getattr(args, "now", None), tz), args)
+        except Outcome as err:
+            result.update({
+                "setup_card": "failed",
+                "setup_card_error": err.reason,
+                "next_step": "Run `python3 scripts/brief.py check --bridge` to send the setup card before any other step.",
+            })
+            return result
+        setup.pop("bridge_status", None)
+        result.update({"setup_card": "sent", **setup,
+                       "next_step": PAIR_NEXT_STEP.format(headline=setup["test_card_headline"])})
+        return result
     if args.command == "coach":
         return run_coach(args, garmin_factory=garmin_factory)
     if args.command == "journal":
@@ -2440,36 +2548,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         if token:
             result["key_verified"] = True
         if args.bridge:
-            bridge = make_bridge(args, bridge_factory)
-            status_data = paired_watch_status(bridge)
-            today_str = now.date().isoformat()
-            day_already_done, _ = bridge_slot_done(status_data, "day", today_str)
-            card_lang = resolve_card_lang(args, status_data)
-            test_card = build_check_test_card(today_str, lang=card_lang)
-            version = extract_ver(bridge.put_card("day", test_card))
-            if type(version) is not int or version < 1:
-                raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not return a valid setup card version")
-            # Avoid poisoning today's `day` check-in with result="card" from the setup test card,
-            # so a real post-workout `activity --post` later today is never skipped.
-            if not day_already_done:
-                bridge.check_in("day", today_str, "not_synced", "setup test card")
-            last_sync_at = status_data.get("last_sync_at")
-            wait_min = expected_watch_sync_within_min(now, last_sync_at)
-            expires_min = test_card["expires_in_min"]
-            result.update({
-                "bridge_status": status_data,
-                "paired": True,
-                "last_sync_at": last_sync_at,
-                "watch_lang": status_data.get("watch_lang"),
-                "card_lang": card_lang,
-                "test_card_ver": version,
-                "test_card_expires_in_min": expires_min,
-                "expected_watch_sync_within_min": wait_min,
-                "watch_delivery_note": (
-                    f"{test_card['headline']} card expires in {expires_min} minutes; "
-                    f"expect the watch to fetch it within {wait_min} minutes."
-                ),
-            })
+            result.update(send_setup_card(make_bridge(args, bridge_factory), now, args))
         return result
 
     if getattr(args, "withdraw", False):
@@ -2483,10 +2562,13 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             raise Outcome(EXIT_CONFIG, "error", "--recovery-score must be between 0 and 100")
         if args.target_load is not None and not 0 <= args.target_load[0] <= args.target_load[1] <= 9999:
             raise Outcome(EXIT_CONFIG, "error", "--target-load requires an ordered range from 0 to 9999")
-        if (args.recovery_score is not None or args.target_load is not None) and not args.coach_detail:
-            raise Outcome(EXIT_CONFIG, "error", "publish score and target alongside the agent's final --coach-detail")
+        if (args.recovery_score is not None or args.target_load is not None
+                or args.state is not None or args.headline is not None or args.sub is not None) and not args.coach_detail:
+            raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and target alongside the agent's final --coach-detail")
         for name, text, limit in (("--coach-detail", args.coach_detail, MAX_DETAIL),
-                                  ("--coach-plan", args.coach_plan, MAX_PLAN)):
+                                  ("--coach-plan", args.coach_plan, MAX_PLAN),
+                                  ("--headline", args.headline, MAX_HEADLINE),
+                                  ("--sub", args.sub, MAX_SUB)):
             if text is not None and (not text.strip() or len(text.strip()) > limit
                                      or not coach.is_printable_watch_text(text)):
                 raise Outcome(EXIT_CONFIG, "error", f"{name} requires 1–{limit} printable BMP characters")
@@ -2519,14 +2601,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     if args.command == "morning" and args.preview:
         if args.post or args.hold or args.force:
             raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold or --force")
-        if args.plan and not args.full:
-            raise Outcome(EXIT_CONFIG, "error", "morning --preview with --plan requires --full")
         garmin = make_garmin(args, garmin_factory)
-        if args.full:
-            facts = morning(garmin, tz, now, {}, force=True)
-            facts["planned_sessions"] = coach.find_today_sessions(load_optional_plan(args), facts["date"])
-            return facts
-        return morning_preview(garmin, tz, now)
+        facts = morning(garmin, tz, now, {}, force=True)
+        facts["planned_sessions"] = coach.find_today_sessions(load_optional_plan(args), facts["date"])
+        return facts
     if args.command == "bedtime" and args.preview:
         if args.post or args.force:
             raise Outcome(EXIT_CONFIG, "error", "bedtime preview cannot publish or replace a card")
