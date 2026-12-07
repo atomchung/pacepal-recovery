@@ -1,11 +1,23 @@
 # Check the morning card when Wrist Bridge asks
 
-Use the configured PacePal checkout, timezone, private context, Garmin credentials, and Wrist Bridge pairing. Start here on a `morning_awaiting_sleep` webhook event. Bridge sends it while today has no morning card: on the user's first wrist raise of the morning, on a long-press refresh, or at a recheck time that the previous run reported. The event carries no health data and does not prove that last night's sleep reached Garmin. For a Git-backed routine, update the release checkout as described in SKILL.md before opening this workflow.
+Use the configured PacePal checkout, timezone, private context, Garmin credentials, and Wrist Bridge pairing. Start here on a `morning_awaiting_sleep` webhook event. Bridge sends it while today has no morning card: on the user's first wrist raise of the morning, on a long-press refresh, at a recheck time that the previous run reported, and once more at local 18:00 when the wait ends. The 18:00 wake is outside Bridge's daily wake cap. The event carries no health data and does not prove that last night's sleep reached Garmin. For a Git-backed routine, update the release checkout as described in SKILL.md before opening this workflow.
 
 Run `python3 scripts/brief.py morning --post` with the options of the user's morning job, such as `--plan`.
 
 - Exit 10 with `awaiting_sleep`: last night's sleep is not in Garmin yet. `brief.py` already told Wrist Bridge when to check again. End the run quietly.
-- Exit 11 or `status=published`: today's morning card exists, the day is on hold, or the wait ended at local 18:00 (`sleep_missing`). End the run quietly.
-- `awaiting_agent`: no morning card exists yet and the evidence is ready. Follow the morning publishing sequence in SKILL.md, including **Morning card waits for sleep** for `today_activities`. Confirm `bridge.action=set_card` and the version.
+- `awaiting_agent`: no morning card exists yet and the evidence is ready. Follow the morning publishing sequence in SKILL.md, including **Morning card waits for sleep** for `today_activities`. Confirm `bridge.action=set_card` and the version, then continue with **Bedtime card** below.
+- `status=published`: today's morning card already exists. Continue with **Bedtime card** below.
+- Exit 11 with `sleep_missing`: the wait ended at local 18:00 without last night's sleep, so there is no morning card today. The 18:00 wake normally ends this way. Continue with **Bedtime card** below.
+- Any other exit 11, such as `already_sent` on a completed or held day: end the run quietly.
+
+## Bedtime card
+
+A host bedtime job that runs while a usual wearer's sleep is missing, before local 18:00, exits 10. This step publishes that bedtime card once the sleep arrives or the wait ends. Skip it unless you can confirm that the user has an enabled watch bedtime job (see **Check enabled services** in SKILL.md).
+
+Run `python3 scripts/brief.py bedtime --post` with the options of that job, such as `--wake`, `--buffer` and `--lead`, and without `--force`. After `sleep_missing`, `brief.py` sizes tonight from the usual sleep need and wake time and reports `sleep_basis: "usual"`; the card carries no note about it.
+
+- `bridge.action=set_card` with a positive version: the bedtime card is published. End the run quietly.
+- Exit 10, or exit 11 such as `already_sent`: end the run quietly.
+- Any other exit: follow the exit-code table in SKILL.md.
 
 A webhook run does not notify the user. Keep the result off chat unless the user is already in the conversation.

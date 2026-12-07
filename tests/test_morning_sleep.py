@@ -161,6 +161,13 @@ class WaitBridge(fixtures.FakeBridge):
             wait["wakes_used"] += 1
         return bool(due)
 
+    def cutoff_wake(self, now_ts):
+        """The last morning wake, at `until` and outside the daily cap; the wait record ends with it."""
+        if not self.wait or not self.wait.get("until") or now_ts < self.wait["until"]:
+            return False
+        self.wait = None
+        return True
+
 
 class MorningWaitTest(unittest.TestCase):
     def setUp(self):
@@ -402,11 +409,13 @@ class MorningWaitTest(unittest.TestCase):
 
     # --- whole mornings ------------------------------------------------------------------
 
-    def simulate(self, *, sleep_at, webhook, schedule=("07:20",)):
-        """Run one synthetic day minute by minute. With a webhook, the first wrist raise at 06:50 and
-        each passed recheck time wake the assistant (at most 8 wakes); the host also runs its schedule."""
+    def simulate(self, *, sleep_at, webhook, schedule=("07:20",), bedtime_job=None):
+        """Run one synthetic day minute by minute. With a webhook, the first wrist raise at 06:50, each
+        passed recheck time (at most 8 wakes) and the 18:00 cutoff wake the assistant; the host also runs
+        its morning schedule. With `bedtime_job`, the host runs bedtime at that time, and each morning run
+        that finds the card or ends with sleep_missing runs bedtime, as the morning sleep workflow says."""
         bridge, garmin = WaitBridge(), WaitGarmin(sleep_at=sleep_at)
-        runs, start = [], dt.datetime(2026, 1, 10, 5, 0, tzinfo=ZoneInfo(TZ))
+        runs, bedtime, start = [], [], dt.datetime(2026, 1, 10, 5, 0, tzinfo=ZoneInfo(TZ))
         for minute in range(0, 14 * 60):
             clock = (start + dt.timedelta(minutes=minute)).strftime("%H:%M")
             now_ts = ts(clock)
@@ -415,13 +424,22 @@ class MorningWaitTest(unittest.TestCase):
                 bridge.morning_raise(now_ts, "2026-01-10")
                 woken = True
             elif webhook:
-                woken = bridge.due_recheck(now_ts)
+                woken = bridge.due_recheck(now_ts) or bridge.cutoff_wake(now_ts)
             if woken or clock in schedule:
-                runs.append((clock, self.host_run(bridge, garmin, clock)[1]["status"]))
-        return bridge, runs
+                status = self.host_run(bridge, garmin, clock)[1]["status"]
+                runs.append((clock, status))
+                if bedtime_job and status in ("ready", "published", "sleep_missing"):
+                    bedtime.append((clock, *self.bedtime_job(bridge, garmin, clock)))
+            if clock == bedtime_job:
+                bedtime.append((clock, *self.bedtime_job(bridge, garmin, clock)))
+        return bridge, runs, bedtime
+
+    def bedtime_job(self, bridge, garmin, clock):
+        code, out = self.run_bedtime(bridge, garmin, clock, "--wake", "06:30", "--lead", "45")
+        return out["status"], out.get("sleep_basis")
 
     def test_webhook_host_publishes_soon_after_sleep_arrives(self):
-        bridge, runs = self.simulate(sleep_at="08:30", webhook=True)
+        bridge, runs, _ = self.simulate(sleep_at="08:30", webhook=True)
         published = [clock for clock, status in runs if status == "ready"]
         self.assertEqual(len(bridge.put_calls), 1)
         self.assertEqual(len(published), 1)
@@ -432,18 +450,23 @@ class MorningWaitTest(unittest.TestCase):
     def test_sleep_that_never_arrives_gives_no_card_and_bounded_wakes(self):
         for webhook in (True, False):
             with self.subTest(webhook=webhook):
-                bridge, runs = self.simulate(sleep_at=None, webhook=webhook, schedule=("07:20", "18:15"))
+                bridge, runs, _ = self.simulate(sleep_at=None, webhook=webhook, schedule=("07:20", "18:15"))
                 self.assertEqual(bridge.put_calls, [])
                 self.assertTrue(all(status == "awaiting_sleep" for clock, status in runs if clock < "18:00"))
-                self.assertEqual(runs[-1], ("18:15", "sleep_missing"))
+                ended = [run for run in runs if run[0] >= "18:00"]
                 if webhook:
-                    self.assertLessEqual(len(runs) - 2, 8)
-                    self.assertGreater(len(runs), 4)  # checks continue past the usual-wake window
+                    self.assertEqual(ended, [("18:00", "sleep_missing"), ("18:15", "already_sent")])
+                    wakes = len(runs) - 3  # without the two scheduled runs and the cutoff wake
+                    self.assertLessEqual(wakes, 8)
+                    self.assertGreater(wakes, 3)  # checks continue past the usual-wake window
+                    self.assertIsNone(bridge.wait)
+                else:
+                    self.assertEqual(ended, [("18:15", "sleep_missing")])
 
     def test_schedule_only_host_publishes_on_its_first_run_after_sleep(self):
-        bridge, runs = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20", "09:30"))
+        bridge, runs, _ = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20", "09:30"))
         self.assertEqual(runs, [("07:20", "awaiting_sleep"), ("09:30", "ready")])
-        bridge, runs = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20",))
+        bridge, runs, _ = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20",))
         self.assertEqual((runs, bridge.put_calls), ([("07:20", "awaiting_sleep")], []))
 
     # --- bedtime does not wait on the morning ---------------------------------------------------
@@ -483,6 +506,27 @@ class MorningWaitTest(unittest.TestCase):
     def test_bedtime_with_todays_sleep_keeps_last_nights_need(self):
         code, out = self.run_bedtime(WaitBridge(), WaitGarmin(sleep_at="00:00"), "16:00", "--wake", "07:30")
         self.assertEqual((code, out["sleep_basis"], out["need_minutes"]), (0, "last_night", 460))
+
+    def test_morning_runs_publish_the_bedtime_card_an_early_bedtime_job_could_not(self):
+        # The host's bedtime job runs at 07:30, before last night's sleep, and exits 10 without a card.
+        bridge, runs, bedtime = self.simulate(sleep_at="08:30", webhook=True, bedtime_job="07:30")
+        published = next(clock for clock, status in runs if status == "ready")
+        self.assertEqual(bedtime, [("07:30", "later", None), (published, "due", "last_night")])
+        # The bedtime job's own options stay: wake 06:30, need 460 + 30 min buffer, 45 min lead.
+        card = bridge.cards["bedtime"]
+        self.assertEqual((card["for_date"], card["show_at"]), ("2026-01-10", ts("21:35")))
+        self.assertIn("for 06:30 wake", card["detail"])
+        # Sleep never arrives: the 18:00 wake ends the morning and sizes tonight from the usual values.
+        bridge, runs, bedtime = self.simulate(sleep_at=None, webhook=True, bedtime_job="07:30")
+        self.assertIn(("18:00", "sleep_missing"), runs)
+        self.assertEqual(bedtime, [("07:30", "later", None), ("18:00", "due", "usual")])
+        card = bridge.cards["bedtime"]
+        self.assertEqual((bridge.cards["morning"], card["for_date"], card["show_at"]), (None, "2026-01-10", ts("21:45")))
+        # A bedtime job that already published leaves the morning runs nothing to do.
+        bridge, runs, bedtime = self.simulate(sleep_at="05:30", webhook=True, bedtime_job="06:00")
+        self.assertEqual(bedtime, [("06:00", "due", "last_night"), ("06:50", "already_sent", None),
+                                   ("07:20", "already_sent", None)])
+        self.assertEqual(len([slot for slot, card in bridge.put_calls if slot == "bedtime"]), 1)
 
     def test_bedtime_without_a_recorded_night_in_14_days_waits(self):
         for garmin in (WaitGarmin(prior=0), WaitGarmin(history=False)):
