@@ -1,10 +1,11 @@
-"""Morning card published before last night's sleep arrived: wait until local 12:00 and
-update the card once. Synthetic Garmin data and an in-memory Bridge; no network."""
+"""Morning card waits for last night's sleep: a usual wearer gets no card until sleep reaches Garmin,
+at the latest local 18:00. Synthetic Garmin data and an in-memory Bridge; no network."""
 import contextlib
 import datetime as dt
 import io
 import json
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,83 +15,158 @@ import test_brief as fixtures
 
 brief = fixtures.brief
 TZ = fixtures.TZ
-LOCAL = ZoneInfo(TZ)
-DAY = "2026-01-10"
-NOON = int(dt.datetime(2026, 1, 10, 12, tzinfo=LOCAL).timestamp())
-ADVICE = "RHR 50, near usual. Keep today easy, 40min."
-UPDATED = "Sleep 6h, 1h short. Keep today easy, 30min."
+DAY = dt.date(2026, 1, 10)
+ADVICE = "Sleep 6h, 1h short. Keep today easy, 30min."
 CAUSE_WORDS = ("not synced", "didn't sync", "未同步", "沒同步", "没同步", "沒有同步")
+LAGS = (20, 30, 40, 50, 60, 90, 120)  # p50 50, p75 75, p90 102 minutes after sleep end
 
 
-def at(clock):
-    return f"{DAY}T{clock}"
+def ts(clock, day=DAY, tz=TZ):
+    """Unix seconds for a local wall-clock time."""
+    return int(dt.datetime.combine(day, dt.time.fromisoformat(clock), tzinfo=ZoneInfo(tz)).timestamp())
 
 
-class MarkBridge(fixtures.FakeBridge):
-    """In-memory Bridge with slot revisions and the awaiting-sleep mark, like the Wrist Bridge."""
+class WaitGarmin:
+    """Synthetic Garmin account. Last night's sleep appears at `sleep_at` (local HH:MM, or never).
 
-    def __init__(self, *, supports_mark=True, webhook=True, **kwargs):
+    `prior` recorded nights precede last night, each ending at `wake`; the i-th most recent one has
+    its HRV record `lags[i]` minutes after its sleep end (None: no HRV for that night).
+    `history=False` makes Garmin return no sleep history at all."""
+
+    def __init__(self, sleep_at=None, *, day=DAY, tz=TZ, prior=13, wake="07:00", lags=LAGS, history=True):
+        self.day, self.tz, self.sleep_at, self.history = day, ZoneInfo(tz), sleep_at, history
+        self.now = None
+        self.calls = []
+        self.requests = 0
+        self.nights, self.hrv_by_day = [], {}
+        for back in range(1, prior + 1):
+            date = day - dt.timedelta(days=back)
+            end = dt.datetime.combine(date, dt.time.fromisoformat(wake))
+            self.nights.append(fixtures.night(date.isoformat(), 420, start=(end - dt.timedelta(hours=7)).isoformat(),
+                                              end=end.isoformat()))
+            lag = lags[back - 1] if back - 1 < len(lags) else None
+            if lag is not None:
+                created = (end.replace(tzinfo=self.tz) + dt.timedelta(minutes=lag)).astimezone(dt.timezone.utc)
+                self.hrv_by_day[date.isoformat()] = {"hrvSummary": {
+                    "calendarDate": date.isoformat(), "lastNightAvg": 70,
+                    "createTimeStamp": created.strftime("%Y-%m-%dT%H:%M:%S.0")}}
+        start = dt.datetime.combine(day, dt.time(0, 30))
+        self.last = fixtures.night(day.isoformat(), 360, start=start.isoformat(),
+                                   end=(start + dt.timedelta(hours=6)).isoformat())
+
+    def __call__(self):
+        return self
+
+    def arrived(self):
+        return self.sleep_at is not None and self.now >= self.sleep_at
+
+    def _count(self, name, day, value):
+        self.calls.append((name, day))
+        self.requests += 1
+        return value
+
+    def hrv(self, day):
+        if day == self.day.isoformat():
+            hrv = dict(fixtures.READY_HRV["hrvSummary"], calendarDate=day)
+            return self._count("hrv", day, {"hrvSummary": hrv} if self.arrived() else {})
+        return self._count("hrv", day, self.hrv_by_day.get(day))
+
+    def sleep_nights(self, start, end):
+        nights = self.nights + ([self.last] if self.arrived() else [])
+        listed = [n for n in nights if start <= n["calendarDate"] <= end] if self.history else None
+        return self._count("sleep", (start, end), listed)
+
+    def heart_rate(self, day):
+        return self._count("heart_rate", day, {"restingHeartRate": 50, "lastSevenDaysAvgRestingHeartRate": 48})
+
+    def spo2(self, day):
+        return self._count("spo2", day, {"avgSleepSpO2": None})
+
+    def summary(self, day):
+        return self._count("summary", day, {"data": [{"bodyBattery": {"latestValue": 30, "chargedValue": 5}}]})
+
+    def activities(self, start_date, end_date, start=0, limit=20):
+        return self._count("activities", (start_date, end_date), [])
+
+    def lag_reads(self):
+        return [day for name, day in self.calls if name == "hrv" and day != self.day.isoformat()]
+
+
+class WaitBridge(fixtures.FakeBridge):
+    """In-memory Wrist Bridge with slot revisions and the morning wait record of the contract."""
+
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.supports_mark = supports_mark
-        self.webhook = webhook
         self.rev = {"morning": 0, "day": 0, "bedtime": 0}
-        self.payloads = []  # every request body, including refused ones
+        self.wait = None
+        self.now_ts = None
+        self.checkin_bodies = []
 
     def status(self):
         data = super().status()
         data["slot_revisions"] = dict(self.rev)
-        if self.supports_mark:
-            data["webhook_configured"] = self.webhook
-            data["webhook_delivery"] = None
-            data["morning_wake_delivery"] = None
+        data.update(webhook_configured=True, webhook_delivery=None, morning_wake_delivery=None)
+        data["morning_wait"] = (None if self.wait is None else
+                                {k: self.wait[k] for k in ("for_date", "until", "recheck_at", "raise_at", "wakes_used")})
         return data
 
+    def morning_raise(self, when, for_date):
+        """Today's first wrist raise: recorded on the wait record and counted as one morning wake."""
+        if self.wait is None or self.wait["for_date"] != for_date:
+            self.wait = {"for_date": for_date, "until": None, "recheck_at": [], "raise_at": None, "wakes_used": 0}
+        self.wait["raise_at"] = when
+        self.wait["wakes_used"] += 1
+
+    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None):
+        body = {"slot": slot, "for_date": for_date, "result": result}
+        if reason:
+            body["reason"] = reason
+        if until is not None:
+            body["until"] = until
+        if recheck_at:
+            body["recheck_at"] = list(recheck_at)
+        self.checkin_bodies.append(body)
+        if result == "awaiting_sleep":  # section 3 of the contract
+            assert slot == "morning", body
+            assert type(until) is int and self.now_ts < until <= self.now_ts + 18 * 3600, body
+            times = body.get("recheck_at", [])
+            assert len(times) <= 4 and times == sorted(set(times)), body
+            assert all(type(t) is int and self.now_ts < t < until for t in times), body
+            if self.wait is None or self.wait["for_date"] != for_date:
+                self.wait = {"for_date": for_date, "raise_at": None, "wakes_used": 0}
+            self.wait.update(until=until, recheck_at=times, fired=set())
+        return super().check_in(slot, for_date, result, reason)
+
     def put_card(self, slot, card):
-        self.payloads.append((slot, card))
+        assert "awaiting_sleep_until" not in card, card
         current = self.cards.get(slot)
         if card.get("expected_slot_ver") != self.rev[slot]:
             return {"disposition": "superseded", "duplicate": False}
         if not card.get("replace") and current and current.get("for_date") == card["for_date"]:
             return {"ver": current["ver"], "duplicate": True}
-        stored = {k: v for k, v in card.items() if k not in ("expected_slot_ver", "replace")}
-        if not self.supports_mark:
-            stored.pop("awaiting_sleep_until", None)
-        stored.setdefault("awaiting_sleep_until", None)
-        saved = super().put_card(slot, stored)
+        saved = super().put_card(slot, {k: v for k, v in card.items() if k not in ("expected_slot_ver", "replace")})
         self.rev[slot] = self.ver
+        if slot == "morning" and self.wait and self.wait["for_date"] == card["for_date"]:
+            self.wait = None  # a morning card ends the wait
         return saved
 
-    def awaiting(self, now_ts):
-        card = self.cards["morning"]
-        until = card and card.get("awaiting_sleep_until")
-        return bool(until and until > now_ts)
+    def due_recheck(self, now_ts):
+        """The sweeper: a passed, not-yet-fired recheck time while waiting, within the daily cap."""
+        wait = self.wait
+        if not wait or not wait.get("until") or now_ts >= wait["until"] or wait["wakes_used"] >= 8:
+            return False
+        due = [t for t in wait["recheck_at"] if t <= now_ts and t not in wait["fired"]]
+        wait["fired"].update(due)
+        if due:
+            wait["wakes_used"] += 1
+        return bool(due)
 
 
-class GarminDay:
-    """Synthetic Garmin account whose last-night sleep appears at a given local time.
-
-    `prior` is how many of the 7 nights before last night have recorded sleep; `history=False`
-    makes Garmin return no sleep history at all."""
-
-    def __init__(self, sleep_at=None, *, prior=7, history=True):
-        self.sleep_at = sleep_at
-        self.prior = prior
-        self.history = history
-        self.now = None
-
-    def __call__(self):
-        arrived = self.sleep_at is not None and self.now >= self.sleep_at
-        earlier = fixtures.NIGHTS_BEFORE_SYNC[len(fixtures.NIGHTS_BEFORE_SYNC) - self.prior:]
-        garmin = fixtures.FullFakeGarmin(nights=earlier + (fixtures.NIGHTS[-1:] if arrived else []))
-        if not self.history:
-            garmin.sleep_nights = lambda start, end: None
-        return garmin
-
-
-class MorningSleepTest(unittest.TestCase):
+class MorningWaitTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.state = pathlib.Path(tmp.name)
         env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": tmp.name})
         env.start()
         self.addCleanup(env.stop)
@@ -98,240 +174,364 @@ class MorningSleepTest(unittest.TestCase):
                      "GARMIN_BRIEF_LANG"):
             os.environ.pop(name, None)
 
-    def run_brief(self, bridge, garmin, clock, *extra):
+    def run_brief(self, bridge, garmin, clock, *extra, day=DAY, tz=TZ):
         garmin.now = clock
+        if bridge is not None:
+            bridge.now_ts = ts(clock, day, tz)
         out = io.StringIO()
-        argv = ["morning", "--post", "--tz", TZ, "--now", at(clock), *extra]
+        argv = ["morning", "--post", "--tz", tz, "--now", f"{day.isoformat()}T{clock}", *extra]
         with contextlib.redirect_stdout(out):
             code = brief.main(argv, garmin_factory=garmin, bridge_factory=lambda: bridge)
         return code, json.loads(out.getvalue())
 
-    def host_run(self, bridge, garmin, clock, advice):
+    def host_run(self, bridge, garmin, clock):
         """One scheduled or webhook-started run: read, then publish the reviewed sentence if asked."""
         code, out = self.run_brief(bridge, garmin, clock)
         if out.get("status") != "awaiting_agent":
             return code, out
-        text = UPDATED if "sleep_update" in out else advice
-        return self.run_brief(bridge, garmin, clock, "--coach-detail", text)
+        return self.run_brief(bridge, garmin, clock, "--coach-detail", ADVICE)
 
-    # --- publish -------------------------------------------------------------------
+    # --- the four cases of a morning run ------------------------------------------------
 
-    def test_sleep_missing_at_publish_marks_card_and_names_no_cause(self):
-        bridge, garmin = MarkBridge(), GarminDay()
-        code, out = self.run_brief(bridge, garmin, "07:15")
-        self.assertEqual((code, out["status"]), (0, "awaiting_agent"))
-        pending = out["sleep_pending"]
-        self.assertEqual(pending["update_until"], "2026-01-10T12:00:00+08:00")
-        self.assertEqual(pending["card_note"], brief.SLEEP_PENDING_NOTE["en"])
-        self.assertEqual(pending["coach_detail_max_chars"], 45)
-        self.assertFalse(bridge.put_calls)
-
-        code, out = self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-        self.assertEqual(code, 0)
+    def test_sleep_present_publishes_the_normal_card(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="00:00")
+        code, out = self.run_brief(bridge, garmin, "07:20")
+        self.assertEqual((code, out["status"], out["overnight_upload_pending"]), (0, "awaiting_agent", False))
+        self.assertEqual((out["resting_hr"]["today"], out["body_battery"]["now"]), (50, 30))
+        self.assertNotIn("sleep_pending", out)
+        code, out = self.run_brief(bridge, garmin, "07:20", "--coach-detail", ADVICE)
         card = out["bridge"]["card"]
-        self.assertEqual(card["awaiting_sleep_until"], NOON)
-        self.assertEqual(card["detail"], ADVICE + " " + brief.SLEEP_PENDING_NOTE["en"])
-        self.assertEqual(card["sub"], brief.ascii_clean(ADVICE, brief.MAX_SUB))
+        self.assertEqual((code, out["bridge"]["action"], card["detail"]), (0, "set_card", ADVICE))
         fixtures.assert_card_valid(self, "morning", card)
-        for word in CAUSE_WORDS:
-            self.assertNotIn(word, card["detail"].lower())
+        self.assertEqual((bridge.checkin_bodies, garmin.lag_reads()), ([], []))
 
-    def test_card_note_in_each_watch_language_fits_the_watch(self):
-        for lang, advice in (("zht", "靜息心率50，接近平常。今天輕鬆動40分鐘"), ("zhs", "静息心率50，接近平常。今天轻松动40分钟。")):
-            with self.subTest(lang=lang):
-                bridge = MarkBridge()
-                bridge.watch_lang = lang
-                code, out = self.run_brief(bridge, GarminDay(), "07:15", "--coach-detail", advice)
-                detail = out["bridge"]["card"]["detail"]
-                self.assertEqual(code, 0)
-                self.assertTrue(detail.startswith(advice.rstrip("。") + "。"))
-                self.assertTrue(detail.endswith(brief.SLEEP_PENDING_NOTE[lang]))
-                for word in CAUSE_WORDS:
-                    self.assertNotIn(word, detail)
-                fixtures.assert_card_valid(self, "morning", out["bridge"]["card"])
-
-    def test_sentence_too_long_for_the_note_is_rejected_before_publishing(self):
-        bridge = MarkBridge()
-        code, out = self.run_brief(bridge, GarminDay(), "07:15", "--coach-detail", "x" * 46)
-        self.assertEqual((code, out["status"]), (brief.EXIT_CONFIG, "error"))
-        self.assertIn("45 characters", out["reason"])
+    def test_usual_wearer_without_sleep_gets_no_card_and_reports_the_wait(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        code, out = self.run_brief(bridge, garmin, "07:20")
+        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
+        expected = {"slot": "morning", "for_date": "2026-01-10", "result": "awaiting_sleep", "until": ts("18:00"),
+                    "recheck_at": [ts("07:50"), ts("08:15"), ts("08:42"), ts("09:20")]}
+        self.assertEqual(bridge.checkin_bodies, [expected])
+        self.assertEqual(out["bridge"], {"action": "checkin", **{k: v for k, v in expected.items() if k != "for_date"}})
+        self.assertEqual((out["until_local"], out["recheck_local"]),
+                         ("2026-01-10T18:00:00+08:00", ["07:50", "08:15", "08:42", "09:20"]))
         self.assertFalse(bridge.put_calls)
+        for word in CAUSE_WORDS:
+            self.assertNotIn(word, out["reason"])
+        # The wait reads only the sleep history and the lag history; nothing for a card.
+        self.assertEqual({name for name, _ in garmin.calls}, {"sleep", "hrv"})
 
-    def test_no_mark_when_sleep_is_present_after_noon_or_on_an_older_bridge(self):
-        for label, bridge, garmin, clock in (
-            ("sleep present", MarkBridge(), GarminDay(sleep_at="00:00"), "07:15"),
-            ("after noon", MarkBridge(), GarminDay(), "12:00"),
-            ("older bridge", MarkBridge(supports_mark=False), GarminDay(), "07:15"),
-        ):
-            with self.subTest(label):
-                code, out = self.run_brief(bridge, garmin, clock)
-                self.assertNotIn("sleep_pending", out)
-                code, out = self.run_brief(bridge, garmin, clock, "--coach-detail", ADVICE)
-                card = out["bridge"]["card"]
-                self.assertEqual((code, card["detail"]), (0, ADVICE))
-                self.assertNotIn("awaiting_sleep_until", card)
+        # A final post with the agent's sentence cannot publish either.
+        code, out = self.run_brief(bridge, garmin, "07:50", "--coach-detail", ADVICE)
+        self.assertEqual((code, out["status"], bridge.put_calls), (brief.EXIT_LATER, "awaiting_sleep", []))
+        self.assertEqual(len(bridge.checkin_bodies), 2)
 
-    def test_other_overnight_gaps_publish_without_the_mark(self):
-        stale_hrv = {"hrvSummary": {**fixtures.READY_HRV["hrvSummary"], "calendarDate": "2026-01-09",
-                                    "createTimeStamp": "2026-01-09T00:30:00.0"}}
-        for label, garmin_kwargs in (
-            ("no overnight HRV", {"hrv": {}}),
-            ("stale HRV record", {"hrv": stale_hrv}),
-            ("no resting HR", {"rhr": {}}),
-        ):
-            with self.subTest(label):
-                bridge = MarkBridge()
+    def test_after_the_cutoff_the_wait_ends_quietly_without_a_card(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        self.run_brief(bridge, garmin, "17:59")
+        code, out = self.run_brief(bridge, garmin, "18:00")
+        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "sleep_missing"))
+        self.assertEqual(bridge.checkin_bodies[-1],
+                         {"slot": "morning", "for_date": "2026-01-10", "result": "quiet", "reason": "sleep_missing"})
+        self.assertFalse(bridge.put_calls)
+        # Later runs end before reading Garmin, even once sleep arrives.
+        garmin.sleep_at, reads = "18:30", len(garmin.calls)
+        code, out = self.run_brief(bridge, garmin, "19:00")
+        self.assertEqual((code, out["status"], len(garmin.calls)), (brief.EXIT_DONE, "already_sent", reads))
 
-                def garmin():
-                    return fixtures.FullFakeGarmin(**garmin_kwargs)
-
-                code, out = self.run_brief(bridge, garmin, "07:15")
-                self.assertEqual((code, out["status"]), (0, "awaiting_agent"))
-                self.assertNotIn("sleep_pending", out)
-                code, out = self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-                card = out["bridge"]["card"]
-                self.assertEqual((code, card["detail"]), (0, ADVICE))
-                self.assertNotIn("awaiting_sleep_until", card)
-                code, out = self.run_brief(bridge, garmin, "08:15")
-                self.assertEqual((code, out["status"]), (0, "published"))
-
-    def test_mark_only_for_a_usual_wearer(self):
-        for label, garmin, marked in (
-            ("4 of the previous 7 nights", GarminDay(prior=4), True),
-            ("3 of the previous 7 nights", GarminDay(prior=3), False),
-            ("no sleep history from Garmin", GarminDay(history=False), True),
-        ):
-            with self.subTest(label):
-                bridge = MarkBridge()
-                code, out = self.run_brief(bridge, garmin, "07:15")
-                self.assertEqual("sleep_pending" in out, marked)
-                code, out = self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-                card = out["bridge"]["card"]
-                self.assertEqual(code, 0)
-                self.assertEqual("awaiting_sleep_until" in card, marked)
-                self.assertEqual(card["detail"].endswith(brief.SLEEP_PENDING_NOTE["en"]), marked)
-
-    def test_non_wearer_gets_one_plain_card_on_both_host_types(self):
-        for webhook in (True, False):
-            with self.subTest(webhook=webhook):
-                code, out = self.run_brief(MarkBridge(webhook=webhook), GarminDay(prior=0), "07:15")
-                self.assertEqual(out["sleep"]["recorded_prev_7"], 0)
-                self.assertNotIn("sleep_pending", out)
-                bridge, runs = self.simulate(webhook=webhook, sleep_at=None, prior=0)
-                self.assertEqual([card["detail"] for _, card in bridge.put_calls], [ADVICE])
-                self.assertIsNone(bridge.cards["morning"]["awaiting_sleep_until"])
-                if webhook:
-                    self.assertEqual(runs, [])  # no mark, so watch syncs wake nobody
-                else:
-                    self.assertTrue(runs and all(status == "published" for _, status in runs))
-
-    # --- waiting and the one update -----------------------------------------------
-
-    def test_runs_while_waiting_read_garmin_and_end_quietly(self):
-        bridge, garmin = MarkBridge(), GarminDay()
-        self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-        for clock in ("07:45", "11:59"):
-            code, out = self.run_brief(bridge, garmin, clock)
-            self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
-            for word in CAUSE_WORDS:
-                self.assertNotIn(word, out["reason"])
-            code, out = self.run_brief(bridge, garmin, clock, "--coach-detail", ADVICE)
-            self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
-        self.assertEqual(len(bridge.put_calls), 1)
-        code, out = self.run_brief(bridge, garmin, "12:00")
-        self.assertEqual((code, out["status"], out["bridge"]["ver"]), (0, "published", bridge.cards["morning"]["ver"]))
-
-    def test_sleep_arriving_before_noon_updates_the_same_card_once(self):
-        bridge, garmin = MarkBridge(), GarminDay(sleep_at="08:30")
-        self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-        first = dict(bridge.cards["morning"])
-        code, out = self.run_brief(bridge, garmin, "08:30")
+    def test_non_usual_wearer_gets_the_card_without_sleep_and_without_partial_readings(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(prior=3)
+        code, out = self.run_brief(bridge, garmin, "07:20")
         self.assertEqual((code, out["status"]), (0, "awaiting_agent"))
-        update = out["sleep_update"]
-        self.assertEqual(update["previous_card"]["detail"], first["detail"])
-        self.assertEqual((update["card_note"], update["coach_detail_max_chars"]), ("Sleep added.", 107))
-        self.assertEqual(out["sleep"]["minutes"], 360)
+        self.assertEqual((out["sleep"]["minutes"], out["sleep"]["recorded_prev_7"]), (None, 3))
+        self.assertTrue(out["overnight_upload_pending"])
+        self.assertEqual(out["resting_hr"], {"today": None, "avg_7d": 48})
+        self.assertEqual(out["body_battery"], {"now": None, "charged_today": None})
+        self.assertFalse(out["coverage"]["resting_hr"])
+        self.assertNotIn("summary", {name for name, _ in garmin.calls})  # Body Battery is not read
+        code, out = self.run_brief(bridge, garmin, "07:20", "--coach-detail", ADVICE)
+        self.assertEqual((code, out["bridge"]["card"]["detail"]), (0, ADVICE))
+        self.assertEqual((bridge.checkin_bodies, garmin.lag_reads()), ([], []))
 
-        code, out = self.run_brief(bridge, garmin, "08:31", "--coach-detail", UPDATED)
-        self.assertEqual((code, out["bridge"]["action"], out["bridge"]["sleep_update"]), (0, "set_card", True))
-        slot, payload = bridge.payloads[-1]
-        self.assertEqual((slot, payload["replace"], payload["expected_slot_ver"]), ("morning", True, first["ver"]))
-        self.assertEqual(payload["detail"], "Sleep added. " + UPDATED)
-        self.assertNotIn("awaiting_sleep_until", payload)
-        self.assertFalse(bridge.awaiting(NOON - 1))
-        fixtures.assert_card_valid(self, "morning", payload)
+    def test_no_sleep_history_counts_as_a_usual_wearer(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(history=False)
+        code, out = self.run_brief(bridge, garmin, "07:20")
+        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
+        # No wake history: only the fixed later checks, and no HRV reads.
+        self.assertEqual(out["bridge"]["recheck_at"], [ts("08:20"), ts("09:20")])
+        self.assertEqual(garmin.lag_reads(), [])
 
-        # Later wakes and schedules keep the updated card.
-        self.assertEqual(self.run_brief(bridge, garmin, "09:00")[1]["status"], "published")
-        self.assertEqual(self.run_brief(bridge, garmin, "09:00", "--coach-detail", UPDATED)[0], brief.EXIT_DONE)
-        self.assertEqual(len(bridge.put_calls), 2)
+    def test_four_of_seven_nights_waits_and_three_does_not(self):
+        for prior, waits in ((4, True), (3, False)):
+            with self.subTest(prior=prior):
+                code, out = self.run_brief(WaitBridge(), WaitGarmin(prior=prior), "07:20")
+                self.assertEqual(out["status"], "awaiting_sleep" if waits else "awaiting_agent")
 
-    def test_concurrent_update_runs_publish_once(self):
-        bridge, garmin = MarkBridge(), GarminDay(sleep_at="08:30")
-        self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-        stale = bridge.status()
-        bridge.status = lambda: stale  # Both runs read the Bridge before either publishes.
-        first = self.run_brief(bridge, garmin, "08:40", "--coach-detail", UPDATED)
-        second = self.run_brief(bridge, garmin, "08:40", "--coach-detail", UPDATED)
-        self.assertEqual((first[0], second[0], second[1]["status"]), (0, brief.EXIT_DONE, "superseded"))
-        self.assertEqual(len(bridge.put_calls), 2)
+    def test_preview_withholds_partial_readings_for_everyone(self):
+        for prior in (13, 0):
+            with self.subTest(prior=prior):
+                garmin = WaitGarmin(prior=prior)
+                garmin.now = "07:20"
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = brief.main(["morning", "--preview", "--tz", TZ, "--now", "2026-01-10T07:20"],
+                                      garmin_factory=garmin)
+                preview = json.loads(out.getvalue())
+                self.assertEqual((code, preview["resting_hr_bpm"], preview["overnight_upload_pending"]), (0, None, True))
+                self.assertNotIn("heart_rate", {name for name, _ in garmin.calls})
+                with contextlib.redirect_stdout(io.StringIO()) as full_out:
+                    brief.main(["morning", "--preview", "--full", "--tz", TZ, "--now", "2026-01-10T07:20"],
+                               garmin_factory=garmin)
+                full = json.loads(full_out.getvalue())
+                self.assertEqual((full["resting_hr"]["today"], full["body_battery"]["now"]), (None, None))
 
-    def test_hold_withdraws_the_waiting_card(self):
-        bridge, garmin = MarkBridge(), GarminDay(sleep_at="08:30")
-        self.run_brief(bridge, garmin, "07:15", "--coach-detail", ADVICE)
-        self.assertEqual(self.run_brief(bridge, garmin, "08:00", "--hold")[1]["status"], "held")
-        code, out = self.run_brief(bridge, garmin, "09:00")
-        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
+    def test_card_written_after_a_workout_sees_todays_finished_activities(self):
+        garmin = WaitGarmin(sleep_at="10:00")
+        garmin.activities = lambda start_date, end_date, start=0, limit=20: garmin._count("activities", None, [
+            {"activityId": 7, "activityType": {"typeKey": "running"}, "startTimeLocal": "2026-01-10 07:30:00",
+             "duration": 2700, "elapsedDuration": 3000},
+            {"activityId": 8, "activityType": {"typeKey": "walking"}, "startTimeLocal": "2026-01-10 10:00:00",
+             "duration": 1800},
+            {"activityId": 6, "activityType": {"typeKey": "cycling"}, "startTimeLocal": "2026-01-09 18:00:00",
+             "duration": 3600},
+        ][start:start + limit])
+        code, out = self.run_brief(WaitBridge(), garmin, "10:15")
+        self.assertEqual((code, out["status"]), (0, "awaiting_agent"))
+        self.assertEqual(out["today_activities"],
+                         [{"id": 7, "type": "running", "start_local": "2026-01-10 07:30:00", "minutes": 45}])
+        self.assertEqual([a["type"] for a in out["yesterday_activities"]], ["cycling"])
+        self.assertEqual(sum(1 for name, _ in garmin.calls if name == "activities"), 2)  # plus the 28-day history
 
-    # --- whole mornings on both host types --------------------------------------------
+    # --- recheck times --------------------------------------------------------------------
 
-    def simulate(self, *, webhook, sleep_at, prior=7):
-        """Run one synthetic morning. Webhook hosts are woken by watch syncs every 20 minutes
-        (at most once per 30 minutes while the mark is set); schedule-only hosts run hourly."""
-        bridge, garmin = MarkBridge(webhook=webhook), GarminDay(sleep_at=sleep_at, prior=prior)
-        start = dt.datetime(2026, 1, 10, 7, 15, tzinfo=LOCAL)
-        self.host_run(bridge, garmin, "07:15", ADVICE)  # the host's morning schedule
-        runs, last_wake = [], None
-        for minutes in range(20, 6 * 60, 20):
-            when = start + dt.timedelta(minutes=minutes)
-            clock = when.strftime("%H:%M")
-            if webhook:
-                due = bridge.awaiting(when.timestamp()) and (last_wake is None or when - last_wake >= dt.timedelta(minutes=30))
-                if not due:
-                    continue
-                last_wake = when
-            elif when.minute != 15:
-                continue
-            runs.append((clock, self.host_run(bridge, garmin, clock, ADVICE)[1]["status"]))
+    def test_recheck_uses_default_lags_with_fewer_than_four_valid_nights_and_keeps_four(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(lags=(40, None, 50, None, None, 2000, 70))
+        code, out = self.run_brief(bridge, garmin, "07:20")
+        # Lags 30/60/120 from 07:00 plus 08:20 and 09:20; the fifth (09:20) is dropped.
+        self.assertEqual(out["recheck_local"], ["07:30", "08:00", "08:20", "09:00"])
+
+    def test_recheck_after_the_usual_wake_candidates_have_passed(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        self.assertEqual(self.run_brief(bridge, garmin, "10:00")[1]["recheck_local"], ["11:00", "12:00"])
+        self.assertEqual(self.run_brief(bridge, garmin, "16:30")[1]["recheck_local"], ["17:30"])
+        code, out = self.run_brief(bridge, garmin, "17:00")
+        self.assertEqual((code, out["recheck_local"]), (brief.EXIT_LATER, []))
+        self.assertNotIn("recheck_at", bridge.checkin_bodies[-1])
+        self.assertEqual(bridge.checkin_bodies[-1]["until"], ts("18:00"))
+
+    def test_recheck_anchors_on_todays_first_wrist_raise(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.morning_raise(ts("06:10"), "2026-01-10")
+        # 06:10 + 50/75/102 min, and 08:10; 07:10 merges into 07:00.
+        self.assertEqual(self.run_brief(bridge, garmin, "06:10")[1]["recheck_local"], ["07:00", "07:25", "07:52", "08:10"])
+        # A raise from another day is ignored; the usual wake anchors instead.
+        other = WaitBridge()
+        other.morning_raise(ts("06:10", DAY - dt.timedelta(days=1)), "2026-01-09")
+        self.assertEqual(self.run_brief(other, WaitGarmin(), "06:10")[1]["recheck_local"], ["07:10", "07:50", "08:10", "08:42"])
+
+    def test_recheck_times_merge_within_ten_minutes_and_cap_at_four(self):
+        now, until = 1_000_000, 1_100_000
+        # anchor + 30/60/120 min = +1800, +3600, +7200; later checks at +3600 and +7200 merge into them.
+        self.assertEqual(brief.recheck_times(now, until, now, [1, 2]), [now + 1800, now + 3600, now + 7200])
+        # Exactly 10 minutes apart merges; 11 minutes apart does not.
+        self.assertEqual(brief.recheck_times(now, until, now + 3000, [10, 10, 10, 10]), [now + 3600, now + 7200])
+        self.assertEqual(brief.recheck_times(now, until, now + 2940, [11, 11, 11, 11]), [now + 3600, now + 7200])
+        self.assertEqual(brief.recheck_times(now, until, now + 3600, [10, 10, 10, 10]), [now + 3600, now + 7200])
+        self.assertEqual(brief.recheck_times(now, until, now + 3600, [11, 11, 11, 11]),
+                         [now + 3600, now + 4260, now + 7200])
+        # p50/p75/p90 = 20/40/82 min: five distinct times, the latest (now + 2 h) is dropped.
+        spread = brief.recheck_times(now, until, now, [10, 20, 20, 40, 110])
+        self.assertEqual(spread, [now + 1200, now + 2400, now + 3600, now + 4920])
+        self.assertEqual(len(brief.recheck_times(now, until, now - 3000, [80, 81, 82, 100, 130])), 4)
+        # Nothing at or before now + 5 minutes, nothing at or after until.
+        self.assertEqual(brief.recheck_times(now, now + 3600, now - 3300, [60, 60, 60, 60]), [])
+
+    def test_lag_history_is_read_once_per_morning(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        self.run_brief(bridge, garmin, "07:20")
+        self.assertEqual(len(garmin.lag_reads()), 7)
+        for clock in ("07:50", "08:15", "09:20"):
+            code, out = self.run_brief(bridge, garmin, clock)
+            self.assertEqual(code, brief.EXIT_LATER)
+        self.assertEqual(len(garmin.lag_reads()), 7)
+        self.assertEqual(len(set(garmin.lag_reads())), 7)
+        cache = json.loads((self.state / "morning-wait.json").read_text())
+        self.assertEqual(cache["for_date"], "2026-01-10")
+        # The next local date reads its own history again.
+        tomorrow = WaitGarmin(day=DAY + dt.timedelta(days=1))
+        self.run_brief(WaitBridge(), tomorrow, "07:20", day=DAY + dt.timedelta(days=1))
+        self.assertEqual(len(tomorrow.lag_reads()), 7)
+
+    def test_unwritable_state_dir_recomputes_the_same_wait(self):
+        blocker = self.state / "not-a-directory"
+        blocker.write_text("x")
+        with patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": str(blocker / "state")}):
+            bridge, garmin = WaitBridge(), WaitGarmin()
+            first = self.run_brief(bridge, garmin, "07:20")[1]["bridge"]
+            second = self.run_brief(bridge, garmin, "07:20")[1]["bridge"]
+        self.assertEqual(first, second)
+        self.assertEqual(len(garmin.lag_reads()), 14)
+
+    # --- timezone and DST ------------------------------------------------------------------
+
+    def test_until_is_local_cutoff_of_the_local_date(self):
+        cases = (
+            # Taipei 07:20 is the previous UTC day.
+            ("Asia/Taipei", DAY, "07:20", dt.datetime(2026, 1, 10, 10, tzinfo=dt.timezone.utc)),
+            # New York's clocks spring forward at 02:00: 18:00 is EDT.
+            ("America/New_York", dt.date(2026, 3, 8), "01:30", dt.datetime(2026, 3, 8, 22, tzinfo=dt.timezone.utc)),
+            # Los Angeles 17:30 is the next UTC day.
+            ("America/Los_Angeles", DAY, "17:30", dt.datetime(2026, 1, 11, 2, tzinfo=dt.timezone.utc)),
+        )
+        for tz, day, clock, expected in cases:
+            with self.subTest(tz=tz):
+                bridge = WaitBridge()
+                code, out = self.run_brief(bridge, WaitGarmin(day=day, tz=tz), clock, day=day, tz=tz)
+                self.assertEqual((code, bridge.checkin_bodies[-1]["for_date"]), (brief.EXIT_LATER, day.isoformat()))
+                self.assertEqual(bridge.checkin_bodies[-1]["until"], int(expected.timestamp()))
+
+    def test_cutoff_beyond_eighteen_hours_on_a_fall_back_night_is_not_reported(self):
+        day, tz = dt.date(2026, 11, 1), "America/New_York"
+        bridge, garmin = WaitBridge(), WaitGarmin(day=day, tz=tz)
+        code, out = self.run_brief(bridge, garmin, "00:30", day=day, tz=tz)
+        self.assertEqual((code, out["status"], out["bridge"]["action"]), (brief.EXIT_LATER, "awaiting_sleep", "none"))
+        self.assertEqual(bridge.checkin_bodies, [])
+        code, out = self.run_brief(bridge, garmin, "05:00", day=day, tz=tz)
+        self.assertEqual(bridge.checkin_bodies[-1]["until"],
+                         int(dt.datetime(2026, 11, 1, 23, tzinfo=dt.timezone.utc).timestamp()))
+
+    # --- whole mornings ------------------------------------------------------------------
+
+    def simulate(self, *, sleep_at, webhook, schedule=("07:20",)):
+        """Run one synthetic day minute by minute. With a webhook, the first wrist raise at 06:50 and
+        each passed recheck time wake the assistant (at most 8 wakes); the host also runs its schedule."""
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at=sleep_at)
+        runs, start = [], dt.datetime(2026, 1, 10, 5, 0, tzinfo=ZoneInfo(TZ))
+        for minute in range(0, 14 * 60):
+            clock = (start + dt.timedelta(minutes=minute)).strftime("%H:%M")
+            now_ts = ts(clock)
+            woken = False
+            if webhook and clock == "06:50" and bridge.cards["morning"] is None:
+                bridge.morning_raise(now_ts, "2026-01-10")
+                woken = True
+            elif webhook:
+                woken = bridge.due_recheck(now_ts)
+            if woken or clock in schedule:
+                runs.append((clock, self.host_run(bridge, garmin, clock)[1]["status"]))
         return bridge, runs
 
-    def test_both_host_types_give_one_card_and_at_most_one_update(self):
-        for webhook in (True, False):
-            for sleep_at, updates in (("00:00", 0), ("08:30", 1), (None, 0)):
-                with self.subTest(webhook=webhook, sleep_at=sleep_at):
-                    bridge, runs = self.simulate(webhook=webhook, sleep_at=sleep_at)
-                    details = [card["detail"] for _, card in bridge.put_calls]
-                    self.assertEqual(len(details), 1 + updates, runs)
-                    self.assertEqual(len({c["for_date"] for _, c in bridge.put_calls}), 1)
-                    if sleep_at == "00:00":
-                        self.assertEqual(details, [ADVICE])
-                        if webhook:
-                            self.assertEqual(runs, [])  # no mark, so syncs wake nobody
-                        else:
-                            self.assertTrue(runs and all(status == "published" for _, status in runs))
-                    elif sleep_at == "08:30":
-                        self.assertEqual(details[1], "Sleep added. " + UPDATED)
-                        updated_at = next(clock for clock, status in runs if status == "ready")
-                        self.assertLess(updated_at, "12:00")
-                        if webhook:
-                            self.assertLessEqual(updated_at, "08:55")
-                    else:
-                        self.assertTrue(details[0].endswith(brief.SLEEP_PENDING_NOTE["en"]))
-                        statuses = {status for clock, status in runs if clock < "12:00"}
-                        self.assertEqual(statuses, {"awaiting_sleep"})
-                        self.assertTrue(all(status == "published" for clock, status in runs if clock >= "12:00"))
+    def test_webhook_host_publishes_soon_after_sleep_arrives(self):
+        bridge, runs = self.simulate(sleep_at="08:30", webhook=True)
+        published = [clock for clock, status in runs if status == "ready"]
+        self.assertEqual(len(bridge.put_calls), 1)
+        self.assertEqual(len(published), 1)
+        self.assertTrue("08:30" <= published[0] <= "08:45", runs)
+        self.assertTrue(all(status == "awaiting_sleep" for clock, status in runs if clock < published[0]))
+        self.assertIsNone(bridge.wait)
 
-    # --- status and services -----------------------------------------------------------
+    def test_sleep_that_never_arrives_gives_no_card_and_bounded_wakes(self):
+        for webhook in (True, False):
+            with self.subTest(webhook=webhook):
+                bridge, runs = self.simulate(sleep_at=None, webhook=webhook, schedule=("07:20", "18:15"))
+                self.assertEqual(bridge.put_calls, [])
+                self.assertTrue(all(status == "awaiting_sleep" for clock, status in runs if clock < "18:00"))
+                self.assertEqual(runs[-1], ("18:15", "sleep_missing"))
+                if webhook:
+                    self.assertLessEqual(len(runs) - 2, 8)
+                    self.assertGreater(len(runs), 4)  # checks continue past the usual-wake window
+
+    def test_schedule_only_host_publishes_on_its_first_run_after_sleep(self):
+        bridge, runs = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20", "09:30"))
+        self.assertEqual(runs, [("07:20", "awaiting_sleep"), ("09:30", "ready")])
+        bridge, runs = self.simulate(sleep_at="08:30", webhook=False, schedule=("07:20",))
+        self.assertEqual((runs, bridge.put_calls), ([("07:20", "awaiting_sleep")], []))
+
+    # --- bedtime does not wait on the morning ---------------------------------------------------
+
+    def run_bedtime(self, bridge, garmin, clock, *extra, day=DAY):
+        garmin.now = clock
+        out = io.StringIO()
+        argv = ["bedtime", "--post", "--tz", TZ, "--now", f"{day.isoformat()}T{clock}", *extra]
+        with contextlib.redirect_stdout(out):
+            code = brief.main(argv, garmin_factory=garmin, bridge_factory=lambda: bridge)
+        return code, json.loads(out.getvalue())
+
+    def test_bedtime_uses_the_usual_need_once_todays_sleep_will_not_arrive(self):
+        garmin = WaitGarmin(wake="06:40")
+        garmin.nights[0] = dict(garmin.nights[0], nextSleepNeed={"baseline": 480, "actual": 510})
+        bridge = WaitBridge()
+        # A usual wearer before the morning cutoff: today's summary may still arrive.
+        code, out = self.run_bedtime(bridge, garmin, "17:30")
+        self.assertEqual((code, out["status"], bridge.put_calls), (brief.EXIT_LATER, "later", []))
+        self.assertEqual(bridge.checkin_calls[-1]["result"], "not_synced")
+        code, out = self.run_bedtime(bridge, garmin, "18:00")
+        self.assertEqual((code, out["status"], out["sleep_basis"]), (0, "due", "usual"))
+        # Most recent recorded night's baseline need; median usual sleep end as the wake time.
+        self.assertEqual((out["need_minutes"], out["actual_need_minutes"], out["delta_need_minutes"]), (480, None, None))
+        self.assertEqual((out["wake"], out["wake_source"], out["in_bed_by"]), ("06:40", "usual_wake", "22:10"))
+        card = out["bridge"]["card"]
+        self.assertEqual(card["detail"], "Need 8h tonight. Lights out by 22:10 for 06:40 wake.")
+        fixtures.assert_card_valid(self, "bedtime", card)
+        # --wake still wins.
+        code, out = self.run_bedtime(WaitBridge(), garmin, "18:00", "--wake", "07:30")
+        self.assertEqual((out["wake"], out["wake_source"], out["in_bed_by"]), ("07:30", "user", "23:00"))
+
+    def test_bedtime_for_a_non_usual_wearer_does_not_wait(self):
+        code, out = self.run_bedtime(WaitBridge(), WaitGarmin(prior=3), "16:00")
+        self.assertEqual((code, out["status"], out["sleep_basis"], out["need_minutes"]), (0, "due", "usual", 450))
+
+    def test_bedtime_with_todays_sleep_keeps_last_nights_need(self):
+        code, out = self.run_bedtime(WaitBridge(), WaitGarmin(sleep_at="00:00"), "16:00", "--wake", "07:30")
+        self.assertEqual((code, out["sleep_basis"], out["need_minutes"]), (0, "last_night", 460))
+
+    def test_bedtime_without_a_recorded_night_in_14_days_waits(self):
+        for garmin in (WaitGarmin(prior=0), WaitGarmin(history=False)):
+            with self.subTest(history=garmin.history):
+                code, out = self.run_bedtime(WaitBridge(), garmin, "20:00", "--wake", "07:30")
+                self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
+
+    # --- other paths -----------------------------------------------------------------------
+
+    def test_concurrent_runs_after_sleep_arrives_publish_once(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="08:30")
+        self.run_brief(bridge, garmin, "07:20")
+        stale = bridge.status()
+        bridge.status = lambda: stale  # Both runs read the Bridge before either publishes.
+        first = self.run_brief(bridge, garmin, "08:40", "--coach-detail", ADVICE)
+        second = self.run_brief(bridge, garmin, "08:40", "--coach-detail", ADVICE)
+        self.assertEqual((first[0], second[0], second[1]["status"]), (0, brief.EXIT_DONE, "superseded"))
+        self.assertEqual(len(bridge.put_calls), 1)
+
+    def test_hold_during_the_wait_ends_it(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="08:30")
+        self.run_brief(bridge, garmin, "07:20")
+        self.assertEqual(self.run_brief(bridge, garmin, "08:00", "--hold")[1]["status"], "held")
+        code, out = self.run_brief(bridge, garmin, "09:00")
+        self.assertEqual((code, out["status"], bridge.put_calls), (brief.EXIT_DONE, "already_sent", []))
+
+    def test_provisional_card_pieces_are_gone(self):
+        for name in ("SLEEP_PENDING_NOTE", "SLEEP_ADDED_NOTE", "awaiting_sleep_card", "with_sleep_note"):
+            self.assertFalse(hasattr(brief, name), name)
+
+    def test_checkin_wire_format(self):
+        sent = []
+
+        def transport(req, timeout):
+            sent.append(json.loads(req.data))
+            return io.BytesIO(b"{}")
+
+        client = brief.BridgeClient("https://bridge.example.net", "synthetic-token", opener=transport)
+        client.check_in("morning", "2026-01-10", "awaiting_sleep", until=1768039200, recheck_at=[1768010000])
+        client.check_in("morning", "2026-01-10", "awaiting_sleep", until=1768039200, recheck_at=[])
+        client.check_in("morning", "2026-01-10", "quiet", "sleep_missing")
+        self.assertEqual(sent, [
+            {"slot": "morning", "for_date": "2026-01-10", "result": "awaiting_sleep",
+             "until": 1768039200, "recheck_at": [1768010000]},
+            {"slot": "morning", "for_date": "2026-01-10", "result": "awaiting_sleep", "until": 1768039200},
+            {"slot": "morning", "for_date": "2026-01-10", "result": "quiet", "reason": "sleep_missing"},
+        ])
+
+    # --- status and services ---------------------------------------------------------------
 
     def test_watch_status_reports_morning_wake_and_deferred_workout_wake(self):
         status = {"webhook_configured": True, "webhook_delivery": None, "webhook_deferred_at": 1796083800,

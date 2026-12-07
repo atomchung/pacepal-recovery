@@ -28,8 +28,8 @@
     "push": "seen",
     "payoff": "seen"
   },
-  "checkin_results": ["quiet", "not_synced", "error"],
-  "sync_events": ["temporal", "activity_completed"],
+  "checkin_results": ["quiet", "not_synced", "error", "awaiting_sleep"],
+  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
   "notify_actions": ["ok", "snooze", "dismissed"],
   "notify_states": ["rest", "bedtime"],

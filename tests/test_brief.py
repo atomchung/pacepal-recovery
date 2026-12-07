@@ -114,7 +114,7 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(code, brief.EXIT_OK)
         self.assertEqual(preview, {
             "kind": "morning_preview", "status": "ready", "date": "2026-01-10", "timezone": TZ,
-            "sleep_minutes": 360, "hrv_ms": 70, "resting_hr_bpm": 50,
+            "sleep_minutes": 360, "hrv_ms": 70, "resting_hr_bpm": 50, "overnight_upload_pending": False,
         })
         self.assertFalse(marker.exists())
         self.assertEqual(self.call("morning", *args)[0], brief.EXIT_OK)
@@ -145,16 +145,21 @@ class BriefTest(unittest.TestCase):
                 self.assertIn("--preview", result["reason"])
         self.assertFalse((pathlib.Path(self.tmp.name) / "sent.json").exists())
 
-    def test_morning_reads_available_evidence_before_cutoff(self):
+    def test_morning_waits_for_a_usual_wearers_sleep_and_withholds_partial_readings(self):
         missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
-        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T08:00", garmin=missing)
-        self.assertEqual((code, out["status"], out["resting_hr"]["today"]), (brief.EXIT_OK, "ready", 50))
+        marker = pathlib.Path(self.tmp.name) / "sent.json"
+        for clock in ("08:00", "17:59"):
+            code, out = self.call("morning", "--tz", TZ, "--now", f"2026-01-10T{clock}", garmin=missing)
+            self.assertEqual((code, out["status"], out["overnight_upload_pending"]), (brief.EXIT_OK, "awaiting_data", True))
+            self.assertEqual((out["resting_hr"]["today"], out["body_battery"]),
+                             (None, {"now": None, "charged_today": None}))
+            self.assertFalse(marker.exists())
 
-    def test_morning_reports_partial_evidence_once_after_cutoff(self):
+    def test_morning_brief_ends_quietly_when_sleep_misses_the_cutoff(self):
         missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
-        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T11:05", garmin=missing)
-        self.assertEqual((code, out["status"], out["hrv"]["last_night"]), (brief.EXIT_OK, "ready", None))
-        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T11:20", garmin=missing)
+        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T18:00", garmin=missing)
+        self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "sleep_missing"))
+        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T18:20", garmin=FakeGarmin())
         self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
 
     def test_morning_ready_from_sleep_when_hrv_missing(self):
@@ -177,11 +182,15 @@ class BriefTest(unittest.TestCase):
                               garmin=FakeGarmin(hrv={"hrvSummary": None}, nights=end_only))
         self.assertEqual((code, out["status"], out["sleep"]["end"]), (brief.EXIT_OK, "ready", "06:30"))
 
-    def test_morning_omits_missing_overnight_fields_after_cutoff(self):
+    def test_morning_without_usual_sleep_reports_at_once_without_partial_readings(self):
         placeholder = dict(NIGHTS[-1], sleepTimeSeconds=None, sleepEndTimestampLocal=None)
-        missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC + [placeholder])
-        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T11:05", garmin=missing)
+        missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC[-3:] + [placeholder])
+        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T07:05", garmin=missing)
         self.assertEqual((code, out["status"], out["hrv"]["last_night"]), (brief.EXIT_OK, "ready", None))
+        self.assertEqual((out["sleep"]["recorded_prev_7"], out["overnight_upload_pending"]), (3, True))
+        self.assertEqual((out["resting_hr"]["today"], out["resting_hr"]["avg_7d"]), (None, 48))
+        self.assertEqual(out["body_battery"], {"now": None, "charged_today": None})
+        self.assertFalse(out["coverage"]["resting_hr"])
 
     def test_chat_only_empty_read_can_retry_and_error_does_not_consume_day(self):
         marker = pathlib.Path(self.tmp.name) / "sent.json"
@@ -388,8 +397,10 @@ class FakeBridge:
         self.put_calls.append((slot, card))
         return saved
 
-    def check_in(self, slot, for_date, result, reason=None):
+    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None):
         entry = {"slot": slot, "for_date": for_date, "result": result, "reason": reason}
+        if until is not None:
+            entry.update(until=until, recheck_at=list(recheck_at or []))
         self.checkins[slot] = entry
         self.checkin_calls.append(entry)
         return {"ok": True, **entry}
@@ -567,10 +578,12 @@ class CloudAndMetricsTest(unittest.TestCase):
 
     # --- T1: bedtime 14 nights, stale rejection, circular median & habit metrics ---
 
-    def test_bedtime_rejects_stale_night(self):
+    def test_bedtime_waits_for_a_stale_night_only_until_the_morning_cutoff(self):
         stale_nights = [night(f"2026-01-{d:02d}", 420) for d in range(3, 10)]  # ends 2026-01-09, missing 2026-01-10
-        code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:55", garmin=FullFakeGarmin(nights=stale_nights))
+        code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T17:55", garmin=FullFakeGarmin(nights=stale_nights))
         self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
+        code, out = self.call("bedtime", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T22:55", garmin=FullFakeGarmin(nights=stale_nights))
+        self.assertEqual((code, out["status"], out["sleep_basis"], out["need_minutes"]), (brief.EXIT_OK, "due", "usual", 450))
 
     def test_circular_median_across_midnight(self):
         # 23:30, 23:50, 00:10, 00:30 -> 00:00 (0), NOT 12:00 (720)
@@ -713,18 +726,16 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertNotIn("HRV", card["detail"])
         assert_card_valid(self, slot, card)
 
-    def test_partial_readings_do_not_publish_before_or_after_cutoff(self):
+    def test_partial_readings_never_publish_while_a_usual_wearers_sleep_is_missing(self):
         missing = FullFakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
         bridge = FakeBridge()
-        for time in ("08:00", "11:05"):
-            code, out = self.call("morning", "--post", "--tz", TZ, "--now", f"2026-01-10T{time}",
+        for time, extra in (("08:00", ()), ("11:05", ("--coach-detail", "Keep your planned walk short."))):
+            code, out = self.call("morning", "--post", *extra, "--tz", TZ, "--now", f"2026-01-10T{time}",
                                   garmin=missing, bridge=bridge)
-            self.assertEqual((code, out["status"]), (brief.EXIT_OK, "awaiting_agent"))
-            self.assertIsNone(out["hrv"]["last_night"])
-            self.assertFalse(bridge.put_calls or bridge.checkin_calls)
-        code, out = self.call("morning", "--post", "--coach-detail", "Keep your planned walk short.",
-                              "--tz", TZ, "--now", "2026-01-10T11:06", garmin=missing, bridge=bridge)
-        self.assertEqual((code, out["bridge"]["card"]["detail"]), (0, "Keep your planned walk short."))
+            self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
+            self.assertFalse(bridge.put_calls)
+            self.assertEqual(bridge.checkin_calls[-1]["result"], "awaiting_sleep")
+        self.assertEqual(len(bridge.checkin_calls), 2)
 
     def test_bedtime_preview_and_final_use_the_same_time(self):
         bridge = FakeBridge()
@@ -765,7 +776,9 @@ class CloudAndMetricsTest(unittest.TestCase):
             def activities(self, *args, **kwargs):
                 return {"message": "unavailable"}
 
-        yesterday, _, complete = brief.fetch_yesterday_activities(NoData(), "2026-01-09")
+        now = dt.datetime(2026, 1, 10, 9, tzinfo=brief.ZoneInfo(TZ))
+        yesterday, _, complete, today = brief.fetch_morning_activities(NoData(), now.tzinfo, now)
+        self.assertEqual(today, [])
         facts = brief.personal_training_load(NoData(), dt.date(2026, 1, 10), yesterday, complete)
         self.assertFalse(complete)
         self.assertIsNone(facts["yesterday_load"])

@@ -55,6 +55,21 @@ def host_job(row):
     return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
 
 
+def service_gaps(selected, jobs):
+    """Known gaps between the selection and the host jobs; None when the jobs were not listed.
+
+    The watch morning card appears only after last night's sleep reaches Garmin, so it needs an
+    enabled webhook job (the same endpoint as post-workout, routed by reason)."""
+    if jobs is None:
+        return None
+    watch_morning = ((selected is not None and selected["channel"] == "watch" and "morning" in selected["services"])
+                     or any(job["service"] == "morning" and job["channel"] == "watch" for job in jobs))
+    if watch_morning and not any(job["service"] == "morning" and job["channel"] == "watch"
+                                 and job["trigger"] == "webhook" and job["enabled"] for job in jobs):
+        return [{"service": "morning", "channel": "watch", "missing": "webhook"}]
+    return []
+
+
 def run(args, path, write_private, timezone):
     """Selecting is atomic. Reading never schedules, pairs, posts, or verifies a host run."""
     if args.operation == "select":
@@ -73,4 +88,4 @@ def run(args, path, write_private, timezone):
         if not isinstance(rows, list):
             raise ValueError("host job listing must be a JSON array")
         jobs = [host_job(row) for row in rows]
-    return {"kind": "service_status", "selection": selected, "host_jobs": jobs}
+    return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
