@@ -968,8 +968,13 @@ def activity_end_epoch(row, start, now):
     return None
 
 
-def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None):
-    """Return one undelivered activity and dated evidence for the rest of today's plan."""
+def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None,
+             await_new=False):
+    """Return one undelivered activity and dated evidence for the rest of today's plan.
+
+    await_new: when every activity Garmin has for today was already handled, report that a new one
+    is awaited (exit 10) instead of already_sent (exit 11). The Bridge post path uses it.
+    """
     today = now.date().isoformat()
     yesterday = (now.date() - dt.timedelta(days=1)).isoformat()
     rows, complete = fetch_activities_range(garmin, yesterday, today)
@@ -1014,6 +1019,11 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy
         pending = [selected] + [item for item in pending if item is not selected]
     if latest:
         pending = [pending[0] if requested_id is not None else records[-1][1]]
+    if not pending and await_new:
+        # Every activity Garmin has for today was handled; a workout the watch just saved may not
+        # have reached Garmin yet. Bridge opens a wait only when this answers its activity wake.
+        raise Outcome(EXIT_LATER, "later", f"no new completed activity synced for {today} yet",
+                      {"awaiting_activity": True})
     if not pending:
         raise Outcome(EXIT_DONE, "already_sent", f"all identified activities for {today} were already processed")
     return {"kind": "activity", "status": "ready", "date": today, "timezone": str(tz), "checked_at": hhmm(now),
@@ -2031,7 +2041,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
 
     try:
         facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
-                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
+                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id,
+                         await_new=per_activity)
     except Outcome as outcome:
         if outcome.details.pop("awaiting_activity", False):
             outcome.details["bridge"] = report_awaiting_activity(bridge, target_date)

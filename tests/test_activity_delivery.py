@@ -195,9 +195,12 @@ class ActivityDeliveryTest(unittest.TestCase):
             facts = self.run_activity("20:00", "--post", "--activity-id", str(aid), "--record-only", bridge=bridge)
             self.assertEqual((facts["activity"]["id"], facts["remaining_activities"]), (aid, remaining))
             self.assertTrue(facts["bridge"]["per_activity"])
+        # Every synced workout is handled: a later wake (a second workout not yet in Garmin) reports
+        # awaiting_activity so Bridge can keep the post-workout wait open.
         with self.assertRaises(brief.Outcome) as skipped:
             self.run_activity("20:10", "--post", bridge=bridge)
-        self.assertEqual(skipped.exception.code, brief.EXIT_DONE)
+        self.assertEqual(skipped.exception.code, brief.EXIT_LATER)
+        self.assertEqual(bridge.checkin_calls[-1]["result"], "awaiting_activity")
         self.assertFalse(list(self.root.iterdir()))
 
     def test_completion_time_uses_actual_elapsed_or_explicit_utc_end(self):
