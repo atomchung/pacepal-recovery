@@ -11,10 +11,10 @@
     "payoff": "payoff"
   },
   "tone_colors": {
-    "alert": "#FF7A6B",
+    "alert": "#8BB8E8",
     "caution": "#E8C26A",
     "calm": "#8BB8E8",
-    "easy": "#D7C29E",
+    "easy": "#E8C26A",
     "good": "#9CC28A",
     "payoff": "#F5C542",
     "neutral": "#F1E6D0"
