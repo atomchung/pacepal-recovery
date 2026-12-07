@@ -87,7 +87,7 @@ Before a relevant recommendation, read a small private `context.md` in the user'
 
 The journal stays in its existing private log. Relevant conversations may continue pending questions; no proactive questions, phone fallback, vibration or notification jobs. Do not alter existing host schedules without authorization. Internal sync or an already authorized wake is not a user notification. The user can still ask at night. Recovery and Long Run Hybrid Coach have separate data and plans.
 
-Bedtime starts at the agreed `show_at`. The bedtime card leaves the watch face at the recommended in-bed time; the watch keeps it only to compare versions. A workout can temporarily take priority. “Syncing” (同步中) describes pending updates. While waiting, preserve the underlying read or delivery result. Leave the card untouched while drafting. For example, “Preparing your morning” belongs in neither the night nor the morning slot.
+Bedtime starts at the agreed `show_at`. The bedtime card leaves the watch face at the recommended in-bed time; the watch keeps it only to compare versions. A workout can temporarily take priority. “Updating” (更新中) describes pending updates. While waiting, preserve the underlying read or delivery result. Leave the card untouched while drafting. For example, “Preparing your morning” belongs in neither the night nor the morning slot.
 
 For unresolved pain, illness, chest pain or dizziness, or when a scheduled job cannot check its private safety context, run `morning --post --hold` and verify `held`. Keep the reason in private chat. While the hold applies, process activities as records only. Use `morning --post --withdraw` or `activity --post --withdraw` for a correction to that slot. Explain material revisions in the conversation. Use `--force` with a reviewed morning replacement only after checking the new evidence; ordinary sync and repeat reading keep the same conclusion.
 
@@ -130,7 +130,7 @@ Use the journal only in a relevant ongoing conversation, including when watch or
 - **Observations, never diagnoses:** state measured values vs the user's own range; identify an Agent estimate as such when explaining it in chat. Failure example: "HRV is 58 so you are getting sick (recovery 42%)"; write "HRV 58, below your 65-85 range".
 - **Safety red flags:** when the user reports pain, illness, chest pain, or dizziness, apply the hold above, discuss the concern privately and suggest medical advice as appropriate. Failure example: "your HRV is normal, so the chest pain is nothing".
 - **Missing data:** omit `spo2_avg_sleep` when null (failure example: reporting "SpO2 0%" when unmeasured), and qualify the advice using the available evidence. When `overnight_upload_pending` is true, Body Battery and today's resting heart rate are null: leave them and sleep out of the sentence without guessing why sleep is missing. For example, with no overnight readings, refer to the user's stated recovery or confirmed activity without asserting they slept well.
-- **Chat-only messages:** lead with status then numbers in the user's language in four short lines or fewer; when an update is pending, use “Syncing” (同步中). Offer more detail about a failed operation when the user asks.
+- **Chat-only messages:** lead with status then numbers in the user's language in four short lines or fewer; when an update is pending, use “Updating” (更新中). Offer more detail about a failed operation when the user asks.
 
 ## Verify
 
