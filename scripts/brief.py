@@ -63,11 +63,10 @@ BRIDGE_MAX_RETRIES = 2
 BRIDGE_RETRY_BACKOFF = (0.5, 1.0)
 MAX_HEADLINE = 18
 MAX_SUB = 26
+SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
+SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
 MAX_DETAIL = 120
 MAX_PLAN = 72
-MAX_NOTIFY_TITLE = 20
-MAX_NOTIFY_SUB = 30
-MAX_NOTIFY_BODY = 80
 MAX_CHECKIN_REASON = 120
 MAX_CARD_TTL_SECONDS = 64800
 
@@ -822,8 +821,12 @@ def end_morning_window(bridge, target_date):
                    "bridge": {"action": "checkin", "slot": "morning", "result": "quiet", "reason": "sleep_missing"}})
 
 
-def wait_for_sleep(bridge, status_data, garmin, tz, now, history):
-    """Publish nothing for a usual wearer whose sleep is missing before the cutoff; report the wait."""
+def wait_for_sleep(bridge, status_data, garmin, tz, now, history, host_jobs=None):
+    """Publish nothing for a usual wearer whose sleep is missing before the cutoff; report the wait.
+
+    `host_jobs` is the host's own job listing (see `services status --jobs`). The earliest enabled
+    scheduled watch morning run before the cutoff goes to Bridge as `host_next_run_at`, so Bridge
+    knows someone picks the wait up without a wake. Without a listing nothing is sent."""
     today = now.date()
     target_date = today.isoformat()
     until = sleep_cutoff(today, tz)
@@ -838,9 +841,13 @@ def wait_for_sleep(bridge, status_data, garmin, tz, now, history):
                "until_local": dt.datetime.fromtimestamp(until, tz).isoformat(),
                "recheck_local": [hhmm(dt.datetime.fromtimestamp(t, tz)) for t in recheck]}
     if until - now_ts <= max_ahead:
-        bridge.check_in("morning", target_date, "awaiting_sleep", until=until, recheck_at=recheck)
+        host_next = services.next_host_morning_run(host_jobs, now_ts, until)
+        bridge.check_in("morning", target_date, "awaiting_sleep", until=until, recheck_at=recheck,
+                        host_next_run_at=host_next)
         details["bridge"] = {"action": "checkin", "slot": "morning", "result": "awaiting_sleep",
                              "until": until, "recheck_at": recheck}
+        if host_next is not None:
+            details["bridge"]["host_next_run_at"] = host_next
     else:
         # Only before 01:00 on a day whose clocks fall back: the cutoff is over 18 h away, beyond what
         # Bridge accepts. The first wrist raise or a later run reports the wait.
@@ -937,6 +944,11 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
 
 # ---------- post-workout activity ----------
 
+def suggestion_sub(activity_text, minutes, card_lang):
+    """The morning card's second line: the suggested activity, then minutes joined to the unit."""
+    return f"{activity_text.strip()} {minutes.strip()}{SUGGEST_UNITS.get(card_lang, 'min')}"
+
+
 def activity_end_epoch(row, start, now):
     """Use a provider end instant or elapsed wall time; active/moving duration excludes pauses."""
     def utc_epoch(value):
@@ -963,8 +975,13 @@ def activity_end_epoch(row, start, now):
     return None
 
 
-def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None):
-    """Return one undelivered activity and dated evidence for the rest of today's plan."""
+def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None,
+             await_new=False):
+    """Return one undelivered activity and dated evidence for the rest of today's plan.
+
+    await_new: when every activity Garmin has for today was already handled, report that a new one
+    is awaited (exit 10) instead of already_sent (exit 11). The Bridge post path uses it.
+    """
     today = now.date().isoformat()
     yesterday = (now.date() - dt.timedelta(days=1)).isoformat()
     rows, complete = fetch_activities_range(garmin, yesterday, today)
@@ -995,7 +1012,8 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy
             known_ids.add(identity)
     records.sort(key=lambda record: (record[1]["activity_end_at"] or record[0].timestamp(), str(record[1]["id"])))
     if not records:
-        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet")
+        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet",
+                      {"awaiting_activity": True})
     pending = [item for start, item in records
                if key_for_id(item["id"]) not in delivered and
                (legacy_before is None or (item["activity_end_at"] or start.timestamp()) > legacy_before)]
@@ -1008,6 +1026,11 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy
         pending = [selected] + [item for item in pending if item is not selected]
     if latest:
         pending = [pending[0] if requested_id is not None else records[-1][1]]
+    if not pending and await_new:
+        # Every activity Garmin has for today was handled; a workout the watch just saved may not
+        # have reached Garmin yet. Bridge opens a wait only when this answers its activity wake.
+        raise Outcome(EXIT_LATER, "later", f"no new completed activity synced for {today} yet",
+                      {"awaiting_activity": True})
     if not pending:
         raise Outcome(EXIT_DONE, "already_sent", f"all identified activities for {today} were already processed")
     return {"kind": "activity", "status": "ready", "date": today, "timezone": str(tz), "checked_at": hhmm(now),
@@ -1288,7 +1311,7 @@ class BridgeClient:
     def put_card(self, slot, card):
         return self.request("PUT", f"/v1/agent/cards/{slot}", card)
 
-    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None):
+    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
         body = {"slot": slot, "for_date": for_date, "result": result}
         if reason:
             cleaned = ascii_clean(reason, MAX_CHECKIN_REASON)
@@ -1298,6 +1321,8 @@ class BridgeClient:
             body["until"] = until
         if recheck_at:
             body["recheck_at"] = list(recheck_at)
+        if host_next_run_at is not None:
+            body["host_next_run_at"] = host_next_run_at
         return self.request("POST", "/v1/agent/checkins", body)
 
     def clear_card(self, slot, for_date, *, hold=False):
@@ -1396,7 +1421,6 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         "headline": headline,
         "sub": sub,
         "detail": detail,
-        "decay": "window",
         "show_at": show_at,
         "expires_at": expires_at,
     }
@@ -1494,7 +1518,6 @@ def build_activity_card(facts, *, lang="en"):
         "headline": headline,
         "sub": sub,
         "detail": detail,
-        "decay": "seen",
         "show_in_min": 0,
         "expires_in_min": 180,
     }
@@ -1518,7 +1541,6 @@ def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
         "headline": headline,
         "sub": sub,
         "detail": ascii_clean(detail, MAX_DETAIL),
-        "decay": "seen",
         "show_in_min": 0,
         "expires_in_min": min(max(40, int(expires_in_min)), MAX_CARD_TTL_SECONDS // 60),
     }
@@ -1535,20 +1557,20 @@ def expected_watch_sync_within_min(now_local, last_sync_at):
 
 
 def resolve_morning_card_style(state_arg, recovery_score):
-    """Select watch card state, tone, and decay from explicit state or recovery score."""
+    """Select watch card state and tone from explicit state or recovery score."""
     if state_arg == "push":
-        return "push", "good", "seen"
+        return "push", "good"
     if state_arg == "rest":
-        return "rest", "alert", "window"
+        return "rest", "alert"
     if state_arg == "easy":
-        return "easy", "easy", "seen"
+        return "easy", "easy"
     if recovery_score is not None:
         if recovery_score >= 67:
-            return "push", "good", "seen"
+            return "push", "good"
         if recovery_score <= 33:
-            return "rest", "alert", "window"
-        return "easy", "easy", "seen"
-    return "easy", "neutral", "seen"
+            return "rest", "alert"
+        return "easy", "easy"
+    return "easy", "neutral"
 
 
 def default_morning_headline(state, card_lang, recovery_score):
@@ -1655,14 +1677,20 @@ def parse_args(argv):
     activity_cmd.add_argument("--record-only", action="store_true", help="mark this reviewed activity handled without publishing a card")
     for name in ("morning", "activity"):
         sub.choices[name].add_argument("--withdraw", action="store_true", help="withdraw this date's slot")
+    sub.choices["morning"].add_argument("--host-jobs", metavar="FILE",
+                                        help="current host scheduler rows (same JSON as `services status --jobs`, or -); "
+                                             "reports the next scheduled morning run to Wrist Bridge while the card waits for sleep")
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation, up to 120 printable BMP characters")
     sub.choices["morning"].add_argument("--state", choices=("push", "easy", "rest"),
                                         help="watch card pose and tone override (defaults from --recovery-score when provided)")
     sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
     sub.choices["morning"].add_argument("--sub", help="optional watch card subtitle override, up to 26 printable BMP characters")
     sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
+    sub.choices["morning"].add_argument("--suggest", nargs=2, metavar=("ACTIVITY", "MINUTES"),
+                                        help="today's suggested activity and minutes (N or LOW-HIGH), "
+                                             "shown as the watch card's second line, e.g. 'Easy run' 40")
     sub.choices["morning"].add_argument("--target-load", type=int, nargs=2, metavar=("LOW", "HIGH"),
-                                        help="agent-selected training load range in Garmin activity load units")
+                                        help="accepted for older prompts; the watch no longer shows a load range")
     sub.choices["morning"].add_argument("--coach-plan", help="final watch text for today's accepted plan")
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-plan", help="confirm the remaining session at its accepted time with this reviewed title (omit if cancelled or uncertain)")
@@ -1792,10 +1820,14 @@ def sync_response_bytes(slot, card):
     """Bytes of the largest watch sync response Bridge projects before accepting `card`.
 
     Mirrors Bridge's card validator: the full wire card, and the card without its optional plan
-    and notify but with its date and kind, each in an envelope with the largest versions and times."""
+    but with its date and kind, each in an envelope with the largest versions and times."""
+    # Bridge fills `decay` on every card it sends to the watch and may still emit `notify: null`;
+    # both count toward the response size. Bedtime cards, and rest cards on older Bridges, carry
+    # the longer "window", so the projection uses it for those states and never undercounts.
+    decay = "window" if card["state"] in ("rest", "bedtime") else "seen"
     wire = {"ver": WIRE_MAX_VER, "state": card["state"], "tone": card["tone"], "headline": card["headline"],
-            "sub": card["sub"], "detail": card["detail"], "decay": card["decay"],
-            "show_at": card["show_at"], "expires_at": card["expires_at"], "notify": card.get("notify")}
+            "sub": card["sub"], "detail": card["detail"], "decay": decay,
+            "show_at": card["show_at"], "expires_at": card["expires_at"], "notify": None}
     if card.get("plan") is not None:
         wire["plan"] = card["plan"]
     if card.get("activity_end_at") is not None:
@@ -1850,6 +1882,20 @@ def publish_daily_card(bridge, status, slot, card, force):
     return result
 
 
+def report_awaiting_activity(bridge, for_date):
+    """Tell Wrist Bridge that Garmin has no new completed activity yet; the run then ends, never waits.
+
+    Bridge rechecks on a long press and once on its own, and the watch shows the sync hint. An older
+    Bridge that does not know the result rejects it: log that and keep the exit-10 outcome."""
+    report = {"action": "checkin", "slot": "day", "result": "awaiting_activity"}
+    try:
+        bridge.check_in("day", for_date, "awaiting_activity")
+    except Outcome as err:
+        print(f"Wrist Bridge did not accept awaiting_activity: {err.reason}", file=sys.stderr)
+        return {"action": "none", "slot": "day", "reason": "awaiting_activity_not_accepted"}
+    return report
+
+
 def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     """Stateless Wrist Bridge mode: pre-check Bridge before Garmin, never read/write sent.json."""
     bridge = make_bridge(args, bridge_factory)
@@ -1900,13 +1946,17 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
 
     if args.command == "morning":
         plan = load_optional_plan(args)
+        try:
+            host_jobs = services.read_host_jobs(args.host_jobs) if args.host_jobs else None
+        except (OSError, ValueError) as exc:
+            raise Outcome(EXIT_CONFIG, "error", f"invalid --host-jobs listing: {exc}") from None
         history = sleep_history(garmin, now.date())
         # A Bridge without morning_wait in its status cannot hold the wait: publish without sleep.
         if "morning_wait" in status_data and usual_wearer(history["recorded_prev_7"]):
             if morning_window_closed(now, tz, now.date()):
                 end_morning_window(bridge, target_date)
             if not sleep_arrived(history["last"]):
-                wait_for_sleep(bridge, status_data, garmin, tz, now, history)
+                wait_for_sleep(bridge, status_data, garmin, tz, now, history, host_jobs)
         facts = morning(garmin, tz, now, {}, force=True, history=history)
         sessions = coach.find_today_sessions(plan, target_date)
         facts["planned_sessions"] = sessions
@@ -1917,12 +1967,12 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "Without an accepted session, suggest an option using recorded_days_by_activity "
                 "and available recovery evidence. Omit --coach-plan. "
                 "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
-                "Include --recovery-score N and --target-load LOW HIGH only when supported. "
+                "Include --recovery-score N and --suggest ACTIVITY MINUTES only when supported. "
                 "Scheduled runs stay silent."
             )
             facts["bridge"] = {"action": "none", "slot": slot}
             return facts
-        state, tone, decay = resolve_morning_card_style(args.state, args.recovery_score)
+        state, tone = resolve_morning_card_style(args.state, args.recovery_score)
         headline = (
             ascii_clean(args.headline.strip(), MAX_HEADLINE, uppercase=True)
             if args.headline is not None
@@ -1930,16 +1980,14 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         )
         if args.sub is not None:
             sub_text = args.sub.strip()
-        elif args.target_load is not None:
-            label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
-            low, high = args.target_load
-            sub_text = f"{label} {low}-{high}"
+        elif args.suggest is not None:
+            sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
         else:
             sub_text = ascii_clean(args.coach_detail, MAX_SUB)
         card = {"for_date": target_date, "state": state, "tone": tone,
                 "headline": headline,
                 "sub": sub_text,
-                "detail": args.coach_detail.strip(), "decay": decay, "show_at": int(now.timestamp()),
+                "detail": args.coach_detail.strip(), "show_at": int(now.timestamp()),
                 "expires_at": min(int(dt.datetime.combine(now.date() + dt.timedelta(days=1),
                                                            dt.time(), tzinfo=tz).timestamp()),
                                   int(now.timestamp()) + MAX_CARD_TTL_SECONDS)}
@@ -2001,8 +2049,14 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     def key_for_id(activity_id):
         return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
-                     key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
+    try:
+        facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
+                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id,
+                         await_new=per_activity)
+    except Outcome as outcome:
+        if outcome.details.pop("awaiting_activity", False):
+            outcome.details["bridge"] = report_awaiting_activity(bridge, target_date)
+        raise
     morning_context = _extract_slot_card(status_data, "morning")
     if morning_context and (morning_context.get("for_date") != target_date
                             or (morning_context.get("expires_at") or 0) <= now.timestamp()):
@@ -2562,9 +2616,20 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             raise Outcome(EXIT_CONFIG, "error", "--recovery-score must be between 0 and 100")
         if args.target_load is not None and not 0 <= args.target_load[0] <= args.target_load[1] <= 9999:
             raise Outcome(EXIT_CONFIG, "error", "--target-load requires an ordered range from 0 to 9999")
-        if (args.recovery_score is not None or args.target_load is not None
+        if args.suggest is not None:
+            if args.sub is not None:
+                raise Outcome(EXIT_CONFIG, "error", "use either --sub or --suggest for the watch card's second line")
+            activity_text, minutes = args.suggest[0].strip(), args.suggest[1].strip()
+            span = SUGGEST_MINUTES.fullmatch(minutes)
+            if not span or not 1 <= int(span[1]) <= int(span[2] or span[1]) <= 600:
+                raise Outcome(EXIT_CONFIG, "error", "--suggest MINUTES must be N or LOW-HIGH between 1 and 600")
+            if (not activity_text or not coach.is_printable_watch_text(activity_text)
+                    or len(suggestion_sub(activity_text, minutes, "en")) > MAX_SUB):
+                raise Outcome(EXIT_CONFIG, "error",
+                              f"--suggest ACTIVITY and MINUTES must fit {MAX_SUB} printable BMP characters with the unit")
+        if (args.recovery_score is not None or args.target_load is not None or args.suggest is not None
                 or args.state is not None or args.headline is not None or args.sub is not None) and not args.coach_detail:
-            raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and target alongside the agent's final --coach-detail")
+            raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and suggestion alongside the agent's final --coach-detail")
         for name, text, limit in (("--coach-detail", args.coach_detail, MAX_DETAIL),
                                   ("--coach-plan", args.coach_plan, MAX_PLAN),
                                   ("--headline", args.headline, MAX_HEADLINE),

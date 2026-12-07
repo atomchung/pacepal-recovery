@@ -158,6 +158,8 @@ class ActivityDeliveryTest(unittest.TestCase):
         with self.assertRaises(brief.Outcome) as empty:
             self.run_activity("20:00", "--post", "--preview", bridge=bridge)
         self.assertEqual(empty.exception.code, brief.EXIT_LATER)
+        awaiting = [("day", "awaiting_activity")]
+        self.assertEqual([(c["slot"], c["result"]) for c in bridge.checkin_calls], awaiting)
         for suffix in [("--coach-detail", "an unbound note"), ("--activity-id", "bad"),
                        ("--activity-id", "1", "--coach-detail", "x" * 121),
                        ("--activity-id", "1", "--coach-detail", "invalid\nline"),
@@ -165,7 +167,8 @@ class ActivityDeliveryTest(unittest.TestCase):
             with self.subTest(flags=suffix), self.assertRaises(brief.Outcome) as invalid:
                 self.run_activity("20:00", "--post", *suffix, bridge=bridge)
             self.assertEqual(invalid.exception.code, brief.EXIT_CONFIG)
-        self.assertFalse(bridge.put_calls or bridge.checkin_calls)
+        self.assertFalse(bridge.put_calls)
+        self.assertEqual([(c["slot"], c["result"]) for c in bridge.checkin_calls], awaiting)
 
     def test_post_retries_failed_delivery_and_drains_backlog_without_local_markers(self):
         class ReceiptsBridge(fixtures.FakeBridge):
@@ -192,9 +195,12 @@ class ActivityDeliveryTest(unittest.TestCase):
             facts = self.run_activity("20:00", "--post", "--activity-id", str(aid), "--record-only", bridge=bridge)
             self.assertEqual((facts["activity"]["id"], facts["remaining_activities"]), (aid, remaining))
             self.assertTrue(facts["bridge"]["per_activity"])
+        # Every synced workout is handled: a later wake (a second workout not yet in Garmin) reports
+        # awaiting_activity so Bridge can keep the post-workout wait open.
         with self.assertRaises(brief.Outcome) as skipped:
             self.run_activity("20:10", "--post", bridge=bridge)
-        self.assertEqual(skipped.exception.code, brief.EXIT_DONE)
+        self.assertEqual(skipped.exception.code, brief.EXIT_LATER)
+        self.assertEqual(bridge.checkin_calls[-1]["result"], "awaiting_activity")
         self.assertFalse(list(self.root.iterdir()))
 
     def test_completion_time_uses_actual_elapsed_or_explicit_utc_end(self):

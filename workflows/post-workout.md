@@ -8,4 +8,11 @@ Publish the reviewed sentence with `activity --post --activity-id ID --coach-det
 
 After a confirmed publication or record-only result, read its `remaining_activities`. If positive, start the next activity with a fresh preview in the same channel. Serialize the runs and omit `--force`. On exit 10 or 11 end the current run silently. This count is the backlog of synced records awaiting delivery, not the number of workouts the user has left to do. Zero describes only this check. When `activities_complete` is false, report incomplete coverage if discussing remaining workouts. The watch has one day slot. If several cards arrive before the next watch sync, the watch may show only the most recent useful activity by completion time.
 
-**When Garmin data arrives late.** A watch event can precede the Garmin record and has no activity ID. Do not invent analysis. Review late records when the user returns or an already authorized internal wake occurs; an already authorized internal silent sync or catch-up may check again; do not create user notifications or question schedules. A late earlier workout must not replace a later known activity on the watch.
+**When Garmin data arrives late.** A watch event can precede the Garmin record and has no activity ID. Do not invent analysis, and do not wait or poll inside the run.
+
+1. When Garmin has no new completed activity, `activity --post` (preview included) posts a `day` check-in with result `awaiting_activity` for the local date, reports it under `bridge`, and exits 10. End the run quietly. An older Wrist Bridge that rejects the result still gives exit 10; `bridge.action` is `none`.
+2. Wrist Bridge wakes you again when the user long-presses the watch, and once on its own. If the activity is now in Garmin, write the review as above. If it is still missing, the run posts `awaiting_activity` again.
+3. While Wrist Bridge waits, the watch shows 「到 Garmin Connect app 同步運動資料」 on the last long-press page. The assistant writes no hint.
+4. Three hours after the workout everything ends silently; do not create user notifications or question schedules.
+
+A late earlier workout must not replace a later known activity on the watch.

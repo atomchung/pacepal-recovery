@@ -837,7 +837,6 @@ def build_planned_activity_card(
         "headline": headline,
         "sub": clean_watch_text(sub, MAX_SUB),
         "detail": clean_watch_text(detail, MAX_DETAIL),
-        "decay": "seen",
         "show_in_min": 0,
         "expires_in_min": 180,
     }
