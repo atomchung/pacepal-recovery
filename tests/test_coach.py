@@ -344,6 +344,10 @@ class CjkSpacingTests(unittest.TestCase):
             "今晚要睡8小時10分鐘": "今晚要睡 8小時 10分鐘",
             "（改自5x1k）": "（改自 5x1k）",
             "HRV 80, sleep 7h30min.": "HRV 80, sleep 7h30min.",
+            "已經 2 小時沒怎麼動": "已經 2小時沒怎麼動",
+            "睡了 7.5 小時": "睡了 7.5小時",
+            "第 2 組改慢跑": "第 2 組改慢跑",
+            "第3圈": "第 3 圈",
         }
         for raw, want in cases.items():
             with self.subTest(raw=raw):

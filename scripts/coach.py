@@ -101,20 +101,28 @@ _HAN = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _CJK_UNITS = ("分鐘", "分钟", "小時", "小时", "公里", "公尺", "毫秒", "分", "秒", "天", "次", "步", "圈", "組", "组", "米")
 _HAN_BEFORE_LATIN = re.compile(rf"([{_HAN}])(?=[A-Za-z0-9<>@+])")
 _LATIN_BEFORE_HAN = re.compile(rf"([A-Za-z0-9%])(?=[{_HAN}])")
+# A number then spaces then a unit; an ordinal ("第 3 組") keeps its space.
+_NUMBER_SPACE_UNIT = re.compile(rf"(第 ?)?(\d+(?:\.\d+)?) +(?=(?:{'|'.join(_CJK_UNITS)}))")
 
 
 def cjk_spacing(text: str) -> str:
     """Put one space between Chinese and Latin letters or digits ("睡了 6小時", "HRV 58 偏低").
 
-    A digit followed by a Chinese unit stays attached, and full-width punctuation gets no space."""
+    A number and its Chinese unit are written together ("6 小時" becomes "6小時"), except after
+    第; full-width punctuation gets no space."""
     text = _HAN_BEFORE_LATIN.sub(r"\1 ", text)
 
     def after_latin(m: re.Match) -> str:
         if m.group(1).isdigit() and text.startswith(_CJK_UNITS, m.end()):
-            return m.group(1)
+            number_start = m.start(1)
+            while number_start > 0 and (text[number_start - 1].isdigit() or text[number_start - 1] == "."):
+                number_start -= 1
+            if not text[:number_start].rstrip(" ").endswith("第"):
+                return m.group(1)
         return m.group(1) + " "
 
-    return _LATIN_BEFORE_HAN.sub(after_latin, text)
+    text = _LATIN_BEFORE_HAN.sub(after_latin, text)
+    return _NUMBER_SPACE_UNIT.sub(lambda m: m.group(0) if m.group(1) else m.group(2), text)
 
 
 def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
