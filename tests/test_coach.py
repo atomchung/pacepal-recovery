@@ -98,7 +98,8 @@ def assert_card_matches_contract(tc: unittest.TestCase, card: dict):
     ml = LIMITS["max_lengths"]
     tc.assertIn(card["state"], LIMITS["states"])
     tc.assertIn(card["tone"], LIMITS["tones"])
-    tc.assertIn(card["decay"], LIMITS["decays"])
+    tc.assertNotIn("decay", card)
+    tc.assertNotIn("notify", card)
     tc.assertLessEqual(len(card["headline"]), ml["headline"])
     tc.assertEqual(card["headline"], card["headline"].upper())
     tc.assertLessEqual(len(card["sub"]), ml["sub"])
@@ -117,10 +118,10 @@ def assert_card_matches_contract(tc: unittest.TestCase, card: dict):
         "headline": card["headline"],
         "sub": card["sub"],
         "detail": card["detail"],
-        "decay": card["decay"],
+        "decay": "seen",
         "show_at": 1796083200,
         "expires_at": 1796140800,
-        "notify": card.get("notify"),
+        "notify": None,
     }
     if card.get("plan") is not None:
         wire_card["plan"] = card["plan"]

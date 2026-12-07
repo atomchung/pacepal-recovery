@@ -121,7 +121,7 @@ class WaitBridge(fixtures.FakeBridge):
         self.wait["raise_at"] = when
         self.wait["wakes_used"] += 1
 
-    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None):
+    def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
         body = {"slot": slot, "for_date": for_date, "result": result}
         if reason:
             body["reason"] = reason
@@ -129,6 +129,10 @@ class WaitBridge(fixtures.FakeBridge):
             body["until"] = until
         if recheck_at:
             body["recheck_at"] = list(recheck_at)
+        if host_next_run_at is not None:
+            assert result == "awaiting_sleep" and type(host_next_run_at) is int, body
+            assert self.now_ts < host_next_run_at < until, body
+            body["host_next_run_at"] = host_next_run_at
         self.checkin_bodies.append(body)
         if result == "awaiting_sleep":  # section 3 of the contract
             assert slot == "morning", body
@@ -264,6 +268,52 @@ class MorningWaitTest(unittest.TestCase):
         # Bedtime from 17:55 does not wait for today's sleep either.
         code, out = self.run_bedtime(WaitBridge(), WaitGarmin(), "17:55")
         self.assertEqual((code, out["status"], out["sleep_basis"]), (0, "due", "usual"))
+
+    def host_jobs_file(self, *rows):
+        path = self.state / "host-jobs.json"
+        path.write_text(json.dumps(list(rows)), encoding="utf-8")
+        return str(path)
+
+    @staticmethod
+    def job(trigger="schedule", next_run="2026-01-10T10:00:00+08:00", *, service="morning", channel="watch", enabled=True):
+        row = {"id": f"{service}-{trigger}", "service": service, "channel": channel, "trigger": trigger, "enabled": enabled}
+        if trigger == "schedule":
+            row["next_run"] = next_run
+        return row
+
+    def test_wait_reports_the_next_scheduled_host_run_before_the_cutoff(self):
+        jobs = self.host_jobs_file(self.job("webhook"), self.job(next_run="2026-01-10T12:00:00+08:00"),
+                                   self.job(next_run="2026-01-10T10:00:00+08:00"),
+                                   self.job(next_run="2026-01-11T07:00:00+08:00"))
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        code, out = self.run_brief(bridge, garmin, "08:00", "--host-jobs", jobs)
+        self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
+        self.assertEqual(bridge.checkin_bodies[-1]["host_next_run_at"], ts("10:00"))
+        self.assertEqual(out["bridge"]["host_next_run_at"], ts("10:00"))
+
+    def test_wait_sends_no_host_run_time_it_does_not_know(self):
+        cases = {
+            "no listing": (),
+            "only a webhook job": (self.job("webhook"),),
+            "only a disabled schedule": (self.job(enabled=False),),
+            "run after the cutoff": (self.job(next_run="2026-01-10T18:00:00+08:00"),),
+            "run already past": (self.job(next_run="2026-01-10T07:00:00+08:00"),),
+            "other service or channel": (self.job(service="bedtime"), self.job(channel="chat")),
+        }
+        for label, rows in cases.items():
+            with self.subTest(label):
+                bridge, garmin = WaitBridge(), WaitGarmin()
+                extra = ("--host-jobs", self.host_jobs_file(*rows)) if label != "no listing" else ()
+                code, out = self.run_brief(bridge, garmin, "08:00", *extra)
+                self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
+                self.assertNotIn("host_next_run_at", bridge.checkin_bodies[-1])
+                self.assertNotIn("host_next_run_at", out["bridge"])
+
+    def test_unreadable_host_job_listing_is_a_config_error(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        code, out = self.run_brief(bridge, garmin, "08:00", "--host-jobs", str(self.state / "missing.json"))
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertEqual(bridge.checkin_bodies, [])
 
     def test_sleep_that_arrives_after_the_cutoff_gives_no_morning_card(self):
         bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="17:56")

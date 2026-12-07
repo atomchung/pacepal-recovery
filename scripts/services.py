@@ -72,6 +72,30 @@ def service_gaps(selected, jobs):
                        and job["trigger"] == trigger and job["enabled"] for job in jobs)]
 
 
+def read_host_jobs(path):
+    """Host job rows from a JSON file (or - for stdin), validated like `services status --jobs`."""
+    raw = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise ValueError("host job listing must be a JSON array")
+    return [host_job(row) for row in rows]
+
+
+def next_host_morning_run(jobs, now_ts, until):
+    """Epoch seconds of the earliest enabled scheduled watch morning run in (now_ts, until), else None.
+
+    Only a scheduled job counts: a webhook job runs when Wrist Bridge wakes the assistant, which is
+    exactly what is not available to someone who needs this time."""
+    times = []
+    for job in jobs or []:
+        if (job["service"] == "morning" and job["channel"] == "watch" and job["trigger"] == "schedule"
+                and job["enabled"] and job["next_run"]):
+            when = int(dt.datetime.fromisoformat(job["next_run"].replace("Z", "+00:00")).timestamp())
+            if now_ts < when < until:
+                times.append(when)
+    return min(times) if times else None
+
+
 def run(args, path, write_private, timezone):
     """Selecting is atomic. Reading never schedules, pairs, posts, or verifies a host run."""
     if args.operation == "select":
@@ -85,9 +109,5 @@ def run(args, path, write_private, timezone):
         selected = None
     jobs = None
     if args.jobs:
-        raw = sys.stdin.read() if args.jobs == "-" else Path(args.jobs).read_text(encoding="utf-8")
-        rows = json.loads(raw)
-        if not isinstance(rows, list):
-            raise ValueError("host job listing must be a JSON array")
-        jobs = [host_job(row) for row in rows]
+        jobs = read_host_jobs(args.jobs)
     return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}

@@ -21,9 +21,9 @@
   },
   "decays": ["seen", "window"],
   "default_decay_by_state": {
-    "rest": "window",
-    "breathe": "window",
-    "bedtime": "window",
+    "rest": "seen",
+    "breathe": "seen",
+    "bedtime": "seen",
     "easy": "seen",
     "push": "seen",
     "payoff": "seen"
@@ -32,7 +32,6 @@
   "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
   "notify_actions": ["ok", "snooze", "dismissed"],
-  "notify_states": ["rest", "bedtime"],
   "text_encoding": "utf-8-bmp-printable",
   "max_lengths": {
     "headline": 18,
