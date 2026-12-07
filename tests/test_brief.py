@@ -1588,6 +1588,30 @@ class AgentHostAndFailureReportTests(unittest.TestCase):
         self.assertIn("restore it into WRIST_BRIDGE_TOKEN", reason)
         self.assertEqual(reported, ["token_missing"])
 
+    def test_chat_only_runs_never_report_to_bridge(self):
+        os.environ.pop("GARMIN_PERSONAL_API_KEY", None)
+        os.environ.pop("GARMIN_BRIEF_FIXTURE", None)
+        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
+        reported = []
+        with patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+                patch.object(brief, "DEFAULT_KEY_FILE", pathlib.Path(self.tmp.name) / "no-key"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = brief.main(["check", "--tz", TZ])
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertEqual(reported, [])
+
+    def test_pair_claim_carries_the_host_given_on_the_command_line(self):
+        seen = []
+
+        def opener(req, timeout=None):
+            seen.append(req.get_header("User-agent"))
+            raise urllib.error.HTTPError(req.full_url, 410, "gone", {}, io.BytesIO(b"{}"))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            brief.main(["pair", "--code", "AP3HMEXQ", "--host", "dot", "--bridge-url", "http://127.0.0.1:9"],
+                       opener=opener)
+        self.assertIn("(agent=dot)", seen[0])
+
 
 if __name__ == "__main__":
     unittest.main()

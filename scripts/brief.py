@@ -876,6 +876,12 @@ def agent_host(args=None):
     return raw if raw in AGENT_HOSTS else "other"
 
 
+def uses_bridge(args):
+    """True for runs that talk to Wrist Bridge anyway; chat-only runs never contact it."""
+    return (args.command in ("pair", "watch-status", "wake")
+            or bool(getattr(args, "post", False)) or bool(getattr(args, "bridge", False)))
+
+
 def bridge_user_agent(args=None):
     host = agent_host(args)
     return f"{USER_AGENT} (agent={host})" if host else USER_AGENT
@@ -902,7 +908,8 @@ def report_failure(args, kind, *, opener=urllib.request.urlopen):
         return False
 
 
-def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, timeout=BRIDGE_TIMEOUT_SECONDS):
+def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, timeout=BRIDGE_TIMEOUT_SECONDS,
+                       user_agent=None):
     """Exchange an 8-character watch pairing code via POST /v1/pair/claim for a Bearer agent token."""
     code = re.sub(r"[\s\-]+", "", str(raw_code or "")).upper()
     if len(code) != 8:
@@ -916,7 +923,7 @@ def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, tim
         headers={
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": bridge_user_agent(),
+            "User-Agent": user_agent or bridge_user_agent(),
         },
     )
     try:
@@ -2177,7 +2184,8 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         }
     if args.command == "pair":
         url = bridge_url_only(args)
-        token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen)
+        token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen,
+                                   user_agent=bridge_user_agent(args))
         saved_path = write_private_text(bridge_token_file(args), token)
         result = {
             "kind": "pair",
@@ -2344,7 +2352,8 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None):
     try:
         facts = run(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     except Outcome as outcome:
-        if outcome.report and opener is None and bridge_factory is None and garmin_factory is None:
+        if (outcome.report and opener is None and bridge_factory is None and garmin_factory is None
+                and uses_bridge(args)):
             report_failure(args, outcome.report)
         if args.command != "fallback" or not args.text:
             print(json.dumps({"status": outcome.status, "reason": outcome.reason}, ensure_ascii=False))
