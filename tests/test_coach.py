@@ -316,11 +316,11 @@ class CoachCoreTests(unittest.TestCase):
         tempo_sess = plan["sessions"][2]
         self.assertEqual(
             coach.render_session_watch_plan(tempo_sess, lang="zht"),
-            "10分暖 + 20分@4:40-4:50 + 10分收",
+            "暖身 10分鐘 + 20分鐘 配速 4:40-4:50 + 收操 10分鐘",
         )
         self.assertEqual(
             coach.render_session_watch_plan(plan["sessions"][4], lang="zhs"),
-            "10分暖 + 4x1k@4:25(2分慢跑) + 5分收",
+            "热身 10分钟 + 4x1k 配速 4:25（慢跑 2分钟） + 放松 5分钟",
         )
 
         act_facts = {
@@ -331,6 +331,27 @@ class CoachCoreTests(unittest.TestCase):
         self.assertEqual(act_card_zht["state"], "payoff")
         self.assertEqual("跑步已記錄", act_card_zht["headline"])
         assert_card_matches_contract(self, act_card_zht)
+
+
+class CjkSpacingTests(unittest.TestCase):
+    def test_spaces_chinese_from_latin_and_digits(self):
+        cases = {
+            "睡7.5h、靜息心率穩定": "睡 7.5h、靜息心率穩定",
+            "昨晚睡了6小時，比平常少1小時。": "昨晚睡了 6小時，比平常少 1小時。",
+            "HRV 58偏低": "HRV 58 偏低",
+            "到Garmin Connect app同步": "到 Garmin Connect app 同步",
+            "輕鬆跑 <142": "輕鬆跑 <142",
+            "今晚要睡8小時10分鐘": "今晚要睡 8小時 10分鐘",
+            "（改自5x1k）": "（改自 5x1k）",
+            "HRV 80, sleep 7h30min.": "HRV 80, sleep 7h30min.",
+        }
+        for raw, want in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(coach.cjk_spacing(raw), want)
+
+    def test_watch_text_is_spaced_before_trimming(self):
+        self.assertEqual(coach.clean_watch_text("睡6小時，HRV偏低", 26), "睡 6小時，HRV 偏低")
+        self.assertLessEqual(len(coach.clean_watch_text("睡6小時" * 10, 26)), 26)
 
 
 class CoachCliIntegrationTests(unittest.TestCase):

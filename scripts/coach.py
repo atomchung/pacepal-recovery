@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -94,10 +95,33 @@ def is_printable_watch_text(text: str) -> bool:
     return all(is_printable_watch_char(ch) for ch in text)
 
 
+_HAN = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+# A number written straight before one of these units stays attached ("6小時", "10分鐘"); the watch
+# colours and wraps such a quantity as one piece.
+_CJK_UNITS = ("分鐘", "分钟", "小時", "小时", "公里", "公尺", "毫秒", "分", "秒", "天", "次", "步", "圈", "組", "组", "米")
+_HAN_BEFORE_LATIN = re.compile(rf"([{_HAN}])(?=[A-Za-z0-9<>@+])")
+_LATIN_BEFORE_HAN = re.compile(rf"([A-Za-z0-9%])(?=[{_HAN}])")
+
+
+def cjk_spacing(text: str) -> str:
+    """Put one space between Chinese and Latin letters or digits ("睡了 6小時", "HRV 58 偏低").
+
+    A digit followed by a Chinese unit stays attached, and full-width punctuation gets no space."""
+    text = _HAN_BEFORE_LATIN.sub(r"\1 ", text)
+
+    def after_latin(m: re.Match) -> str:
+        if m.group(1).isdigit() and text.startswith(_CJK_UNITS, m.end()):
+            return m.group(1)
+        return m.group(1) + " "
+
+    return _LATIN_BEFORE_HAN.sub(after_latin, text)
+
+
 def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
-    """Collapse whitespace, strip control/non-BMP chars, and trim to max_len."""
+    """Collapse whitespace, strip control/non-BMP chars, space Chinese from Latin and digits, and
+    trim to max_len."""
     cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
-    cleaned = " ".join(cleaned.split())
+    cleaned = " ".join(cjk_spacing(cleaned).split())
     if uppercase:
         cleaned = cleaned.upper()
     if len(cleaned) <= max_len:
@@ -190,16 +214,20 @@ def normalize_coach_activity(item: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- structured step rendering (aligned with Coach time_axis model) ----------
 
+def _zh_minutes(lang: str) -> str:
+    return "分钟" if lang == "zhs" else "分鐘"
+
+
 def _render_step_duration(step: dict[str, Any], lang: str = "en") -> str:
     is_zh = lang in ("zht", "zhs")
     if step.get("duration_min") is not None:
         val = float(step["duration_min"])
         num = f"{int(val)}" if val.is_integer() else f"{val:g}"
-        return f"{num}分" if is_zh else f"{num}min"
+        return f"{num}{_zh_minutes(lang)}" if is_zh else f"{num}min"
     if step.get("duration_sec") is not None:
         secs = int(round(float(step["duration_sec"])))
         if secs % 60 == 0 and secs >= 60:
-            return f"{secs // 60}分" if is_zh else f"{secs // 60}min"
+            return f"{secs // 60}{_zh_minutes(lang)}" if is_zh else f"{secs // 60}min"
         return f"{secs}秒" if is_zh else f"{secs}s"
     if step.get("distance_m") is not None:
         meters = int(round(float(step["distance_m"])))
@@ -218,7 +246,7 @@ def _render_step_target(target: Any, lang: str = "en") -> str:
     if kind == "pace":
         low = target.get("low_sec_per_km")
         high = target.get("high_sec_per_km")
-        at = "@" if is_zh else "@ "
+        at = ("配速 " if is_zh else "@ ")
         if low is not None and high is not None:
             if int(round(float(low))) == int(round(float(high))):
                 return f"{at}{format_pace(low)}"
@@ -227,7 +255,7 @@ def _render_step_target(target: Any, lang: str = "en") -> str:
             return f"{at}{format_pace(low)}"
     if kind == "hr_ceiling" and target.get("bpm") is not None:
         bpm = int(round(float(target["bpm"])))
-        return f"<{bpm}心率" if is_zh else f"<{bpm}bpm"
+        return f"心率 <{bpm}" if is_zh else f"<{bpm}bpm"
     return ""
 
 
@@ -239,21 +267,17 @@ def _render_work_step(step: dict[str, Any], lang: str = "en") -> str:
     lower = name.lower()
     if name and lower in ("wu", "warmup", "cd", "cooldown", "jog", "rest", "easy"):
         if is_zh:
+            zht = lang == "zht"
             zh_map = {
-                "wu": "暖",
-                "warmup": "暖",
-                "cd": "收",
-                "cooldown": "收",
+                "wu": "暖身" if zht else "热身",
+                "warmup": "暖身" if zht else "热身",
+                "cd": "收操" if zht else "放松",
+                "cooldown": "收操" if zht else "放松",
                 "jog": "慢跑",
-                "rest": "休",
-                "easy": "輕鬆" if lang == "zht" else "轻松",
+                "rest": "休息",
+                "easy": "輕鬆跑" if zht else "轻松跑",
             }
-            label = zh_map[lower]
-            if dur and not tgt:
-                return f"{dur}{label}"
-            if dur and tgt:
-                return f"{dur}{label}{tgt}"
-            return label
+            return " ".join(p for p in (zh_map[lower], dur, tgt) if p)
         label = "WU" if lower in ("wu", "warmup") else ("CD" if lower in ("cd", "cooldown") else lower)
         if dur and not tgt:
             return f"{dur} {label}"
@@ -261,9 +285,7 @@ def _render_work_step(step: dict[str, Any], lang: str = "en") -> str:
             return f"{dur} {label} {tgt}"
         return label
     if is_zh:
-        if dur and tgt:
-            return f"{dur}{tgt}"
-        return dur or tgt or name
+        return " ".join(p for p in (dur, tgt) if p) or name
     parts = [p for p in (dur, tgt) if p]
     if parts:
         return " ".join(parts)
@@ -291,7 +313,7 @@ def render_steps_watch_plan(steps: Any, lang: str = "en") -> str:
                 continue
             if len(work_parts) == 2:
                 if lang in ("zht", "zhs"):
-                    rendered.append(f"{int(reps)}x{work_parts[0]}({work_parts[1]})")
+                    rendered.append(f"{int(reps)}x{work_parts[0]}（{work_parts[1]}）")
                 else:
                     rendered.append(f"{int(reps)}x{work_parts[0]} ({work_parts[1]})")
             else:

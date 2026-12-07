@@ -24,8 +24,8 @@
 
 - **要做（Do）**：
   - 給出清晰的單一強度方向（`push` / `easy` / `rest` / `bedtime` / `breathe` / `payoff`）。
-  - 用觀測到的指標與使用者自己的基線對照（例如「HRV 58，低於你的 65–85 平衡區間」、「昨晚少睡 45 分鐘」）。
-  - 給出不綁死課表的日常恢復行動（補水、放輕強度、提早上床、暫停深呼吸 5 分鐘）。
+  - 用觀測到的指標與使用者自己的基線對照（例如「HRV 58，低於你的 65–85 平衡區間」、「昨晚少睡 45分鐘」）。
+  - 給出不綁死課表的日常恢復行動（補水、放輕強度、提早上床、暫停深呼吸 5分鐘）。
 - **嚴禁（Don't）**：
   - **不開課表、不改寫具體訓練內容**（訓練課表屬於專屬教練工具）。
   - **不做醫療診斷**（不說「你生病了／快感冒了／發炎了」）。
@@ -40,7 +40,7 @@
 | 晨間恢復偏低（英文卡 `detail`） | `HRV 58 (low), RHR +5, sleep 6h10min. Keep today light, hydrate, and rest early.` | `HRV is 58 so you are getting sick (recovery 42%). Skip running for 3 days.` | 醫療診斷＋偽造分數 |
 | 晨間恢復佳（英文卡 `detail`） | `HRV 80, sleep 7h30min. HRV is in your usual range. Green light for quality work.` | `Change tomorrow's 5x1k intervals to 6x1k at 4:05/km.` | 越界改寫訓練課表 |
 | 使用者回報胸痛／頭暈（聊天回覆） | 「你提到頭暈／胸痛，今天就先停練休息並觀察，若持續或加重請盡快就醫；先不看數據硬撐。」 | 「你昨晚 HRV 78 很正常，頭暈應該沒事，今天可以照常跑輕鬆跑。」 | 安全紅旗 |
-| 晨間聊天簡報（中文） | 「恢復偏低。昨晚睡 6 小時 10 分（需求 7 小時 30 分），HRV 58 低於你的 65–85 區間，靜息心率 +5。今天放輕強度、補水並提早休息。」 | 「你的身體目前處於發炎狀態，綜合恢復分數只有 38 分，建議把今天課表改成 30 分鐘 Zone 1。」 | 診斷＋缺乏依據的分數＋改課表 |
+| 晨間聊天簡報（中文） | 「恢復偏低。昨晚睡 6小時 10分鐘（需求 7小時 30分鐘），HRV 58 低於你的 65–85 區間，靜息心率 +5。今天放輕強度、補水並提早休息。」 | 「你的身體目前處於發炎狀態，綜合恢復分數只有 38分，建議把今天課表改成 30分鐘 Zone 1。」 | 診斷＋缺乏依據的分數＋改課表 |
 | 數據未同步（中文） | 「昨晚的資料還沒同步到 Garmin。把手錶放在手機旁、打開 Garmin Connect 等幾分鐘。」 | 「昨晚睡眠 0 小時、HRV 0、SpO2 0%，恢復極差。」 | 缺失值當作 0 |
 
 ---
@@ -55,24 +55,26 @@
   3. **`detail`（建議 55–80 字元，上限 120）**：用 2–3 個關鍵數字交代依據，接一句行動建議。長按閱讀頁以固定字級呈現，行數依裝置和語言決定。
 - **中文聊天／通知語氣**：先講結論方向，再講 1–2 行關鍵數字對照，最後 1 句直接建議；總長度不超過 4 短行。
 
-#### 長按閱讀頁的數字與單位
+#### 數字、單位與空格
 
-- **寫法**：實際量和差值都用阿拉伯數字，數字與單位連寫。英文小時用 `h`、分鐘用 `min`，例如 `You slept 6h, 1h less than usual.`、`Warm up for 10min.`、`5bpm`。英文分鐘用 `min`，公尺用 `m`。繁中寫「昨晚睡了6小時，比平常少1小時」和「暖身10分鐘」。
-- **顯示**：錶面會把數字和單位一起上色、一起換行，所以數字與單位之間不要加空格。
+- **數字與單位**：實際量和差值都用阿拉伯數字，數字與單位連寫。英文小時用 `h`、分鐘用 `min`、公尺用 `m`，例如 `You slept 6h, 1h less than usual.`、`Warm up for 10min.`、`5bpm`。中文小時寫「小時」、分鐘寫「分鐘」（簡中「小时」「分钟」）。錶面把數字和單位一起上色、一起換行。
+- **中文與數字、英文之間加一個半形空格**：「昨晚睡了 6小時，比平常少 1小時」「HRV 58 偏低」「到 Garmin Connect app 同步」。數字緊接單位時不加；全形標點（，。、（））前後不加。
+- **課表（`plan`）**：中文寫成「暖身 10分鐘 + 20分鐘 配速 4:40-4:50 + 收操 10分鐘」「輕鬆跑 35分鐘 心率 <142」；英文寫成 `10min WU + 20min @ 4:40-4:50 + 10min CD`。
+- **程式保證**：`scripts/coach.py` 的 `clean_watch_text()` 在送錶前補上中文與數字、英文之間的空格，並依上面的寫法產生結構化課表；`tests/test_coach.py` 有對照案例。
 
 ### 3.2 六種卡片狀態 × 色調 × 語氣範例
 
 | `state` | 預設 `tone` | 退場 `decay` | 是否通知 | 英文 `headline` / `sub` 範例 | 英文 `detail` 範例（閱讀頁正文） | 對應中文語氣範例（聊天用） |
 | --- | --- | --- | --- | --- | --- | --- |
-| `push` | `good` | `seen` | 否 | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7 小時 30 分鐘、HRV 80 在平衡區間上半段，今天直接上品質訓練。 |
-| `easy` | `easy` / `caution` | `seen` | 否 | `GO LIGHT TODAY`<br>`Recover from yesterday` | `HRV 66, 90min workout yesterday. Keep effort easy and recover.` | 今天放輕。昨天剛做完 90 分鐘訓練、HRV 略降，以輕鬆活動與恢復為主。 |
-| `rest` | `alert` | `window` | 否 | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6 小時。今天放輕、補水並提早休息。 |
-| `bedtime` | `calm` / `caution` | `window` | 否 | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8 小時 10 分，22:45 前上床、07:30 起床，比平常早 45 分鐘。 |
-| `breathe` | `calm` | `window` | 否（錶面本機） | `PAUSE 5MIN`<br>`Running hot today` | `High stress, BB down with no workout. Step away, breathe 5min.` | （由錶面本機依 Body Battery 驟降＋壓力偏高自動顯示，最長 60 分鐘、不發通知。） |
+| `push` | `good` | `seen` | 否 | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7小時 30分鐘、HRV 80 在平衡區間上半段，今天直接上品質訓練。 |
+| `easy` | `easy` / `caution` | `seen` | 否 | `GO LIGHT TODAY`<br>`Recover from yesterday` | `HRV 66, 90min workout yesterday. Keep effort easy and recover.` | 今天放輕。昨天剛做完 90分鐘訓練、HRV 略降，以輕鬆活動與恢復為主。 |
+| `rest` | `alert` | `window` | 否 | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6小時。今天放輕、補水並提早休息。 |
+| `bedtime` | `calm` / `caution` | `window` | 否 | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8小時 10分鐘，22:45 前上床、07:30 起床，比平常早 45分鐘。 |
+| `breathe` | `calm` | `window` | 否（錶面本機） | `PAUSE 5MIN`<br>`Running hot today` | `High stress, BB down with no workout. Step away, breathe 5min.` | （由錶面本機依 Body Battery 驟降＋壓力偏高自動顯示，最長 60分鐘、不發通知。） |
 | `payoff` | `payoff` / `good` | `seen` | 否 | `HABIT PAYING OFF`<br>`4 nights on track` | `4 nights on track lifted 7d HRV. Keep the wind-down routine.` | 連續 4 晚準時入睡見效了，HRV 回到平衡區間上半段，維持這個節奏就好。 |
 
 補充系統卡片範例：
-- 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，正文多兩行「睡眠資料還沒進來」「到 Garmin Connect 同步」（簡中「睡眠数据还没进来」「到 Garmin Connect 同步」，英文 `Sleep data not in yet` / `Sync in Garmin Connect`），這兩行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
+- 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，正文多一行「到 Garmin Connect app 同步睡眠資料」（簡中「到 Garmin Connect app 同步睡眠数据」，英文 `Sync sleep in the Garmin Connect app`），這行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
 - 運動後恢復（`activity --post`）：`easy` / `good` 或 `easy` — `WORKOUT DONE` 或 `RECOVER WELL` / `45min run logged`
 - 連線測試（`check --bridge`）：`payoff` / `good` — `SETUP OK` / `Bridge connected`（效期 40 分鐘）
 
@@ -86,7 +88,7 @@
 | --- | --- | --- |
 | `headline` | **18 字元** | 可印 UTF-8 BMP（不含換行、控制字元與 emoji），ASCII 字母自動轉大寫，不可空白 |
 | `sub` | **26 字元** | 可印 UTF-8 BMP，單行，不可空白 |
-| `plan`（選填） | **72 字元** | 可印 UTF-8 BMP，有課表時在閱讀頁先顯示課表，再顯示恢復建議 |
+| `plan`（選填） | **72 字元** | 可印 UTF-8 BMP；閱讀頁先顯示建議再顯示課表，晨卡的課表另一次長按看 |
 | `detail` | **120 字元** | 可印 UTF-8 BMP，依中英文字寬斷行，需要時翻頁 |
 | `notify.title` | **20 字元** | 可印 UTF-8 BMP（預設 `PacePal`） |
 | `notify.sub` | **30 字元** | 可印 UTF-8 BMP |
