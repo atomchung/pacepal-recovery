@@ -1585,7 +1585,7 @@ class AgentHostAndFailureReportTests(unittest.TestCase):
             code = brief.main(["check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00"])
         self.assertEqual(code, brief.EXIT_CONFIG)
         reason = json.loads(buf.getvalue())["reason"]
-        self.assertIn("restore it into WRIST_BRIDGE_TOKEN", reason)
+        self.assertIn("private credential storage", reason)
         self.assertEqual(reported, ["token_missing"])
 
     def test_chat_only_runs_never_report_to_bridge(self):

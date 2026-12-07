@@ -854,8 +854,8 @@ def bridge_config(args):
             EXIT_CONFIG,
             "error",
             f"no Wrist Bridge token in WRIST_BRIDGE_TOKEN or {bridge_token_file(args)}. "
-            "If you saved the token elsewhere (memory, Secrets), restore it into WRIST_BRIDGE_TOKEN before "
-            "running. If it is lost, ask the user to turn Agent Mode off and on and run "
+            "If you stored the token in your host's private credential storage, make it available as "
+            "WRIST_BRIDGE_TOKEN for this run. If it is lost, ask the user to turn Agent Mode off and on and run "
             "`brief.py pair --code <8-CHAR-CODE>` with the new code",
             report="token_missing",
         )
@@ -2141,10 +2141,9 @@ def send_setup_card(bridge, now, args):
 
 
 PAIR_PERSISTENCE_NOTE = (
-    "The token must still be readable on every later scheduled run. If this host does not keep "
-    "files between runs, also save the token where your later runs can read it (your memory or "
-    "Secrets) and put it back into WRIST_BRIDGE_TOKEN before each run. Pairing is only done once "
-    "a later scheduled run has reached Wrist Bridge with it."
+    "Every later scheduled run must read this token. Store it in the host's private credential "
+    "storage (Secrets or a private file the host keeps between runs). Pairing is only done once a "
+    "later scheduled run has reached Wrist Bridge with it."
 )
 
 PAIR_NEXT_STEP = (
