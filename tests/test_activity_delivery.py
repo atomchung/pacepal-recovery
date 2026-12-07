@@ -158,6 +158,8 @@ class ActivityDeliveryTest(unittest.TestCase):
         with self.assertRaises(brief.Outcome) as empty:
             self.run_activity("20:00", "--post", "--preview", bridge=bridge)
         self.assertEqual(empty.exception.code, brief.EXIT_LATER)
+        awaiting = [("day", "awaiting_activity")]
+        self.assertEqual([(c["slot"], c["result"]) for c in bridge.checkin_calls], awaiting)
         for suffix in [("--coach-detail", "an unbound note"), ("--activity-id", "bad"),
                        ("--activity-id", "1", "--coach-detail", "x" * 121),
                        ("--activity-id", "1", "--coach-detail", "invalid\nline"),
@@ -165,7 +167,8 @@ class ActivityDeliveryTest(unittest.TestCase):
             with self.subTest(flags=suffix), self.assertRaises(brief.Outcome) as invalid:
                 self.run_activity("20:00", "--post", *suffix, bridge=bridge)
             self.assertEqual(invalid.exception.code, brief.EXIT_CONFIG)
-        self.assertFalse(bridge.put_calls or bridge.checkin_calls)
+        self.assertFalse(bridge.put_calls)
+        self.assertEqual([(c["slot"], c["result"]) for c in bridge.checkin_calls], awaiting)
 
     def test_post_retries_failed_delivery_and_drains_backlog_without_local_markers(self):
         class ReceiptsBridge(fixtures.FakeBridge):

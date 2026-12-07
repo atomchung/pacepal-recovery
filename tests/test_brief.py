@@ -941,13 +941,51 @@ class CloudAndMetricsTest(unittest.TestCase):
                               garmin=FullFakeGarmin(acts=acts), bridge=bridge)
         self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
 
-    def test_activity_later_when_no_activity_today(self):
+    def test_activity_later_reports_awaiting_activity_and_exits_10(self):
+        for argv in (["--post"], ["--post", "--preview"]):
+            with self.subTest(argv=argv):
+                bridge = FakeBridge()
+                code, out = self.call("activity", *argv, "--tz", TZ, "--now", "2026-01-10T14:00",
+                                      garmin=FullFakeGarmin(acts=[]), bridge=bridge)
+                self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
+                self.assertEqual([(c["slot"], c["for_date"], c["result"]) for c in bridge.checkin_calls],
+                                 [("day", "2026-01-10", "awaiting_activity")])
+                self.assertEqual(out["bridge"], {"action": "checkin", "slot": "day", "result": "awaiting_activity"})
+                self.assertEqual(bridge.put_calls, [])
+        # A later wake that still finds nothing reports it again.
         bridge = FakeBridge()
-        code, out = self.call("activity", "--post", "--tz", TZ, "--now", "2026-01-10T14:00",
-                              garmin=FullFakeGarmin(acts=[]), bridge=bridge)
+        for _ in range(2):
+            self.call("activity", "--post", "--tz", TZ, "--now", "2026-01-10T14:00",
+                      garmin=FullFakeGarmin(acts=[]), bridge=bridge)
+        self.assertEqual(len(bridge.checkin_calls), 2)
+
+    def test_activity_review_written_does_not_report_awaiting_activity(self):
+        acts = [{"activityId": 55, "activityName": "Run", "activityType": {"typeKey": "running"},
+                 "startTimeLocal": "2026-01-10 12:30:00", "duration": 2700, "elapsedDuration": 2700}]
+        for argv in (["--post", "--preview"], ["--post", "--activity-id", "55", "--coach-detail", "Cool down."]):
+            with self.subTest(argv=argv):
+                bridge = FakeBridge()
+                code, _ = self.call("activity", *argv, "--tz", TZ, "--now", "2026-01-10T14:00",
+                                    garmin=FullFakeGarmin(acts=acts), bridge=bridge)
+                self.assertEqual(code, brief.EXIT_OK)
+                self.assertEqual(bridge.checkin_calls, [])
+
+    def test_older_bridge_rejecting_awaiting_activity_still_exits_10(self):
+        class OldBridge(FakeBridge):
+            def check_in(self, slot, for_date, result, *args, **kwargs):
+                if result == "awaiting_activity":
+                    raise brief.Outcome(brief.EXIT_NETWORK, "error", "Wrist Bridge rejected request (HTTP 422)")
+                return super().check_in(slot, for_date, result, *args, **kwargs)
+
+        bridge = OldBridge()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = self.call("activity", "--post", "--tz", TZ, "--now", "2026-01-10T14:00",
+                                  garmin=FullFakeGarmin(acts=[]), bridge=bridge)
         self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "later"))
-        self.assertEqual(bridge.checkin_calls, [])
-        self.assertEqual(bridge.put_calls, [])
+        self.assertEqual(out["bridge"]["action"], "none")
+        self.assertIn("awaiting_activity", err.getvalue())
+        self.assertEqual((bridge.checkin_calls, bridge.put_calls), ([], []))
 
     # --- T1: check --bridge & GARMIN_BRIEF_FIXTURE ---
 

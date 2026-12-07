@@ -1000,7 +1000,8 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy
             known_ids.add(identity)
     records.sort(key=lambda record: (record[1]["activity_end_at"] or record[0].timestamp(), str(record[1]["id"])))
     if not records:
-        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet")
+        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet",
+                      {"awaiting_activity": True})
     pending = [item for start, item in records
                if key_for_id(item["id"]) not in delivered and
                (legacy_before is None or (item["activity_end_at"] or start.timestamp()) > legacy_before)]
@@ -1859,6 +1860,20 @@ def publish_daily_card(bridge, status, slot, card, force):
     return result
 
 
+def report_awaiting_activity(bridge, for_date):
+    """Tell Wrist Bridge that Garmin has no new completed activity yet; the run then ends, never waits.
+
+    Bridge rechecks on a long press and once on its own, and the watch shows the sync hint. An older
+    Bridge that does not know the result rejects it: log that and keep the exit-10 outcome."""
+    report = {"action": "checkin", "slot": "day", "result": "awaiting_activity"}
+    try:
+        bridge.check_in("day", for_date, "awaiting_activity")
+    except Outcome as err:
+        print(f"Wrist Bridge did not accept awaiting_activity: {err.reason}", file=sys.stderr)
+        return {"action": "none", "slot": "day", "reason": "awaiting_activity_not_accepted"}
+    return report
+
+
 def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     """Stateless Wrist Bridge mode: pre-check Bridge before Garmin, never read/write sent.json."""
     bridge = make_bridge(args, bridge_factory)
@@ -2014,8 +2029,13 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     def key_for_id(activity_id):
         return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
-                     key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
+    try:
+        facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
+                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id)
+    except Outcome as outcome:
+        if outcome.details.pop("awaiting_activity", False):
+            outcome.details["bridge"] = report_awaiting_activity(bridge, target_date)
+        raise
     morning_context = _extract_slot_card(status_data, "morning")
     if morning_context and (morning_context.get("for_date") != target_date
                             or (morning_context.get("expires_at") or 0) <= now.timestamp()):
