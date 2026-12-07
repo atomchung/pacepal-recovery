@@ -12,7 +12,7 @@
 
 | 介面／情境 | 支援語言 | 原因與實作約束 |
 | --- | --- | --- |
-| **錶面恢復卡（3A 卡片、長按閱讀頁、`plan`、系統通知內容）** | **跟隨手錶語言：繁中（`zht`）、簡中（`zhs`）、英文（`eng`／未支援時自動退回英文）** | PacePal 同步時回報系統語言（`watch_lang`），`brief.py` 與 Bridge 支援可印 UTF-8 BMP（禁止控制字元與 emoji），單次同步封包上限見第 4 節。 |
+| **錶面恢復卡（3A 卡片、長按閱讀頁、`plan`）** | **跟隨手錶語言：繁中（`zht`）、簡中（`zhs`）、英文（`eng`／未支援時自動退回英文）** | PacePal 同步時回報系統語言（`watch_lang`），`brief.py` 與 Bridge 支援可印 UTF-8 BMP（禁止控制字元與 emoji），單次同步封包上限見第 4 節。 |
 | **聊天室回覆／純訊息模式（`brief.py --text` 或雲端 agent 對話）** | **跟隨使用者語言（預設繁體中文）** | 不受手錶點陣字型限制，最多 4 短行直接講重點與數據。 |
 
 ---
@@ -53,7 +53,7 @@
   1. **`headline`（大寫、行動指令，≤18 字元）**：抬腕 0.5 秒內讀完的結論（動賓結構或狀態結論）。
   2. **`sub`（句首大寫、簡短脈絡，≤26 字元）**：一句為什麼／感受，不塞一堆縮寫數字。
   3. **`detail`（建議 55–80 字元，上限 120）**：用 2–3 個關鍵數字交代依據，接一句行動建議。長按閱讀頁以固定字級呈現，行數依裝置和語言決定。
-- **中文聊天／通知語氣**：先講結論方向，再講 1–2 行關鍵數字對照，最後 1 句直接建議；總長度不超過 4 短行。
+- **中文聊天語氣**：先講結論方向，再講 1–2 行關鍵數字對照，最後 1 句直接建議；總長度不超過 4 短行。
 
 #### 數字、單位與空格
 
@@ -64,18 +64,20 @@
 
 ### 3.2 六種卡片狀態 × 色調 × 語氣範例
 
-| `state` | 預設 `tone` | 退場 `decay` | 是否通知 | 英文 `headline` / `sub` 範例 | 英文 `detail` 範例（閱讀頁正文） | 對應中文語氣範例（聊天用） |
-| --- | --- | --- | --- | --- | --- | --- |
-| `push` | `good` | `seen` | 否 | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7小時 30分鐘、HRV 80 在平衡區間上半段，今天直接上品質訓練。 |
-| `easy` | `easy` / `caution` | `seen` | 否 | `GO LIGHT TODAY`<br>`Recover from yesterday` | `HRV 66, 90min workout yesterday. Keep effort easy and recover.` | 今天放輕。昨天剛做完 90分鐘訓練、HRV 略降，以輕鬆活動與恢復為主。 |
-| `rest` | `alert` | `window` | 否 | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6小時。今天放輕、補水並提早休息。 |
-| `bedtime` | `calm` / `caution` | `window` | 否 | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8小時 10分鐘，22:45 前上床、07:30 起床，比平常早 45分鐘。 |
-| `breathe` | `calm` | `window` | 否（錶面本機） | `PAUSE 5MIN`<br>`Running hot today` | `High stress, BB down with no workout. Step away, breathe 5min.` | （由錶面本機依 Body Battery 驟降＋壓力偏高自動顯示，最長 60分鐘、不發通知。） |
-| `payoff` | `payoff` / `good` | `seen` | 否 | `HABIT PAYING OFF`<br>`4 nights on track` | `4 nights on track lifted 7d HRV. Keep the wind-down routine.` | 連續 4 晚準時入睡見效了，HRV 回到平衡區間上半段，維持這個節奏就好。 |
+卡片退場規則的正本在 garmin-recovery-brief 的 `docs/card-strategy.md`，助理不送退場欄位。
+
+| `state` | 預設 `tone` | 英文 `headline` / `sub` 範例 | 英文 `detail` 範例（閱讀頁正文） | 對應中文語氣範例（聊天用） |
+| --- | --- | --- | --- | --- |
+| `push` | `good` | `GOOD DAY TO PUSH`<br>`Fully recharged` | `HRV 80, sleep 7h30min. Strong recovery. Go for quality work.` | 恢復飽滿。昨晚睡滿 7小時 30分鐘、HRV 80 在平衡區間上半段，今天直接上品質訓練。 |
+| `easy` | `easy` / `caution` | `GO LIGHT TODAY`<br>`Recover from yesterday` | `HRV 66, 90min workout yesterday. Keep effort easy and recover.` | 今天放輕。昨天剛做完 90分鐘訓練、HRV 略降，以輕鬆活動與恢復為主。 |
+| `rest` | `alert` | `REST & HYDRATE`<br>`Body feels off today` | `HRV 58, RHR +5, sleep 6h. Go light, hydrate, rest early.` | 多項恢復訊號偏離：HRV 58 低於平衡區間、靜息心率 +5、只睡 6小時。今天放輕、補水並提早休息。 |
+| `bedtime` | `calm` / `caution` | `IN BED BY 22:45`<br>`45min earlier tonight` | `Need 8h10min tonight. Lights out by 22:45 for 07:30 wake.` | 今晚睡滿 8小時 10分鐘，22:45 前上床、07:30 起床，比平常早 45分鐘。 |
+| `breathe` | `calm` | `PAUSE 5MIN`<br>`Running hot today` | `High stress, BB down with no workout. Step away, breathe 5min.` | （由錶面本機依 Body Battery 驟降＋壓力偏高自動顯示，最長 60分鐘。） |
+| `payoff` | `payoff` / `good` | `HABIT PAYING OFF`<br>`4 nights on track` | `4 nights on track lifted 7d HRV. Keep the wind-down routine.` | 連續 4 晚準時入睡見效了，HRV 回到平衡區間上半段，維持這個節奏就好。 |
 
 補充系統卡片範例：
 - 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，最後多一頁「到 Garmin Connect app 同步睡眠資料」（簡中「到 Garmin Connect app 同步睡眠数据」，英文 `Sync sleep in the Garmin Connect app`），這行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
-- 運動後恢復（`activity --post`）：`easy` / `good` 或 `easy` — `WORKOUT DONE` 或 `RECOVER WELL` / `45min run logged`
+- 練後回顧（`activity --post`）：`payoff` / `payoff` — `WORKOUT DONE`（中文「訓練完成」）/ `45min run logged`
 - 連線測試（`check --bridge`）：`payoff` / `good` — `SETUP OK` / `Bridge connected`（效期 40 分鐘）
 
 ---
@@ -90,9 +92,6 @@
 | `sub` | **26 字元** | 可印 UTF-8 BMP，單行，不可空白 |
 | `plan`（選填） | **72 字元** | 可印 UTF-8 BMP；閱讀頁先顯示建議再顯示課表，晨卡的課表另一次長按看 |
 | `detail` | **120 字元** | 可印 UTF-8 BMP，依中英文字寬斷行，需要時翻頁 |
-| `notify.title` | **20 字元** | 可印 UTF-8 BMP（預設 `PacePal`） |
-| `notify.sub` | **30 字元** | 可印 UTF-8 BMP |
-| `notify.body` | **80 字元** | 可印 UTF-8 BMP |
 | `checkin.reason` | **120 字元** | 可印 UTF-8 BMP |
-| 整包同步回應 JSON | **829 bytes** | 原生 UTF-8 compact JSON，含 `ver`、`card`、`next_at`、`agent_seen_at` 與等待晨卡標記 `mw`；各欄位都寫滿字數上限的中文卡加上 `mw` 剛好放得下，`plan` 與 `notify` 放不下時先省略 |
+| 整包同步回應 JSON | **829 bytes** | 原生 UTF-8 compact JSON，含 `ver`、`card`、`next_at`、`agent_seen_at` 與等待晨卡標記 `mw`；各欄位都寫滿字數上限的中文卡加上 `mw` 剛好放得下，`plan` 放不下時先省略 |
 | 卡片最長效期 | **18 小時（64,800 秒）** | 統一規則 `expires_at_from_now`：`expires_at > show_at`、`expires_at > now`、`expires_at - now <= 64800` |

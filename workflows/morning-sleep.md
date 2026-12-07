@@ -2,7 +2,7 @@
 
 Use the configured PacePal checkout, timezone, private context, Garmin credentials, and Wrist Bridge pairing. Start here on a `morning_awaiting_sleep` webhook event. Bridge sends it while today has no morning card: on the user's first wrist raise of the morning, when the user looks at the watch again, on a long-press refresh, at a recheck time that the previous run reported, and once more at local 18:00 when the wait ends. The 18:00 wake is outside Bridge's daily wake cap. The event carries no health data and does not prove that last night's sleep reached Garmin. For a Git-backed routine, update the release checkout as described in SKILL.md before opening this workflow.
 
-Run `python3 scripts/brief.py morning --post` with the options of the user's morning job, such as `--plan`.
+Run `python3 scripts/brief.py morning --post` with the options of the user's morning job, such as `--plan`. Add `--host-jobs FILE` with the host's current job rows (the JSON that `services status --jobs` reads) when you can list them: while the card waits, `brief.py` then tells Wrist Bridge when the next scheduled watch morning run starts, if that is before 18:00. Without a listing it sends no time; never estimate one.
 
 - Exit 10 with `awaiting_sleep`: last night's sleep is not in Garmin yet. `brief.py` already told Wrist Bridge when to check again. End the run quietly.
 - `awaiting_agent`: no morning card exists yet and the evidence is ready. Follow the morning publishing sequence in SKILL.md, including **Morning card waits for sleep** for `today_activities`. Confirm `bridge.action=set_card` and the version, then continue with **Bedtime card** below.
