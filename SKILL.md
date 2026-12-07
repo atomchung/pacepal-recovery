@@ -33,7 +33,7 @@ For ongoing use unless the user declines questions, follow **Daily journal** bel
 
 Keep any accepted plan. Only an explicit request to add or revise one starts the **Optional coach workflow** below. Offer on-demand operation and quiet card updates. Do not create proactive notification or journal jobs. Preserve the pairing. Verify the agreed service against the host jobs as described below. Report an unavailable job list as unknown.
 
-The watch morning card appears only once last night's sleep reaches Garmin (see **Morning card waits for sleep**), so watch morning service needs the registered webhook. It is the same endpoint as post-workout, set up as in the guide's workout section, and the workflow routes by `reason`. List it as a `morning` job with `trigger: "webhook"`. A host that cannot receive webhooks needs a morning run every hour from 06:00 to 17:00 local instead. Create those runs only after the user agrees at setup. Completion: `services status --jobs -` reports no `gaps`, or the agreed hourly runs appear in the host jobs.
+The watch morning card appears only once last night's sleep reaches Garmin (see **Morning card waits for sleep**), so watch morning service needs the registered webhook. It is the same endpoint as post-workout, set up as in the guide's workout section, and the workflow routes by `reason`. List it as a `morning` job with `trigger: "webhook"`. A host that cannot receive webhooks needs a morning run every hour from 06:00 to 18:00 local, both included, instead; the 18:00 run ends the day like Bridge's 18:00 wake. Create those runs only after the user agrees at setup. Completion: `services status --jobs -` reports no `gaps`, or the agreed hourly runs appear in the host jobs.
 
 ### Check enabled services
 

@@ -507,6 +507,23 @@ class MorningWaitTest(unittest.TestCase):
         code, out = self.run_bedtime(WaitBridge(), WaitGarmin(sleep_at="00:00"), "16:00", "--wake", "07:30")
         self.assertEqual((code, out["sleep_basis"], out["need_minutes"]), (0, "last_night", 460))
 
+    def test_hourly_host_without_a_webhook_ends_the_day_at_18_with_a_bedtime_card(self):
+        hourly = tuple(f"{hour:02d}:00" for hour in range(6, 19))  # 06:00 to 18:00, both included
+        bridge, runs, bedtime = self.simulate(sleep_at=None, webhook=False, schedule=hourly, bedtime_job="07:30")
+        self.assertEqual(len(runs), 13)
+        self.assertTrue(all(status == "awaiting_sleep" for clock, status in runs[:-1]))
+        self.assertEqual(runs[-1], ("18:00", "sleep_missing"))
+        self.assertEqual(bedtime, [("07:30", "later", None), ("18:00", "due", "usual")])
+        self.assertEqual((bridge.cards["morning"], bridge.cards["bedtime"]["for_date"]), (None, "2026-01-10"))
+        # Sleep at 08:30: the 09:00 run publishes both cards; later runs find them and change nothing.
+        bridge, runs, bedtime = self.simulate(sleep_at="08:30", webhook=False, schedule=hourly, bedtime_job="07:30")
+        self.assertEqual(runs[:4], [("06:00", "awaiting_sleep"), ("07:00", "awaiting_sleep"),
+                                    ("08:00", "awaiting_sleep"), ("09:00", "ready")])
+        self.assertEqual({status for clock, status in runs[4:]}, {"published"})
+        self.assertEqual(bedtime[:2], [("07:30", "later", None), ("09:00", "due", "last_night")])
+        self.assertEqual({entry[1] for entry in bedtime[2:]}, {"already_sent"})
+        self.assertEqual([slot for slot, card in bridge.put_calls], ["morning", "bedtime"])
+
     def test_morning_runs_publish_the_bedtime_card_an_early_bedtime_job_could_not(self):
         # The host's bedtime job runs at 07:30, before last night's sleep, and exits 10 without a card.
         bridge, runs, bedtime = self.simulate(sleep_at="08:30", webhook=True, bedtime_job="07:30")
