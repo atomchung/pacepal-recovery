@@ -1567,7 +1567,7 @@ def default_morning_headline(state, card_lang, recovery_score):
 # ---------- text rendering for schedulers without a model ----------
 
 def duration(minutes):
-    return f"{minutes // 60} 小時 {minutes % 60} 分" if minutes is not None else "未知"
+    return f"{minutes // 60}小時 {minutes % 60}分鐘" if minutes is not None else "未知"
 
 
 def render_text(facts):

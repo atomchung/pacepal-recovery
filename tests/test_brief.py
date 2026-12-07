@@ -178,7 +178,7 @@ class BriefTest(unittest.TestCase):
                 self.assertEqual((out["sleep"]["minutes"], out["sleep"]["end"]), (360, "06:30"))
                 self.assertFalse(out["coverage"]["hrv"])
 
-                self.assertIn("昨晚睡眠：6 小時 0 分", brief.render_text(out))
+                self.assertIn("昨晚睡眠：6小時 0分鐘", brief.render_text(out))
         # A sleep end time alone also counts as last night's sleep having arrived.
         end_only = NIGHTS_BEFORE_SYNC + [dict(NIGHTS[-1], sleepTimeSeconds=None)]
         code, out = self.call("morning", "--force", "--tz", TZ, "--now", "2026-01-10T09:00",
