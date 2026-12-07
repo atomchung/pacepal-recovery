@@ -63,6 +63,8 @@ BRIDGE_MAX_RETRIES = 2
 BRIDGE_RETRY_BACKOFF = (0.5, 1.0)
 MAX_HEADLINE = 18
 MAX_SUB = 26
+SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
+SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
 MAX_DETAIL = 120
 MAX_PLAN = 72
 MAX_CHECKIN_REASON = 120
@@ -942,6 +944,11 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
 
 # ---------- post-workout activity ----------
 
+def suggestion_sub(activity_text, minutes, card_lang):
+    """The morning card's second line: the suggested activity, then minutes joined to the unit."""
+    return f"{activity_text.strip()} {minutes.strip()}{SUGGEST_UNITS.get(card_lang, 'min')}"
+
+
 def activity_end_epoch(row, start, now):
     """Use a provider end instant or elapsed wall time; active/moving duration excludes pauses."""
     def utc_epoch(value):
@@ -1679,8 +1686,11 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
     sub.choices["morning"].add_argument("--sub", help="optional watch card subtitle override, up to 26 printable BMP characters")
     sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
+    sub.choices["morning"].add_argument("--suggest", nargs=2, metavar=("ACTIVITY", "MINUTES"),
+                                        help="today's suggested activity and minutes (N or LOW-HIGH), "
+                                             "shown as the watch card's second line, e.g. 'Easy run' 40")
     sub.choices["morning"].add_argument("--target-load", type=int, nargs=2, metavar=("LOW", "HIGH"),
-                                        help="agent-selected training load range in Garmin activity load units")
+                                        help="accepted for older prompts; the watch no longer shows a load range")
     sub.choices["morning"].add_argument("--coach-plan", help="final watch text for today's accepted plan")
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-plan", help="confirm the remaining session at its accepted time with this reviewed title (omit if cancelled or uncertain)")
@@ -1957,7 +1967,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "Without an accepted session, suggest an option using recorded_days_by_activity "
                 "and available recovery evidence. Omit --coach-plan. "
                 "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
-                "Include --recovery-score N and --target-load LOW HIGH only when supported. "
+                "Include --recovery-score N and --suggest ACTIVITY MINUTES only when supported. "
                 "Scheduled runs stay silent."
             )
             facts["bridge"] = {"action": "none", "slot": slot}
@@ -1970,10 +1980,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         )
         if args.sub is not None:
             sub_text = args.sub.strip()
-        elif args.target_load is not None:
-            label = {"en": "Target load", "zht": "目標負荷", "zhs": "目标负荷"}[card_lang]
-            low, high = args.target_load
-            sub_text = f"{label} {low}-{high}"
+        elif args.suggest is not None:
+            sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
         else:
             sub_text = ascii_clean(args.coach_detail, MAX_SUB)
         card = {"for_date": target_date, "state": state, "tone": tone,
@@ -2608,9 +2616,20 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             raise Outcome(EXIT_CONFIG, "error", "--recovery-score must be between 0 and 100")
         if args.target_load is not None and not 0 <= args.target_load[0] <= args.target_load[1] <= 9999:
             raise Outcome(EXIT_CONFIG, "error", "--target-load requires an ordered range from 0 to 9999")
-        if (args.recovery_score is not None or args.target_load is not None
+        if args.suggest is not None:
+            if args.sub is not None:
+                raise Outcome(EXIT_CONFIG, "error", "use either --sub or --suggest for the watch card's second line")
+            activity_text, minutes = args.suggest[0].strip(), args.suggest[1].strip()
+            span = SUGGEST_MINUTES.fullmatch(minutes)
+            if not span or not 1 <= int(span[1]) <= int(span[2] or span[1]) <= 600:
+                raise Outcome(EXIT_CONFIG, "error", "--suggest MINUTES must be N or LOW-HIGH between 1 and 600")
+            if (not activity_text or not coach.is_printable_watch_text(activity_text)
+                    or len(suggestion_sub(activity_text, minutes, "en")) > MAX_SUB):
+                raise Outcome(EXIT_CONFIG, "error",
+                              f"--suggest ACTIVITY and MINUTES must fit {MAX_SUB} printable BMP characters with the unit")
+        if (args.recovery_score is not None or args.target_load is not None or args.suggest is not None
                 or args.state is not None or args.headline is not None or args.sub is not None) and not args.coach_detail:
-            raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and target alongside the agent's final --coach-detail")
+            raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and suggestion alongside the agent's final --coach-detail")
         for name, text, limit in (("--coach-detail", args.coach_detail, MAX_DETAIL),
                                   ("--coach-plan", args.coach_plan, MAX_PLAN),
                                   ("--headline", args.headline, MAX_HEADLINE),

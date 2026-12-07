@@ -738,14 +738,14 @@ class CloudAndMetricsTest(unittest.TestCase):
 
     def zh_card(self, **fields):
         return {"for_date": "2026-01-10", "state": "easy", "tone": "neutral", "headline": "恢復 100/100",
-                "sub": "目標負荷 120-240", "detail": self.ZH_DETAIL,
+                "sub": "輕鬆跑 30-45分鐘", "detail": self.ZH_DETAIL,
                 "show_at": 1796083200, "expires_at": 1796086800, **fields}
 
     def test_a_long_chinese_plan_is_shortened_to_the_largest_size_bridge_accepts(self):
         limit = load_limits()["max_sync_response_bytes"]
         card = self.zh_card(plan=self.ZH_PLAN)
-        # Bridge's card validator measures this card at 869 bytes and rejects it.
-        self.assertEqual(brief.sync_response_bytes("morning", card), 869)
+        # Bridge's card validator measures this card at 870 bytes and rejects it.
+        self.assertEqual(brief.sync_response_bytes("morning", card), 870)
         self.assertEqual(brief.fit_plan_to_watch("morning", card), "shortened")
         self.assertEqual(card["plan"], self.ZH_PLAN[:57] + "…")
         self.assertLessEqual(brief.sync_response_bytes("morning", card), limit)
@@ -786,11 +786,11 @@ class CloudAndMetricsTest(unittest.TestCase):
         bridge = FakeBridge()
         bridge.watch_lang = "zht"
         code, out = self.call("morning", "--post", "--coach-detail", self.ZH_DETAIL, "--coach-plan", self.ZH_PLAN,
-                              "--recovery-score", "100", "--target-load", "120", "240", "--plan", str(plan_path),
+                              "--recovery-score", "100", "--suggest", "輕鬆跑", "30-45", "--plan", str(plan_path),
                               "--tz", TZ, "--now", "2026-01-10T09:00", bridge=bridge)
         self.assertEqual((code, out["bridge"]["action"], out["bridge"]["plan_fit"]), (0, "set_card", "shortened"))
         posted = bridge.put_calls[-1][1]
-        self.assertEqual((posted["headline"], posted["sub"]), ("恢復 100/100", "目標負荷 120-240"))
+        self.assertEqual((posted["headline"], posted["sub"]), ("恢復 100/100", "輕鬆跑 30-45分鐘"))
         self.assertTrue(posted["plan"].endswith("…"))
         self.assertEqual(out["bridge"]["card"]["plan"], posted["plan"])
         self.assertLessEqual(brief.sync_response_bytes("morning", posted), load_limits()["max_sync_response_bytes"])
@@ -823,9 +823,22 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertNotIn("bridge", preview)
         self.assertEqual(self.call("morning", *args, garmin=FullFakeGarmin())[0], 0)
 
+    def test_morning_suggest_rejects_bad_minutes_overlong_text_and_a_second_subtitle(self):
+        for extra in (["--suggest", "Easy run", "0"], ["--suggest", "Easy run", "45-30"],
+                      ["--suggest", "Easy run", "forty"], ["--suggest", "Long aerobic run on trails", "90"],
+                      ["--suggest", "Easy run", "40", "--sub", "Take it light"]):
+            with self.subTest(extra=extra):
+                bridge = FakeBridge()
+                code, out = self.call("morning", "--post", "--coach-detail", "Keep today easy.", *extra,
+                                      "--tz", TZ, "--now", "2026-01-10T09:00", garmin=FullFakeGarmin(), bridge=bridge)
+                self.assertEqual((code, out["status"]), (brief.EXIT_CONFIG, "error"))
+                self.assertFalse(bridge.put_calls)
+
     def test_morning_post_maps_dynamic_state_tone_and_overrides(self):
         cases = [
-            (["--recovery-score", "82", "--target-load", "120", "180"], "push", "good", "RECOVERY 82/100", "Target load 120-180"),
+            (["--recovery-score", "82", "--suggest", "Easy run", "40"], "push", "good", "RECOVERY 82/100", "Easy run 40min"),
+            (["--recovery-score", "82", "--target-load", "120", "180"], "push", "good", "RECOVERY 82/100", "Keep today easy."),
+            (["--recovery-score", "40", "--suggest", "散步", "20-30", "--lang", "zht"], "easy", "easy", "恢復 40/100", "散步 20-30分鐘"),
             (["--recovery-score", "54"], "easy", "easy", "RECOVERY 54/100", "Keep today easy."),
             (["--recovery-score", "28"], "rest", "alert", "RECOVERY 28/100", "Keep today easy."),
             (["--recovery-score", "80", "--state", "easy", "--headline", "legs sore", "--sub", "Take it light"], "easy", "easy", "LEGS SORE", "Take it light"),
