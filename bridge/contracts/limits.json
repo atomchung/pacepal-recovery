@@ -68,7 +68,11 @@
     "pair_poll_per_ip": { "limit": 30, "window_seconds": 600 },
     "pair_claim_per_ip": { "limit": 10, "window_seconds": 600 },
     "watch_sync_per_credential": { "limit": 30, "window_seconds": 3600 },
-    "agent_per_token": { "limit": 60, "window_seconds": 3600 }
+    "agent_per_token": { "limit": 60, "window_seconds": 3600 },
+    "agent_failure_per_ip": {
+      "limit": 20,
+      "window_seconds": 3600
+    }
   },
   "forbidden_watch_sync_keys": [
     "body_battery",

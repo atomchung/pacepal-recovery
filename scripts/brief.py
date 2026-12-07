@@ -50,7 +50,13 @@ TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
 DEFAULT_KEY_FILE = pathlib.Path.home() / ".config/garmin/connect-personal-api-key"
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
 DEFAULT_BRIDGE_TOKEN_FILE = pathlib.Path.home() / ".config/garmin/wrist-bridge-token"
-USER_AGENT = "garmin-recovery-brief/0.2"
+CLIENT_VERSION = "0.3"
+USER_AGENT = f"garmin-recovery-brief/{CLIENT_VERSION}"
+# Which assistant runs this copy. Sent to Wrist Bridge only as "(agent=<kind>)" so
+# the maintainer can tell which hosts lose their token; Bridge keeps fixed kinds only.
+DEFAULT_AGENT_HOST_FILE = pathlib.Path.home() / ".config/garmin/agent-host"
+AGENT_HOSTS = ("dot", "grok", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
+FAILURE_REPORT_TIMEOUT_SECONDS = 5
 EXIT_OK, EXIT_LATER, EXIT_DONE = 0, 10, 11
 EXIT_CONFIG, EXIT_REFUSED, EXIT_RATE, EXIT_NETWORK = 2, 3, 4, 5
 
@@ -72,11 +78,14 @@ MAX_CARD_TTL_SECONDS = 64800
 
 
 class Outcome(Exception):
-    """A non-fact result: wait, already done, or stop with an exit code."""
+    """A non-fact result: wait, already done, or stop with an exit code.
 
-    def __init__(self, code, status, reason):
+    ``report`` names an anonymous failure kind sent to Wrist Bridge (see report_failure).
+    """
+
+    def __init__(self, code, status, reason, report=None):
         super().__init__(reason)
-        self.code, self.status, self.reason = code, status, reason
+        self.code, self.status, self.reason, self.report = code, status, reason, report
 
 
 # ---------- private state: token cache and once-per-day markers ----------
@@ -111,7 +120,11 @@ def api_key(key_file=None):
     except (FileNotFoundError, PermissionError):
         value = ""
     if not value:
-        raise Outcome(EXIT_CONFIG, "error", f"no Personal API key: set GARMIN_PERSONAL_API_KEY or put the key in {path}")
+        raise Outcome(EXIT_CONFIG, "error",
+                      f"no Personal API key: set GARMIN_PERSONAL_API_KEY or put the key in {path}. "
+                      "If this host does not keep files between runs, restore the key from where you "
+                      "saved it before running, or ask the user for it again",
+                      report="garmin_key_missing")
     return value
 
 
@@ -126,7 +139,8 @@ def http(method, path, *, authorization, params=None, opener=urllib.request.urlo
         if err.fp is not None:
             err.close()
         if err.code in (401, 403):
-            raise Outcome(EXIT_REFUSED, "error", f"Garmin refused the request (HTTP {err.code}); check or recreate the Personal API key") from None
+            raise Outcome(EXIT_REFUSED, "error", f"Garmin refused the request (HTTP {err.code}); check or recreate the Personal API key",
+                          report="garmin_key_rejected") from None
         if err.code == 429:
             raise Outcome(EXIT_RATE, "error", "Garmin rate limit (HTTP 429); stop until tomorrow") from None
         raise Outcome(EXIT_NETWORK, "error", f"Garmin returned HTTP {err.code} for {path}") from None
@@ -839,10 +853,53 @@ def bridge_config(args):
         raise Outcome(
             EXIT_CONFIG,
             "error",
-            f"no Wrist Bridge token: run `brief.py pair --code <8-CHAR-CODE>` (saves to {bridge_token_file(args)}) "
-            "or set WRIST_BRIDGE_TOKEN",
+            f"no Wrist Bridge token in WRIST_BRIDGE_TOKEN or {bridge_token_file(args)}. "
+            "If you saved the token elsewhere (memory, Secrets), restore it into WRIST_BRIDGE_TOKEN before "
+            "running. If it is lost, ask the user to turn Agent Mode off and on and run "
+            "`brief.py pair --code <8-CHAR-CODE>` with the new code",
+            report="token_missing",
         )
     return url, token
+
+
+def agent_host(args=None):
+    """The assistant kind declared by --host, PACEPAL_AGENT_HOST or the file saved at pairing."""
+    raw = (getattr(args, "host", None) or os.environ.get("PACEPAL_AGENT_HOST") or "").strip()
+    if not raw:
+        try:
+            raw = DEFAULT_AGENT_HOST_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            raw = ""
+    raw = raw.lower()
+    if not raw:
+        return None
+    return raw if raw in AGENT_HOSTS else "other"
+
+
+def bridge_user_agent(args=None):
+    host = agent_host(args)
+    return f"{USER_AGENT} (agent={host})" if host else USER_AGENT
+
+
+def report_failure(args, kind, *, opener=urllib.request.urlopen):
+    """Tell Wrist Bridge, anonymously, that this run failed for ``kind``; never raises.
+
+    Sends only the assistant kind, the failure kind and the client version: no token,
+    pairing ID or Garmin data. Set PACEPAL_FAILURE_REPORT=0 to turn it off.
+    """
+    if os.environ.get("PACEPAL_FAILURE_REPORT", "").strip() == "0":
+        return False
+    try:
+        url = bridge_url_only(args) + "/v1/agent/failures"
+        body = json.dumps({"agent": agent_host(args) or "other", "code": kind,
+                           "client": CLIENT_VERSION}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Content-Type": "application/json", "User-Agent": bridge_user_agent(args)})
+        with opener(req, timeout=FAILURE_REPORT_TIMEOUT_SECONDS) as resp:
+            resp.read()
+        return True
+    except Exception:
+        return False
 
 
 def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, timeout=BRIDGE_TIMEOUT_SECONDS):
@@ -859,7 +916,7 @@ def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, tim
         headers={
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": USER_AGENT,
+            "User-Agent": bridge_user_agent(),
         },
     )
     try:
@@ -916,7 +973,7 @@ class BridgeClient:
         headers = {
             "Authorization": "Bearer " + self.token,
             "Accept": "application/json",
-            "User-Agent": USER_AGENT,
+            "User-Agent": bridge_user_agent(),
         }
         data = None
         if payload is not None:
@@ -951,7 +1008,8 @@ class BridgeClient:
                     raise status_outcomes[err.code](err_detail) from None
                 if err.code in (401, 403):
                     suffix = f": {err_detail}" if err_detail else "; re-pair watch and update WRIST_BRIDGE_TOKEN"
-                    raise Outcome(EXIT_REFUSED, "error", f"Wrist Bridge refused token (HTTP {err.code}){suffix}") from None
+                    raise Outcome(EXIT_REFUSED, "error", f"Wrist Bridge refused token (HTTP {err.code}){suffix}",
+                                  report="token_rejected") from None
                 if err.code == 429:
                     suffix = f": {err_detail}" if err_detail else "; retry later"
                     raise Outcome(EXIT_RATE, "error", f"Wrist Bridge rate limit (HTTP 429){suffix}") from None
@@ -1399,6 +1457,9 @@ def parse_args(argv):
     pair_cmd.add_argument("--tz", help="IANA timezone of the user for the setup card's sync estimate (or GARMIN_BRIEF_TZ; default UTC)")
     pair_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
     pair_cmd.add_argument("--lang", help="setup card language override: en, zht, zhs (default: follow watch_lang)")
+    pair_cmd.add_argument("--host", choices=AGENT_HOSTS,
+                          help=f"which assistant runs this copy; saved to {DEFAULT_AGENT_HOST_FILE} "
+                               "and sent to Wrist Bridge as the only identifying detail (or PACEPAL_AGENT_HOST)")
 
     coach_cmd = sub.add_parser("coach")
     coach_sub = coach_cmd.add_subparsers(dest="coach_command", required=True)
@@ -2072,6 +2133,13 @@ def send_setup_card(bridge, now, args):
     }
 
 
+PAIR_PERSISTENCE_NOTE = (
+    "The token must still be readable on every later scheduled run. If this host does not keep "
+    "files between runs, also save the token where your later runs can read it (your memory or "
+    "Secrets) and put it back into WRIST_BRIDGE_TOKEN before each run. Pairing is only done once "
+    "a later scheduled run has reached Wrist Bridge with it."
+)
+
 PAIR_NEXT_STEP = (
     "Ask the user to hold the center of the PacePal face and confirm it shows the setup card ({headline}). "
     "If the face still shows the pairing code or no card after that sync, the watch did not receive its "
@@ -2116,7 +2184,11 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             "status": "paired",
             "bridge_url": url,
             "token_file": str(saved_path),
+            "token_persistence": PAIR_PERSISTENCE_NOTE,
         }
+        if getattr(args, "host", None):
+            write_private_text(DEFAULT_AGENT_HOST_FILE, args.host)
+            result["agent_host"] = args.host
         # The pairing is already claimed and saved; a failed setup card must not hide that.
         try:
             tz = pair_timezone(args)
@@ -2272,6 +2344,8 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None):
     try:
         facts = run(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     except Outcome as outcome:
+        if outcome.report and opener is None and bridge_factory is None and garmin_factory is None:
+            report_failure(args, outcome.report)
         if args.command != "fallback" or not args.text:
             print(json.dumps({"status": outcome.status, "reason": outcome.reason}, ensure_ascii=False))
         return outcome.code

@@ -10,6 +10,9 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
+# Never send anonymous failure reports to the real Wrist Bridge from tests.
+os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+
 import test_brief as fixtures
 
 brief = fixtures.brief
