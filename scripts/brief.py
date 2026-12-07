@@ -1812,9 +1812,11 @@ def sync_response_bytes(slot, card):
     Mirrors Bridge's card validator: the full wire card, and the card without its optional plan
     but with its date and kind, each in an envelope with the largest versions and times."""
     # Bridge fills `decay` on every card it sends to the watch and may still emit `notify: null`;
-    # both count toward the response size, so the projection keeps them and stays at its old size.
+    # both count toward the response size. Bedtime cards, and rest cards on older Bridges, carry
+    # the longer "window", so the projection uses it for those states and never undercounts.
+    decay = "window" if card["state"] in ("rest", "bedtime") else "seen"
     wire = {"ver": WIRE_MAX_VER, "state": card["state"], "tone": card["tone"], "headline": card["headline"],
-            "sub": card["sub"], "detail": card["detail"], "decay": "seen",
+            "sub": card["sub"], "detail": card["detail"], "decay": decay,
             "show_at": card["show_at"], "expires_at": card["expires_at"], "notify": None}
     if card.get("plan") is not None:
         wire["plan"] = card["plan"]

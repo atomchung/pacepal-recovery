@@ -759,6 +759,17 @@ class CloudAndMetricsTest(unittest.TestCase):
                 self.assertIsNone(brief.fit_plan_to_watch("morning", unchanged))
                 self.assertEqual(unchanged, before)
 
+    def test_rest_and_bedtime_cards_are_measured_with_the_longer_decay(self):
+        # Bedtime cards, and rest cards on older Bridges, carry decay "window" (2 bytes longer).
+        easy = self.zh_card(plan=self.ZH_PLAN)
+        for state in ("rest", "bedtime"):
+            with self.subTest(state=state):
+                card = dict(easy, state=state)
+                self.assertEqual(brief.sync_response_bytes("morning", card),
+                                 brief.sync_response_bytes("morning", easy) + 2 + len(state) - len("easy"))
+                brief.fit_plan_to_watch("morning", card)
+                self.assertLessEqual(brief.sync_response_bytes("morning", card), load_limits()["max_sync_response_bytes"])
+
     def test_a_plan_that_must_lose_more_than_half_is_dropped_with_its_time(self):
         card = self.zh_card(state="payoff", tone="payoff", headline="練後回顧完成了今天的課表內容",
                             sub="下一堂課前先補水並伸展十分鐘以上讓身體恢復", plan=self.ZH_PLAN,
