@@ -29,7 +29,7 @@
     "payoff": "seen"
   },
   "checkin_results": ["quiet", "not_synced", "error", "awaiting_sleep"],
-  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh"],
+  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
   "notify_actions": ["ok", "snooze", "dismissed"],
   "notify_states": ["rest", "bedtime"],
@@ -62,6 +62,14 @@
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
   "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
+  "morning_wait": {
+    "max_wakes_per_date": 12,
+    "refresh_wake_spacing_seconds": 300,
+    "raise_wake_spacing_seconds": 1800,
+    "fetch_after_wake_seconds": 300,
+    "max_rechecks": 4,
+    "max_until_ahead_seconds": 64800
+  },
   "rate_limits": {
     "pair_start_per_ip": { "limit": 10, "window_seconds": 600 },
     "pair_start_global": { "limit": 120, "window_seconds": 600 },

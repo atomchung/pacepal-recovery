@@ -148,7 +148,7 @@ class BriefTest(unittest.TestCase):
     def test_morning_waits_for_a_usual_wearers_sleep_and_withholds_partial_readings(self):
         missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
         marker = pathlib.Path(self.tmp.name) / "sent.json"
-        for clock in ("08:00", "17:59"):
+        for clock in ("08:00", "17:54:59"):
             code, out = self.call("morning", "--tz", TZ, "--now", f"2026-01-10T{clock}", garmin=missing)
             self.assertEqual((code, out["status"], out["overnight_upload_pending"]), (brief.EXIT_OK, "awaiting_data", True))
             self.assertEqual((out["resting_hr"]["today"], out["body_battery"]),
@@ -157,7 +157,7 @@ class BriefTest(unittest.TestCase):
 
     def test_morning_brief_ends_quietly_when_sleep_misses_the_cutoff(self):
         missing = FakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
-        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T18:00", garmin=missing)
+        code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T17:55", garmin=missing)
         self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "sleep_missing"))
         code, out = self.call("morning", "--tz", TZ, "--now", "2026-01-10T18:20", garmin=FakeGarmin())
         self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
@@ -387,6 +387,7 @@ class FakeBridge:
             "watch_lang": self.watch_lang,
             "cards": dict(self.cards),
             "checkins": dict(self.checkins),
+            "morning_wait": None,
         }
 
     def put_card(self, slot, card):

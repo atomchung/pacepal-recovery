@@ -59,15 +59,17 @@ def service_gaps(selected, jobs):
     """Known gaps between the selection and the host jobs; None when the jobs were not listed.
 
     The watch morning card appears only after last night's sleep reaches Garmin, so it needs an
-    enabled webhook job (the same endpoint as post-workout, routed by reason)."""
+    enabled webhook job (the same endpoint as post-workout, routed by reason) and at least one
+    enabled scheduled morning run in case a wake is lost."""
     if jobs is None:
         return None
     watch_morning = ((selected is not None and selected["channel"] == "watch" and "morning" in selected["services"])
                      or any(job["service"] == "morning" and job["channel"] == "watch" for job in jobs))
-    if watch_morning and not any(job["service"] == "morning" and job["channel"] == "watch"
-                                 and job["trigger"] == "webhook" and job["enabled"] for job in jobs):
-        return [{"service": "morning", "channel": "watch", "missing": "webhook"}]
-    return []
+    if not watch_morning:
+        return []
+    return [{"service": "morning", "channel": "watch", "missing": trigger} for trigger in ("webhook", "schedule")
+            if not any(job["service"] == "morning" and job["channel"] == "watch"
+                       and job["trigger"] == trigger and job["enabled"] for job in jobs)]
 
 
 def run(args, path, write_private, timezone):

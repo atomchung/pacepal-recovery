@@ -72,25 +72,30 @@ MAX_CHECKIN_REASON = 120
 MAX_CARD_TTL_SECONDS = 64800
 
 # A usual wearer's morning card waits until last night's sleep reaches Garmin, at most until local
-# SLEEP_WAIT_HOUR:00 of that date; there is no card without sleep for them. A usual wearer recorded
-# sleep on at least SLEEP_USUAL_NIGHTS of the 7 nights before last night, or Garmin returned no sleep
-# history at all. Everyone else gets the card without sleep right away.
+# SLEEP_WAIT_HOUR:00 of that date; there is no card without sleep for them, and none after that hour.
+# The morning window closes WAIT_CUTOFF_MARGIN_SECONDS early, so a run never reports a cutoff that
+# Bridge would reject as already passed. A usual wearer recorded sleep on at least SLEEP_USUAL_NIGHTS
+# of the 7 nights before last night; an empty sleep history counts as none. Everyone else, and
+# everyone on a Bridge without the wait, gets the card without sleep right away.
 SLEEP_WAIT_HOUR = 18
 SLEEP_USUAL_NIGHTS = 4
+WAIT_CUTOFF_MARGIN_SECONDS = 300
 # The one sleep read covers last night and the SLEEP_READ_NIGHTS before it (the bedtime read uses the
 # same 14-date window); usual wake time comes from the recorded nights in it.
 SLEEP_READ_NIGHTS = 13
 # Recheck times for Wrist Bridge: usual wake (or today's first wrist raise) plus the p50/p75/p90 delay
 # from sleep end to the HRV record over up to WAIT_LAG_NIGHTS recent nights, with defaults below
-# WAIT_MIN_LAG_NIGHTS valid nights, plus fixed later checks; at most WAIT_MAX_RECHECKS.
+# WAIT_MIN_LAG_NIGHTS valid nights, plus WAIT_LATER_SECONDS; once those anchored times have passed,
+# only WAIT_BACKOFF_SECONDS. The recheck count and how far ahead the cutoff may be come from the
+# morning_wait block of LIMITS_PATH.
 WAIT_LAG_NIGHTS = 7
 WAIT_MIN_LAG_NIGHTS = 4
 WAIT_DEFAULT_LAGS_MIN = (30, 60, 120)
 WAIT_LATER_SECONDS = (3600, 7200)
+WAIT_BACKOFF_SECONDS = 7200
 WAIT_MIN_AHEAD_SECONDS = 300
 WAIT_MERGE_SECONDS = 600
-WAIT_MAX_RECHECKS = 4
-MAX_WAIT_AHEAD_SECONDS = 18 * 3600
+LIMITS_PATH = pathlib.Path(__file__).resolve().parent.parent / "bridge" / "contracts" / "limits.json"
 
 
 class Outcome(Exception):
@@ -540,10 +545,8 @@ def previous_week(today):
     return {(today - dt.timedelta(days=d)).isoformat() for d in range(1, 8)}
 
 
-def recorded_prev_7(raw, nights, today):
-    """Distinct nights with recorded sleep among the 7 before `today`, or None without any sleep history."""
-    if raw is None:
-        return None
+def recorded_prev_7(nights, today):
+    """Distinct nights with recorded sleep among the 7 before `today` (0 for an empty sleep history)."""
     week = previous_week(today)
     return len({n["calendarDate"] for n in nights if n["calendarDate"] in week and n.get("sleepTimeSeconds")})
 
@@ -557,12 +560,12 @@ def usual_wake_minutes(nights, today, limit=14):
 def sleep_history(garmin, today):
     """One dailySleepSummariesByDate read: last night and up to SLEEP_READ_NIGHTS nights before it.
 
-    `recorded_prev_7` counts distinct nights with recorded sleep among the 7 before last night, or is
-    None when Garmin returned no sleep history at all."""
+    `recorded_prev_7` counts distinct nights with recorded sleep among the 7 before last night. An
+    empty body, 204 or `[]` is an empty history; only a read error, which raises, stops the run."""
     raw = garmin.sleep_nights((today - dt.timedelta(days=SLEEP_READ_NIGHTS)).isoformat(), today.isoformat())
     nights = nights_list(raw)
     last = next((n for n in nights if n["calendarDate"] == today.isoformat()), {})
-    return {"nights": nights, "last": last, "recorded_prev_7": recorded_prev_7(raw, nights, today)}
+    return {"nights": nights, "last": last, "recorded_prev_7": recorded_prev_7(nights, today)}
 
 
 def sleep_arrived(last):
@@ -571,8 +574,8 @@ def sleep_arrived(last):
 
 
 def usual_wearer(recorded_prev_7):
-    """Wait for sleep only for someone who usually records it (or whose history Garmin did not return)."""
-    return recorded_prev_7 is None or recorded_prev_7 >= SLEEP_USUAL_NIGHTS
+    """Wait for sleep only for someone who usually records it."""
+    return recorded_prev_7 >= SLEEP_USUAL_NIGHTS
 
 
 def overnight_readings(garmin, tz, today, history=None):
@@ -689,6 +692,23 @@ def sleep_cutoff(today, tz):
     return int(dt.datetime.combine(today, dt.time(SLEEP_WAIT_HOUR), tzinfo=tz).timestamp())
 
 
+def morning_window_closed(now, tz, today):
+    """True from WAIT_CUTOFF_MARGIN_SECONDS before the cutoff of `today`."""
+    return now.timestamp() >= sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS
+
+
+def morning_wait_limits():
+    """(max recheck times, max seconds from now to the cutoff) from the Wrist Bridge contract."""
+    try:
+        block = json.loads(LIMITS_PATH.read_text(encoding="utf-8"))["morning_wait"]
+        limits = (block["max_rechecks"], block["max_until_ahead_seconds"])
+    except (OSError, ValueError, KeyError, TypeError):
+        limits = None
+    if not limits or not all(type(value) is int and value > 0 for value in limits):
+        raise Outcome(EXIT_CONFIG, "error", "bridge/contracts/limits.json lacks the morning_wait limits; reinstall the release")
+    return limits
+
+
 def recent_recorded_nights(nights, today, limit):
     """The most recent nights before last night with recorded sleep and an end time, newest first."""
     recorded = [n for n in nights if n["calendarDate"] < today.isoformat()
@@ -704,15 +724,15 @@ def usual_wake_at(nights, tz, today):
     return int(dt.datetime.combine(today, dt.time(median // 60, median % 60), tzinfo=tz).timestamp())
 
 
-def raise_anchor(status_data, target_date, tz):
-    """Today's first wrist raise from the Bridge wait record, or None."""
+def raise_anchor(status_data, target_date):
+    """Today's first wrist raise from the Bridge wait record, or None.
+
+    Bridge dates the record by the watch's local day when it records the raise, before any check-in."""
     wait = (status_data or {}).get("morning_wait")
     if not isinstance(wait, dict) or wait.get("for_date") != target_date:
         return None
     raised = wait.get("raise_at")
-    if type(raised) is not int or raised <= 0 or dt.datetime.fromtimestamp(raised, tz).date().isoformat() != target_date:
-        return None
-    return raised
+    return raised if type(raised) is int and raised > 0 else None
 
 
 def night_hrv_lag(garmin, tz, night):
@@ -764,43 +784,53 @@ def percentile(values, fraction):
     return ordered[low] + (ordered[high] - ordered[low]) * (k - low)
 
 
-def recheck_times(now_ts, until, anchor, lags):
-    """Up to WAIT_MAX_RECHECKS ascending Unix times for Wrist Bridge to wake the assistant again."""
+def recheck_times(now_ts, until, anchor, lags, limit):
+    """Up to `limit` ascending Unix times for Wrist Bridge to wake the assistant again."""
     if len(lags) >= WAIT_MIN_LAG_NIGHTS:
         offsets = [round(percentile(lags, f)) for f in (0.5, 0.75, 0.9)]
     else:
         offsets = list(WAIT_DEFAULT_LAGS_MIN)
-    candidates = [anchor + minutes * 60 for minutes in offsets] if anchor is not None else []
-    candidates += [now_ts + seconds for seconds in WAIT_LATER_SECONDS]
+
+    def usable(when):
+        return now_ts + WAIT_MIN_AHEAD_SECONDS < when < until
+
+    anchored = [anchor + minutes * 60 for minutes in offsets] if anchor is not None else []
+    anchored = [when for when in anchored if usable(when)]
+    # Once the anchored times have passed, back off; a look at the watch wakes the assistant sooner.
+    later = WAIT_LATER_SECONDS if anchored else (WAIT_BACKOFF_SECONDS,)
     kept = []
-    for when in sorted(c for c in candidates if now_ts + WAIT_MIN_AHEAD_SECONDS < c < until):
+    for when in sorted(anchored + [now_ts + seconds for seconds in later if usable(now_ts + seconds)]):
         if kept and when - kept[-1] <= WAIT_MERGE_SECONDS:
             continue  # within 10 minutes of an earlier check: the earlier one covers it
         kept.append(when)
-    return kept[:WAIT_MAX_RECHECKS]
+    return kept[:limit]
+
+
+def end_morning_window(bridge, target_date):
+    """From just before the cutoff a usual wearer gets no morning card; end the day quietly."""
+    bridge.check_in("morning", target_date, "quiet", "sleep_missing")
+    raise Outcome(EXIT_DONE, "sleep_missing",
+                  f"the morning card window closed at {SLEEP_WAIT_HOUR}:00 local; no morning card for {target_date}",
+                  {"date": target_date,
+                   "bridge": {"action": "checkin", "slot": "morning", "result": "quiet", "reason": "sleep_missing"}})
 
 
 def wait_for_sleep(bridge, status_data, garmin, tz, now, history):
-    """Publish nothing for a usual wearer whose sleep is missing; report the wait or end it at the cutoff."""
+    """Publish nothing for a usual wearer whose sleep is missing before the cutoff; report the wait."""
     today = now.date()
     target_date = today.isoformat()
     until = sleep_cutoff(today, tz)
     now_ts = int(now.timestamp())
-    if now.timestamp() >= until:
-        bridge.check_in("morning", target_date, "quiet", "sleep_missing")
-        raise Outcome(EXIT_DONE, "sleep_missing",
-                      f"last night's sleep did not reach Garmin before {SLEEP_WAIT_HOUR}:00; no morning card for {target_date}",
-                      {"date": target_date,
-                       "bridge": {"action": "checkin", "slot": "morning", "result": "quiet", "reason": "sleep_missing"}})
-    anchor = raise_anchor(status_data, target_date, tz)
+    max_rechecks, max_ahead = morning_wait_limits()
+    anchor = raise_anchor(status_data, target_date)
     if anchor is None:
         anchor = usual_wake_at(history["nights"], tz, today)
     lags = hrv_lag_history(garmin, tz, today, history["nights"]) if anchor is not None else []
-    recheck = recheck_times(now_ts, until, anchor, lags)
+    recheck = recheck_times(now_ts, until, anchor, lags, max_rechecks)
     details = {"date": target_date,
                "until_local": dt.datetime.fromtimestamp(until, tz).isoformat(),
                "recheck_local": [hhmm(dt.datetime.fromtimestamp(t, tz)) for t in recheck]}
-    if until - now_ts <= MAX_WAIT_AHEAD_SECONDS:
+    if until - now_ts <= max_ahead:
         bridge.check_in("morning", target_date, "awaiting_sleep", until=until, recheck_at=recheck)
         details["bridge"] = {"action": "checkin", "slot": "morning", "result": "awaiting_sleep",
                              "until": until, "recheck_at": recheck}
@@ -845,7 +875,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
     if latest["calendarDate"] != anchor.isoformat() or not sleep_arrived(latest):
         # Today's sleep summary is missing. A usual wearer's may still arrive before the morning cutoff;
         # otherwise size tonight from the usual need and wake time, so bedtime never waits on it.
-        if usual_wearer(recorded_prev_7(raw, nights, anchor)) and now.timestamp() < sleep_cutoff(anchor, tz):
+        if usual_wearer(recorded_prev_7(nights, anchor)) and not morning_window_closed(now, tz, anchor):
             raise Outcome(EXIT_LATER, "later", "today's sleep summary has not reached Garmin yet")
         recorded = sorted((n for n in nights if n.get("sleepTimeSeconds")), key=lambda n: n["calendarDate"], reverse=True)
         latest = next((n for n in recorded if (n.get("nextSleepNeed") or {}).get("baseline")
@@ -1770,8 +1800,12 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     if args.command == "morning":
         plan = load_optional_plan(args)
         history = sleep_history(garmin, now.date())
-        if not sleep_arrived(history["last"]) and usual_wearer(history["recorded_prev_7"]):
-            wait_for_sleep(bridge, status_data, garmin, tz, now, history)
+        # A Bridge without morning_wait in its status cannot hold the wait: publish without sleep.
+        if "morning_wait" in status_data and usual_wearer(history["recorded_prev_7"]):
+            if morning_window_closed(now, tz, now.date()):
+                end_morning_window(bridge, target_date)
+            if not sleep_arrived(history["last"]):
+                wait_for_sleep(bridge, status_data, garmin, tz, now, history)
         facts = morning(garmin, tz, now, {}, force=True, history=history)
         sessions = coach.find_today_sessions(plan, target_date)
         facts["planned_sessions"] = sessions
@@ -2450,7 +2484,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         facts["planned_sessions"] = coach.find_today_sessions(plan, facts["date"])
         # Same wait as the watch card: a usual wearer gets no brief without last night's sleep.
         if facts["overnight_upload_pending"] and usual_wearer(facts["sleep"]["recorded_prev_7"]):
-            if now.timestamp() < sleep_cutoff(now.date(), tz):
+            if not morning_window_closed(now, tz, now.date()):
                 facts["status"] = "awaiting_data"
                 return withhold_partial_readings(facts)
             state["morning"] = facts["date"]
