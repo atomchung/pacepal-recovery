@@ -1756,12 +1756,12 @@ def parse_args(argv):
                            help="highest background trigger tier this host supports: webhook, timer, cron, or none")
     setup_cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
     setup_cmd.add_argument("--wake", help="usual wake time HH:MM (auto-inferred from Garmin sleep history if omitted)")
-    setup_cmd.add_argument("--buffer", type=int, default=services.DEFAULT_BUFFER_MIN,
-                           help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
-    setup_cmd.add_argument("--lead", type=int, default=services.DEFAULT_LEAD_MIN,
-                           help=f"minutes before bedtime to show reminder (default {services.DEFAULT_LEAD_MIN})")
-    setup_cmd.add_argument("--evening-at", default=services.DEFAULT_EVENING_AT,
-                           help=f"local HH:MM for daily evening run (default {services.DEFAULT_EVENING_AT})")
+    setup_cmd.add_argument("--buffer", type=int,
+                           help=f"minutes to fall asleep (default: saved setup, else {services.DEFAULT_BUFFER_MIN})")
+    setup_cmd.add_argument("--lead", type=int,
+                           help=f"minutes before bedtime to show reminder (default: saved setup, else {services.DEFAULT_LEAD_MIN})")
+    setup_cmd.add_argument("--evening-at",
+                           help=f"local HH:MM for daily evening run (default: saved setup, else {services.DEFAULT_EVENING_AT})")
     setup_cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
     setup_cmd.add_argument("--services", nargs="+", choices=services.NAMES,
                            help="override default enabled services for the chosen channel")
@@ -1772,6 +1772,9 @@ def parse_args(argv):
     run_cmd.add_argument("slot", choices=("morning", "evening", "webhook"))
     run_cmd.add_argument("--tz", help="IANA timezone override (default: saved setup or GARMIN_BRIEF_TZ)")
     run_cmd.add_argument("--channel", choices=services.CHANNELS, help="channel override (default: saved setup or watch)")
+    run_cmd.add_argument("--trigger", choices=services.TRIGGER_TIERS, help="trigger tier override (default: saved setup)")
+    run_cmd.add_argument("--services", nargs="+", choices=services.NAMES,
+                         help="enabled services override (default: saved setup, else the channel defaults)")
     run_cmd.add_argument("--wake", help="wake time HH:MM override (default: saved setup)")
     run_cmd.add_argument("--buffer", type=int, help="fall-asleep buffer override (default: saved setup)")
     run_cmd.add_argument("--lead", type=int, help="bedtime reminder lead override (default: saved setup)")
@@ -2806,7 +2809,12 @@ def run_setup(args, garmin_factory=None):
             wake, wake_source = inferred, "garmin_median_14d"
         else:
             wake, wake_source = services.DEFAULT_WAKE, "default"
-    parse_hhmm(args.evening_at, "--evening-at")
+    # Re-running setup keeps saved bedtime and evening choices that this run does not name.
+    saved_sched = (saved or {}).get("schedule") or {}
+    buffer_min = args.buffer if args.buffer is not None else saved_sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
+    lead_min = args.lead if args.lead is not None else saved_sched.get("lead_min", services.DEFAULT_LEAD_MIN)
+    evening_at = (args.evening_at or saved_sched.get("evening_at") or services.DEFAULT_EVENING_AT).strip()
+    parse_hhmm(evening_at, "--evening-at")
     enabled = list(dict.fromkeys(
         args.services if args.services else (
             services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES
@@ -2821,9 +2829,9 @@ def run_setup(args, garmin_factory=None):
         "schedule": {
             "wake": wake,
             "wake_source": wake_source,
-            "buffer_min": args.buffer,
-            "lead_min": args.lead,
-            "evening_at": args.evening_at.strip(),
+            "buffer_min": buffer_min,
+            "lead_min": lead_min,
+            "evening_at": evening_at,
         },
         **({"plan_path": plan_path} if plan_path else {}),
     }
@@ -2832,7 +2840,9 @@ def run_setup(args, garmin_factory=None):
         write_private(path, config)
     except OSError:
         local_fs_ok = False
-    triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=args.evening_at.strip())
+    triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
+                                           timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
+                                           plan=plan_path)
     return {
         "kind": "setup_plan",
         "status": "ok",
@@ -2975,7 +2985,10 @@ def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, tr
             "status": "needs_agent",
             "actions_taken": actions,
             "tasks": [task],
-            "follow_up": "python3 scripts/brief.py run morning" if bedtime_enabled else None,
+            # Repeat this run's choices so the follow-up works on a host without the saved setup.
+            "follow_up": services.run_command("morning", channel, str(tz), wake, buffer_min, lead_min,
+                                              getattr(args, "plan", None), trigger_tier, enabled)
+                         if bedtime_enabled else None,
             "retry_at": None,
         }
 
@@ -3034,7 +3047,9 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     tz = _resolve_setup_tz(args, saved)
     now = parse_now(args.now, tz)
     channel = run_channel(args, saved)
-    enabled = set((saved or {}).get("services") or (
+    # A job runs with the options its command carries, like --channel and --wake; the saved setup
+    # fills in only what the command leaves out. setup and teardown print the commands to apply.
+    enabled = set(args.services or (saved or {}).get("services") or (
         services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
     ))
     sched = (saved or {}).get("schedule") or {}
@@ -3042,7 +3057,20 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
-    trigger_tier = (saved or {}).get("trigger_tier")
+    trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
+
+    wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
+        "activity" if reason == "activity_completed" else None)
+    if wanted and wanted not in enabled:
+        # A shared job or webhook can outlive a stopped service; do nothing for it.
+        return {
+            "kind": "run_result",
+            "slot": args.slot,
+            **({"reason": reason} if reason else {}),
+            "status": "done",
+            "actions_taken": [{"step": wanted, "result": "disabled"}],
+            "retry_at": None,
+        }
 
     if args.slot == "morning" or reason == "morning_awaiting_sleep":
         return _run_morning_flow(
@@ -3107,13 +3135,32 @@ def run_teardown(args, bridge_factory=None):
         saved = services.load_preference(path)
     except ValueError:
         saved = None
+    if saved is None and not args.all:
+        # Without the saved selection the remaining services are unknown; guessing would remove
+        # jobs and the Wrist Bridge webhook that the user keeps.
+        raise Outcome(EXIT_CONFIG, "error",
+                      "no saved setup on this machine: to keep some services, run setup again with them "
+                      "and make the host jobs match its required_triggers; teardown --all stops everything")
     plan = services.teardown_selection(saved, remove_services=args.service, remove_all=args.all)
+    triggers = [] if saved is None else None
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"])
             write_private(path, updated)
-        elif path.exists():
-            path.unlink()
+            if updated.get("trigger_tier"):
+                # Kept jobs need the shorter --services list; a host without services.json
+                # learns about the stopped service only from its job commands.
+                sched = updated.get("schedule") or {}
+                triggers = services.build_trigger_plan(
+                    updated["channel"], updated["services"], updated["trigger_tier"],
+                    wake=sched.get("wake", services.DEFAULT_WAKE),
+                    evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
+                    timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
+                    lead_min=sched.get("lead_min"), plan=updated.get("plan_path"))
+        else:
+            if path.exists():
+                path.unlink()
+            triggers = []
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
     if not plan["webhook_still_needed"] and not args.keep_bridge_wake:
         try:
@@ -3134,6 +3181,7 @@ def run_teardown(args, bridge_factory=None):
         "webhook_still_needed": plan["webhook_still_needed"],
         "webhook_action": webhook_action,
         "host_slots_to_remove": plan["slots_to_remove"],
+        "required_triggers": triggers,
     }
 
 
