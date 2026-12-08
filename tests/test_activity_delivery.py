@@ -78,16 +78,12 @@ class ActivityDeliveryTest(unittest.TestCase):
         self.garmin._acts.append(workout(200, "07:00", "walking"))
         self.assertEqual(self.run_activity("21:00")["activity"]["id"], 200)
 
-    def test_upgrade_preserves_legacy_receipt_while_accepting_later_workout(self):
-        marker = self.root / "sent.json"
-        marker.write_text('{"activity":"2026-01-10"}')
-        stamp = dt.datetime.fromisoformat(f"{DAY}T10:00:00+08:00").timestamp()
-        os.utime(marker, (stamp, stamp))
-        with self.assertRaises(brief.Outcome) as skipped:
-            self.run_activity("10:30")
-        self.assertEqual(skipped.exception.code, brief.EXIT_DONE)
-        marker.touch()  # unrelated scheduled slots may update the shared legacy file later
+    def test_a_date_only_marker_does_not_hold_back_the_workout(self):
+        # Receipts are per activity ID; sent.json from the morning and bedtime chat runs is not one.
+        (self.root / "sent.json").write_text('{"activity":"2026-01-10"}')
+        first = self.run_activity("10:30")["activity"]["id"]
         self.assertEqual(self.run_activity("20:00")["activity"]["id"], 102)
+        self.assertNotEqual(first, 102)
 
     def test_bedtime_preview_checks_night_and_exact_expiry_even_if_bridge_retains_card(self):
         self.garmin = fixtures.FullFakeGarmin(acts=[dict(workout(101, "00:00", "running"),

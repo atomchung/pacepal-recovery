@@ -25,9 +25,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
-助理用 Git 把本 repo clone 到私人工作區，依 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) 操作，之後在同一個 checkout 用 `git pull --ff-only origin main` 更新。沿用既有配對、金鑰與排程。
-
-舊排程的 `fallback` 即使帶有 `--lang` 也會安靜略過。退出碼 11 表示無需發送，不讀寫卡片。晨卡由獨立的 `morning --post` 流程處理。助理收到 `awaiting_agent` 時依指南完稿，收到 `published` 就結束。Git 更新無法讓只執行固定指令的排程自動產生判讀。
+助理用 Git 把本 repo clone 到私人工作區，依 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) 操作，之後在同一個 checkout 用 `git pull --ff-only origin main` 更新。沿用既有配對與金鑰；排程以 `brief.py setup` 列出的工作為準。
 
 1. **一次完成 Garmin 金鑰與錶面配對。** 先驗證 Garmin 個人 API 金鑰；若只想在聊天試看一次，驗證完立刻拿到含個人基準的完整恢復摘要。若要送到手錶，助理會緊接著請你在手機設定開「2. 開啟 Agent 模式」儲存重開、貼第 3 步 8 碼配對並送出測試卡（中間不插隊打斷），接著在聊天給你完整恢復摘要，並當天把第一張真正的建議卡送上手錶（長按手錶中間可觸發 5 分鐘內同步）。
 2. **輕量開始每日問答。** 晨間問答預設先用 2 題（身體有無不適與今日體感）直接開始，不用一開始就做問卷設定；日後想追蹤咖啡、睡眠習慣隨時再加題。
@@ -93,8 +91,6 @@ Wrist Bridge 是助理和錶面之間的小服務。助理把要顯示的卡片�
 ## 運動後如何自動收到回顧？
 
 **先選擇怎麼啟動助理。** 隨時在聊天說「幫我看看今天的運動」就能手動查詢。想固定時間回顧，可和助理約定時區與時間，請它讀回已啟用的排程。若想運動結束後自動喚起 Grok Bot，請先配對支援 Agent Mode 的 PacePal 錶面，再設定下面的 webhook。它是一個讓 Wrist Bridge 通知你自己的 Grok Routine 開始工作的網址。
-
-已經用過 Grok Routine 的人，先讓助理用 `watch-status` 查現有登記，並在 Grok 的 Routines 核對實際用途及啟用狀態。既有 Routine 可保留原本的 webhook。把仍直接執行 `activity --post` 的練後工作（含定時檢查或補查）改成第 1 步的入口後，從第 3 步驗證。舊指令讀到活動會回 `awaiting_agent`，保留該筆待處理。
 
 1. **在自己的 Grok Bot 建立 Routine。** 可說：「請建立一個 webhook Routine，收到 PacePal 的運動完成事件時，先在 PacePal 的 checkout 執行 `git pull --ff-only origin main`，確認已追蹤的檔案沒有本機修改、HEAD 等於這次拉取的 FETCH_HEAD，再讀取並執行 [`workflows/post-workout.md`](workflows/post-workout.md)。檢查或更新失敗時停止並回報。」打開 Routine 的 Webhook 區塊，桌面看 **POST to**，手機看 **URL**。每個配對只登記一個網址，所以這個 Routine 也會收到晨卡的 `morning_awaiting_sleep`：今天還沒有晨卡時，早上第一次抬腕、長按更新或助理排好的重查時間到了都會送出，流程檔會轉交 [`workflows/morning-sleep.md`](workflows/morning-sleep.md)。若設定事件篩選，請允許 `reason = activity_completed` 與 `morning_awaiting_sleep`；只允許前者時，晨卡只能靠定時的晨間檢查。Bridge 傳出的 JSON 只有 `reason` 和 Unix 時間 `at`。運動種類、心率、課表及 Garmin 金鑰留給助理在自己的工作區讀取。[Grok 官方觸發器說明](https://docs.grok.com/grok-bot/routine-triggers)
 2. **讓配對好的 Bridge 知道要通知哪個 Routine。** 在私人 Secrets 設定 `PACEPAL_WAKE_URL` 為 Routine URL，`PACEPAL_WAKE_AUTHORIZATION` 可直接貼入該頁複製的完整 Authorization 標頭，也可使用以 `Bearer ` 開頭的值。請直接在 Secrets 輸入這兩項，再讓助理執行 `python3 scripts/brief.py wake register`，用 `python3 scripts/brief.py watch-status` 確認 `webhook_configured` 為 true。請勿把 URL 或授權貼到聊天、截圖或 issue。

@@ -160,5 +160,3 @@ class WakeTest(unittest.TestCase):
         self.assertIs(modern["webhook_configured"], True)
         self.assertIs(modern["webhook_delivery_supported"], True)
         self.assertIsNone(modern["webhook_delivery"])
-        del self.reply["webhook_configured"], self.reply["webhook_delivery"]
-        self.assertNotIn("webhook_configured", self.call("watch-status")[1])
