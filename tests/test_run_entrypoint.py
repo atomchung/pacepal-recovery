@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import test_brief as fixtures
+import services
 import test_morning_sleep as morning_fixtures
 
 brief = fixtures.brief
@@ -105,18 +106,96 @@ class RunEntrypointTest(unittest.TestCase):
         self.assertEqual(len(res_timer["required_triggers"]), 2)
         self.assertTrue(res_timer["required_triggers"][0]["dynamic_retry"])
 
-        # Tier 3: cron (smart checkpoints: 07:45, 09:00, 18:00 + 20:00 evening = 4 jobs, not 13)
+        # Tier 3: cron (wake+15m, wake+90m, then at most 2 hours apart until 17:45, 18:00, 20:00 evening)
         res_cron = self._call(
             ["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "07:30"],
         )
         times = [t["time_local"] for t in res_cron["required_triggers"]]
-        self.assertEqual(times, ["07:45", "09:00", "18:00", "20:00"])
+        self.assertEqual(times, ["07:45", "09:00", "10:45", "12:30", "14:15", "16:00", "17:45", "18:00", "20:00"])
 
         # Tier 4: none (0 triggers)
         res_none = self._call(
             ["setup", "--channel", "watch", "--tz", TZ, "--trigger", "none", "--wake", "07:30"],
         )
         self.assertEqual(res_none["required_triggers"], [])
+
+    def test_cron_checks_catch_a_sleep_upload_hours_after_waking(self):
+        # The morning card window closes 5 minutes before 18:00. Sleep that reaches Garmin at any
+        # minute from waking until 17:45 must meet a check within two hours and before the cutoff.
+        cutoff = 17 * 60 + 55
+        for wake in range(0, 17 * 60 + 45):
+            checks = [int(t[:2]) * 60 + int(t[3:]) for t in services.cron_morning_checkpoints(
+                services._format_hhmm(wake))]
+            self.assertEqual(checks[-1], 18 * 60)
+            self.assertEqual(checks, sorted(set(checks)))
+            for synced in range(wake, 17 * 60 + 46):
+                later = [t for t in checks if synced <= t < cutoff]
+                self.assertTrue(later and later[0] - synced <= 120,
+                                f"wake {services._format_hhmm(wake)}, sleep synced {services._format_hhmm(synced)}: {checks}")
+
+    def test_services_select_keeps_the_setup_tier_and_schedule(self):
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "06:45",
+                    "--evening-at", "21:00", "--plan", str(self.root / "plan.json")])
+        selected = self._call(["services", "select", "morning", "bedtime", "journal", "--channel", "watch",
+                               "--tz", TZ])["selection"]
+        self.assertEqual(selected["services"], ["morning", "bedtime", "journal"])
+        self.assertEqual(selected["trigger_tier"], "cron")
+        self.assertEqual(selected["schedule"]["wake"], "06:45")
+        self.assertEqual(selected["schedule"]["evening_at"], "21:00")
+        self.assertEqual(selected["plan_path"], str(self.root / "plan.json"))
+        saved = json.loads((self.root / "services.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["trigger_tier"], "cron")
+
+    def test_run_evening_reviews_the_activity_when_the_bedtime_card_fails(self):
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
+        act = {
+            "activityId": 99002,
+            "activityName": "Evening Easy Run",
+            "activityType": {"typeKey": "running"},
+            "startTimeLocal": "2026-01-10 18:30:00",
+            "duration": 1800.0,
+            "distance": 5000.0,
+            "averageHR": 142,
+        }
+        failure = brief.Outcome(brief.EXIT_CONFIG, "error", "Garmin gave no optimal sleep window")
+        garmin = EveningGarmin(sleep_at="06:30", activities=[act])
+        garmin.now = "20:00"
+        with patch.object(brief, "_run_bedtime_step", side_effect=failure):
+            res = self._call(["run", "evening", "--now", "2026-01-10T20:00:00+08:00"],
+                             garmin=garmin, bridge=FakeBridge())
+        self.assertEqual(res["status"], "needs_agent")
+        self.assertEqual(res["actions_taken"][0],
+                         {"step": "bedtime", "result": "error", "exit_code": brief.EXIT_CONFIG,
+                          "reason": "Garmin gave no optimal sleep window"})
+        self.assertEqual(res["tasks"][0]["activity_id"], 99002)
+
+        # With no activity left for the agent, the run exits with the bedtime failure.
+        quiet = EveningGarmin(sleep_at="06:30", activities=[])
+        quiet.now = "20:00"
+        with patch.object(brief, "_run_bedtime_step", side_effect=failure), \
+                self.assertRaises(brief.Outcome) as raised:
+            self._call(["run", "evening", "--now", "2026-01-10T20:00:00+08:00"], garmin=quiet, bridge=FakeBridge())
+        self.assertEqual(raised.exception.code, brief.EXIT_CONFIG)
+        self.assertEqual([a["step"] for a in raised.exception.details["actions_taken"]], ["bedtime", "activity"])
+
+    def test_watch_runs_report_a_lost_credential_and_chat_runs_do_not(self):
+        # Both runs stop with a reportable failure (no Garmin key, no Bridge token); only watch reports it.
+        reported = []
+        for channel in ("watch", "chat"):
+            reported.clear()
+            self._call(["setup", "--channel", channel, "--tz", TZ, "--trigger", "cron", "--wake", "07:00"])
+            self.assertEqual(brief.uses_bridge(brief.parse_args(["run", "morning"])), channel == "watch")
+            with patch.dict(os.environ, {"WRIST_BRIDGE_TOKEN_FILE": str(self.root / "no-token")}), \
+                    patch.object(brief, "DEFAULT_KEY_FILE", self.root / "no-key"), \
+                    patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+                    patch("sys.stdout", io.StringIO()):
+                code = brief.main(["run", "morning", "--now", "2026-01-10T08:00:00+08:00"])
+            self.assertEqual(code, brief.EXIT_CONFIG)
+            if channel == "watch":
+                self.assertEqual(len(reported), 1)
+            else:
+                self.assertEqual(reported, [])
+        self.assertTrue(brief.uses_bridge(brief.parse_args(["run", "morning", "--channel", "watch"])))
 
     def test_run_evening_posts_bedtime_even_without_new_activity(self):
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00", "--lead", "60"])

@@ -1212,8 +1212,20 @@ def agent_host(args=None):
 
 def uses_bridge(args):
     """True for runs that talk to Wrist Bridge anyway; chat-only runs never contact it."""
+    if args.command == "run":
+        return run_channel(args) == "watch"
     return (args.command in ("pair", "watch-status", "wake")
             or bool(getattr(args, "post", False)) or bool(getattr(args, "bridge", False)))
+
+
+def run_channel(args, saved=None):
+    """Channel of a `run`: --channel, else the saved setup, else watch."""
+    if saved is None:
+        try:
+            saved = services.load_preference(state_dir() / "services.json")
+        except (OSError, ValueError):
+            saved = None
+    return getattr(args, "channel", None) or (saved or {}).get("channel") or "watch"
 
 
 def bridge_user_agent(args=None):
@@ -3021,7 +3033,7 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
         saved = None
     tz = _resolve_setup_tz(args, saved)
     now = parse_now(args.now, tz)
-    channel = args.channel or (saved or {}).get("channel") or "watch"
+    channel = run_channel(args, saved)
     enabled = set((saved or {}).get("services") or (
         services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
     ))
@@ -3054,15 +3066,26 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
             result["tasks"] = [task]
         return result
 
-    # Evening slot: always run bedtime first so a missing activity never skips the bedtime card.
+    # Evening slot: always run bedtime first so a missing activity never skips the bedtime card,
+    # and a failed bedtime card never skips the activity review.
     actions = []
+    bedtime_error = None
     if "bedtime" in enabled:
-        actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
-                                         garmin_factory, bridge_factory))
+        try:
+            actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
+                                             garmin_factory, bridge_factory))
+        except Outcome as err:
+            bedtime_error = err
+            actions.append({"step": "bedtime", "result": "error", "exit_code": err.code, "reason": err.reason})
     task = None
     if "activity" in enabled:
         step, task = _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
         actions.append(step)
+    if bedtime_error is not None and task is None:
+        # Nothing is left for the agent, so exit with the bedtime failure and show every step taken.
+        raise Outcome(bedtime_error.code, bedtime_error.status, bedtime_error.reason,
+                      details={**bedtime_error.details, "slot": "evening", "actions_taken": actions},
+                      report=bedtime_error.report)
     result = {
         "kind": "run_result",
         "slot": "evening",
