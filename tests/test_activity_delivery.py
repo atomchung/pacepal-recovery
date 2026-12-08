@@ -120,6 +120,31 @@ class ActivityDeliveryTest(unittest.TestCase):
                 self.run_activity("09:00", *final, "--coach-plan", title)
             self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
 
+    def next_session_post(self, plan_text):
+        """Post a review of the 08:00 strength session with the 19:00 run confirmed as the next plan."""
+        plan = {"version": 1, "sessions": [
+            {"date": DAY, "sport": "strength", "intensity": "moderate", "title": "Lift", "watch_plan": "Lift"},
+            {"date": DAY, "sport": "run", "intensity": "easy", "title": "Easy run", "watch_plan": "Easy run",
+             "start_time": "19:00"}]}
+        plan_path = self.root / "plan.json"
+        plan_path.write_text(__import__("json").dumps(plan), encoding="utf-8")
+        expires = int(dt.datetime.fromisoformat(DAY + "T23:59+08:00").timestamp())
+        bridge = fixtures.FakeBridge(cards={"morning": {"for_date": DAY, "expires_at": expires, "state": "easy",
+                                                         "tone": "good", "detail": "Keep it easy."}})
+        with patch.dict(os.environ, {"GARMIN_COACH_PLAN": str(plan_path)}):
+            return bridge, self.run_activity("09:00", "--post", "--activity-id", "101", "--coach-detail", "Nice work.",
+                                             "--coach-plan", plan_text, bridge=bridge)
+
+    def test_activity_plan_limit_counts_the_label_and_time(self):
+        # "Next: 19:00 " adds 12 characters, so 68 plain characters fill the 80-character English page.
+        bridge, _ = self.next_session_post("a" * 68)
+        self.assertEqual(bridge.put_calls[0][1]["plan"], "Next: 19:00 " + "a" * 68)
+        with self.assertRaises(brief.Outcome) as err:
+            self.next_session_post("a" * 69)
+        self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+        self.assertIn("--coach-plan has 81 characters; text without Chinese fits one watch page at 80 characters",
+                      err.exception.reason)
+
     def test_preview_is_read_only_and_coach_text_stays_bound_to_the_selected_id(self):
         class ReviewBridge(fixtures.FakeBridge):
             token = "synthetic-only"

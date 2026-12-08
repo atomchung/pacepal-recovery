@@ -18,6 +18,9 @@ MAX_HEADLINE = 18
 MAX_SUB = 26
 MAX_DETAIL = 120
 MAX_PLAN = 72
+# One 4-line reader page on the watch: text with Chinese fits 41 characters, text without fits 80.
+READER_LIMIT_CHINESE = 41
+READER_LIMIT_OTHER = 80
 MAX_NOTIFY_BODY = 80
 PLAN_CARD_EXPIRES_MIN = 960  # 16h (within Bridge's 18h max TTL) so evening long-press recalls today's plan
 
@@ -189,6 +192,35 @@ def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str
     return result or cleaned[:max_len].rstrip()
 
 
+# Han ideographs plus CJK punctuation and fullwidth forms count as Chinese for the reader limit.
+_CHINESE_CHARS = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+
+
+def reader_limit(text: Any) -> int:
+    """Return the one-page reader limit that applies to text (41 with Chinese, 80 otherwise)."""
+    return READER_LIMIT_CHINESE if _CHINESE_CHARS.search(str(text or "")) else READER_LIMIT_OTHER
+
+
+def reader_limit_error(name: str, text: Any) -> str | None:
+    """Return an error message when stripped text exceeds its one-page reader limit, else None."""
+    stripped = str(text or "").strip()
+    limit = reader_limit(stripped)
+    if len(stripped) <= limit:
+        return None
+    kind = "with" if limit == READER_LIMIT_CHINESE else "without"
+    return (f"{name} has {len(stripped)} characters; text {kind} Chinese fits one watch page at "
+            f"{limit} characters, rewrite it shorter")
+
+
+def fit_reader_text(text: Any, wire_max: int) -> str:
+    """Clean text to the wire limit, then shorten it to the one-page reader limit."""
+    cleaned = clean_watch_text(text, wire_max)
+    limit = reader_limit(cleaned)
+    if len(cleaned) <= limit:
+        return cleaned
+    return truncate_watch_text(cleaned, limit)
+
+
 def ascii_clean(text: Any, max_len: int, uppercase: bool = False) -> str:
     """Backward-compatible watch text sanitizer preserving printable UTF-8 BMP."""
     return clean_watch_text(text, max_len, uppercase=uppercase)
@@ -353,7 +385,7 @@ def _render_work_step(step: dict[str, Any], lang: str = "en") -> str:
 
 
 def render_steps_watch_plan(steps: Any, lang: str = "en") -> str:
-    """Deterministically render structured time_axis-style steps to <= 72 printable chars."""
+    """Deterministically render structured time_axis-style steps to <= 72 wire chars."""
     lang = normalize_lang(lang)
     if not isinstance(steps, list) or not steps:
         return ""
@@ -385,8 +417,15 @@ def render_steps_watch_plan(steps: Any, lang: str = "en") -> str:
     return clean_watch_text(" + ".join(rendered), MAX_PLAN)
 
 
-def render_session_watch_plan(session: dict[str, Any], lang: str = "en") -> str:
-    """Produce the <= 72-char watch-face plan string for a session."""
+def render_session_watch_plan(session: dict[str, Any], lang: str = "en", fit_reader: bool = True) -> str:
+    """Produce the watch-face plan string for a session, shortened to one reader page.
+
+    fit_reader=False keeps the wire-sized text so validation can report an over-limit plan."""
+    plan = _render_session_watch_plan(session, lang)
+    return fit_reader_text(plan, MAX_PLAN) if fit_reader else plan
+
+
+def _render_session_watch_plan(session: dict[str, Any], lang: str) -> str:
     lang = normalize_lang(lang)
     explicit = session.get("watch_plan")
     if isinstance(explicit, str) and explicit.strip():
@@ -560,14 +599,24 @@ def validate_plan(plan: Any) -> dict[str, Any]:
                 errors.append(f"{prefix}.watch_plan must be a non-empty string when provided")
             elif not is_printable_watch_text(raw_wp.strip()):
                 errors.append(f"{prefix}.watch_plan must use printable UTF-8 BMP characters only")
-            elif len(raw_wp.strip()) > MAX_PLAN:
-                errors.append(f"{prefix}.watch_plan exceeds {MAX_PLAN} chars ({len(raw_wp.strip())})")
+            else:
+                over = reader_limit_error(f"{prefix}.watch_plan", raw_wp)
+                if over:
+                    errors.append(over)
 
         rendered_wp = ""
         if len(errors) == errors_before_session:
-            rendered_wp = render_session_watch_plan(sess)
+            rendered_wp = render_session_watch_plan(sess, fit_reader=False)
             if not rendered_wp:
                 errors.append(f"{prefix}: unable to render a non-empty watch_plan")
+            else:
+                # The watch language is unknown here, so every language's rendering must fit.
+                for render_lang in ("en", "zht", "zhs"):
+                    over = reader_limit_error(f"{prefix} rendered watch_plan ({render_lang})",
+                                              render_session_watch_plan(sess, lang=render_lang, fit_reader=False))
+                    if over:
+                        errors.append(over)
+                        break
 
         validated_session = {
             "date": day.isoformat(),
@@ -892,7 +941,7 @@ def build_planned_activity_card(
         "tone": "payoff",
         "headline": headline,
         "sub": clean_watch_text(sub, MAX_SUB),
-        "detail": clean_watch_text(detail, MAX_DETAIL),
+        "detail": fit_reader_text(detail, MAX_DETAIL),
         "show_in_min": 0,
         "expires_in_min": 180,
     }
