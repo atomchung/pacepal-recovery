@@ -101,8 +101,8 @@ def cron_morning_checkpoints(wake):
     hour, minute = _parse_hhmm(wake)
     wake_min = hour * 60 + minute
     times = [wake_min + offset for offset in (15, 90) if wake_min + offset < LAST_MORNING_CHECK_MIN]
-    if times and LAST_MORNING_CHECK_MIN - times[-1] >= 30:
-        start = times[-1]
+    if wake_min < LAST_MORNING_CHECK_MIN:
+        start = times[-1] if times else wake_min
         span = LAST_MORNING_CHECK_MIN - start
         # Space the checks evenly, rounded to 5 minutes; 5 minutes of slack keeps rounding within the gap.
         steps = -(-span // (CRON_MORNING_MAX_GAP_MIN - 5))
