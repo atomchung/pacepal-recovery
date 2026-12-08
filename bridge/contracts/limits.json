@@ -19,7 +19,7 @@
     "payoff": "#F5C542",
     "neutral": "#F1E6D0"
   },
-  "decays": ["seen", "window"],
+  "decays": ["seen", "window", "recall"],
   "default_decay_by_state": {
     "rest": "seen",
     "breathe": "seen",
@@ -29,7 +29,7 @@
     "payoff": "seen"
   },
   "checkin_results": ["quiet", "not_synced", "error", "awaiting_sleep", "awaiting_activity"],
-  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise"],
+  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise", "step_goal"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
   "notify_actions": ["ok", "snooze", "dismissed"],
   "text_encoding": "utf-8-bmp-printable",
@@ -60,7 +60,7 @@
   "inactive_pair_ttl_days": 30,
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
-  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
+  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep", "step_goal"],
   "morning_wait": {
     "max_wakes_per_date": 12,
     "max_refresh_wakes_per_day": 12,
