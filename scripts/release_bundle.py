@@ -19,6 +19,7 @@ FILES = (
     'tests/test_reconcile_evidence.py',
     'tests/test_services.py', 'tests/test_wake.py', 'tests/test_release_bundle.py',
     'tests/test_card_edge_cases.py',
+    'tests/test_run_entrypoint.py',
 )
 MANIFEST = 'release-manifest.json'
 
