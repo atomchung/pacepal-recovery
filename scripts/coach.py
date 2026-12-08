@@ -137,6 +137,43 @@ def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
     return cleaned[:max_len].rstrip()
 
 
+_BOUNDARY_CHARS = frozenset(" ,.;:/—–，。、；：")
+_NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|分鐘|分钟|小時|小时|分|秒|公里|米|次|組|组)?")
+
+
+def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
+    """Trim watch text at a word or punctuation boundary without slicing numbers or units (#69)."""
+    cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
+    cleaned = " ".join(cjk_spacing(cleaned).split())
+    if uppercase:
+        cleaned = cleaned.upper()
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = max_len
+    # If cut lands inside a number/time/unit token, back up before that token.
+    for match in _NUM_UNIT_TOKEN.finditer(cleaned):
+        if match.start() < cut < match.end():
+            cut = match.start()
+            break
+    # Prefer a trailing punctuation or whitespace boundary when it preserves meaningful text.
+    prefix = cleaned[:cut]
+    if cut < len(cleaned) and cleaned[cut] not in _BOUNDARY_CHARS:
+        for i in range(len(prefix) - 1, 0, -1):
+            if prefix[i] in _BOUNDARY_CHARS:
+                cut = i + 1 if prefix[i] in "，。、；：,.;:" else i
+                break
+        else:
+            # No boundary found; if cutting mid-ASCII word, back up to avoid half-words when possible.
+            if prefix and prefix[-1].isascii() and prefix[-1].isalnum() and cleaned[cut].isascii() and cleaned[cut].isalnum():
+                j = len(prefix)
+                while j > 0 and cleaned[j - 1].isascii() and cleaned[j - 1].isalnum():
+                    j -= 1
+                if j > 0:
+                    cut = j
+    result = cleaned[:cut].rstrip(" ,.;:/—–，、；：")
+    return result or cleaned[:max_len].rstrip()
+
+
 def ascii_clean(text: Any, max_len: int, uppercase: bool = False) -> str:
     """Backward-compatible watch text sanitizer preserving printable UTF-8 BMP."""
     return clean_watch_text(text, max_len, uppercase=uppercase)
@@ -798,37 +835,41 @@ def build_planned_activity_card(
     if primary is None:
         return None
     act = activity_facts["activity"]
-    mins = act.get("minutes")
-    load = act.get("training_load")
-    avg_hr = act.get("avg_hr")
-    planned_min = primary.get("duration_min")
+    raw_mins = act.get("minutes")
+    mins = round(raw_mins) if raw_mins is not None and round(raw_mins) > 0 else None
+    raw_load = act.get("training_load")
+    load = round(raw_load) if raw_load is not None and round(raw_load) > 0 else None
+    raw_hr = act.get("avg_hr")
+    avg_hr = round(raw_hr) if raw_hr is not None and round(raw_hr) > 0 else None
+    raw_planned_min = primary.get("duration_min")
+    planned_min = round(raw_planned_min) if raw_planned_min is not None and round(raw_planned_min) > 0 else None
 
-    title = clean_watch_text(primary.get("title"), 28)
+    title = truncate_watch_text(primary.get("title"), 28)
     sport = sport_family(_activity_type_key(act))
     if lang in ("zht", "zhs"):
         label = {"run": "跑步", "strength": "肌力" if lang == "zht" else "力量"}[sport]
         headline = label + ("已記錄" if lang == "zht" else "已记录")
         planned = "原訂" if lang == "zht" else "原订"
-        sub = f"{planned}{title}"
+        sub = f"{planned}{title}" if title else headline
         if mins is not None:
             sub = f"{mins}分／{planned}{planned_min}分" if planned_min else f"{label}{mins}分"
         parts = [f"{mins}分{label}" if mins is not None else headline]
         if avg_hr is not None:
-            parts.append(f"均心率 {round(avg_hr)}")
+            parts.append(f"均心率 {avg_hr}")
         if load is not None:
-            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(round(load)))
-        detail = "、".join(parts) + f"。{planned}：{title}。"
+            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(load))
+        detail = "、".join(parts) + (f"。{planned}：{title}。" if title else "。")
     else:
         headline = sport.upper() + " LOGGED"
-        sub = f"Plan: {title}"
+        sub = f"Plan: {title}" if title else f"{sport.capitalize()} logged"
         if mins is not None:
             sub = f"{mins}min vs {planned_min}min plan" if planned_min else f"{mins}min logged"
         parts = [f"{mins}min {sport}" if mins is not None else f"{sport.capitalize()} logged"]
         if avg_hr is not None:
-            parts.append(f"avg HR {round(avg_hr)}")
+            parts.append(f"avg HR {avg_hr}")
         if load is not None:
-            parts.append(f"load {round(load)}")
-        detail = ", ".join(parts) + f". Planned: {title}."
+            parts.append(f"load {load}")
+        detail = ", ".join(parts) + (f". Planned: {title}." if title else ".")
 
     card = {
         "for_date": for_date,

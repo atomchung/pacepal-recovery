@@ -534,9 +534,13 @@ def load_optional_plan(args):
             raise Outcome(EXIT_CONFIG, "error", f"plan file not found: {p}")
         return None
     try:
-        return coach.load_plan_file(p)
+        plan = coach.load_plan_file(p)
     except (OSError, ValueError) as err:
         raise Outcome(EXIT_CONFIG, "error", f"invalid plan file {p}: {err}") from None
+    validation = coach.validate_plan(plan)
+    if not validation["valid"]:
+        raise Outcome(EXIT_CONFIG, "invalid_plan", "; ".join(validation["errors"]))
+    return plan
 
 
 def previous_week(today):
@@ -866,16 +870,24 @@ def bedtime_anchor(now, post=False):
     return now.date() if now.hour >= cutoff_hour else now.date() - dt.timedelta(days=1)
 
 
-def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min):
-    wake = dt.datetime.combine(anchor + dt.timedelta(days=1), wake_time)
-    in_bed_by = wake - dt.timedelta(minutes=need + buffer_min)
-    remind_at = in_bed_by - dt.timedelta(minutes=lead_min)
-    return wake, in_bed_by, remind_at
+def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=None):
+    if tz is None:
+        wake = dt.datetime.combine(anchor + dt.timedelta(days=1), wake_time)
+        in_bed_by = wake - dt.timedelta(minutes=need + buffer_min)
+        remind_at = in_bed_by - dt.timedelta(minutes=lead_min)
+        return wake, in_bed_by, remind_at
+    # Compute in UTC so DST transitions preserve real elapsed sleep duration and never emit
+    # nonexistent spring-forward wall times (#71).
+    wake_local = dt.datetime.combine(anchor + dt.timedelta(days=1), wake_time, tzinfo=tz)
+    wake_utc = wake_local.astimezone(dt.timezone.utc)
+    in_bed_utc = wake_utc - dt.timedelta(minutes=need + buffer_min)
+    remind_utc = in_bed_utc - dt.timedelta(minutes=lead_min)
+    return wake_utc.astimezone(tz), in_bed_utc.astimezone(tz), remind_utc.astimezone(tz)
 
 
 def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=False):
-    if not 0 <= lead_min <= 1440:
-        raise Outcome(EXIT_CONFIG, "error", "--lead must be between 0 and 1440 minutes")
+    if not 1 <= lead_min <= 1440:
+        raise Outcome(EXIT_CONFIG, "error", "--lead must be between 1 and 1440 minutes (zero lead leaves no visible window)")
     anchor = bedtime_anchor(now, post=post)
     if not force and state.get("bedtime") == anchor.isoformat():
         raise Outcome(EXIT_DONE, "already_sent", f"bedtime reminder for the night of {anchor} was already printed")
@@ -917,8 +929,8 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
         if end is None:
             raise Outcome(EXIT_CONFIG, "error", "pass --wake HH:MM; Garmin gave no optimal sleep window")
         wake_time, wake_source = (dt.datetime.min + dt.timedelta(minutes=end % 1440)).time(), "garmin_optimal_window"
-    wake, in_bed_by, remind_at = bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min)
-    if not post and now.replace(tzinfo=None) < remind_at:
+    wake, in_bed_by, remind_at = bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=tz)
+    if not post and now < remind_at:
         raise Outcome(EXIT_LATER, "later", f"bedtime reminder is due at {hhmm(remind_at)}")
     habit_starts = []
     for item in nights:
@@ -1406,11 +1418,15 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
     detail = ascii_clean(detail_text, MAX_DETAIL)
 
     now_ts = int(now.timestamp())
-    show_at = int(remind_at.replace(tzinfo=tz).timestamp())
-    expires_at = int(in_bed_by.replace(tzinfo=tz).timestamp())
-    if expires_at <= now_ts:
+    show_dt = remind_at if remind_at.tzinfo is not None else remind_at.replace(tzinfo=tz)
+    expires_dt = in_bed_by if in_bed_by.tzinfo is not None else in_bed_by.replace(tzinfo=tz)
+    show_at = int(show_dt.timestamp())
+    raw_expires_at = int(expires_dt.timestamp())
+    if raw_expires_at <= now_ts:
         raise Outcome(EXIT_DONE, "expired", "tonight's bedtime reminder has ended")
-    expires_at = min(expires_at, now_ts + MAX_CARD_TTL_SECONDS)
+    if show_at >= raw_expires_at:
+        raise Outcome(EXIT_CONFIG, "error", "bedtime card has zero visible window (show_at >= expires_at); increase --lead")
+    expires_at = min(raw_expires_at, now_ts + MAX_CARD_TTL_SECONDS)
     if show_at >= expires_at:
         raise Outcome(EXIT_LATER, "later", "tonight's reminder is beyond the Bridge scheduling window; retry later")
 
@@ -1476,9 +1492,12 @@ def build_activity_card(facts, *, lang="en"):
     lang = coach.normalize_lang(lang)
     for_date = facts["date"]
     act = facts["activity"]
-    mins = act.get("minutes")
-    load = act.get("training_load")
-    avg_hr = act.get("avg_hr")
+    raw_mins = act.get("minutes")
+    mins = round(raw_mins) if raw_mins is not None and round(raw_mins) > 0 else None
+    raw_load = act.get("training_load")
+    load = round(raw_load) if raw_load is not None and round(raw_load) > 0 else None
+    raw_hr = act.get("avg_hr")
+    avg_hr = round(raw_hr) if raw_hr is not None and round(raw_hr) > 0 else None
     raw_type = str(act.get("type") or "workout").lower()
 
     if lang == "zht":
@@ -1487,9 +1506,9 @@ def build_activity_card(facts, *, lang="en"):
         sub = ascii_clean(f"已記錄 {mins}分{label}" if mins is not None else f"已完成{label}", MAX_SUB)
         parts = [f"{mins}分{label}" if mins is not None else label]
         if avg_hr is not None:
-            parts.append(f"均心率 {round(avg_hr)}")
+            parts.append(f"均心率 {avg_hr}")
         if load is not None:
-            parts.append(f"負荷 {round(load)}")
+            parts.append(f"負荷 {load}")
         detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
     elif lang == "zhs":
         label = _ACTIVITY_LABELS_ZHS.get(raw_type) or "训练"
@@ -1497,9 +1516,9 @@ def build_activity_card(facts, *, lang="en"):
         sub = ascii_clean(f"已记录 {mins}分{label}" if mins is not None else f"已完成{label}", MAX_SUB)
         parts = [f"{mins}分{label}" if mins is not None else label]
         if avg_hr is not None:
-            parts.append(f"均心率 {round(avg_hr)}")
+            parts.append(f"均心率 {avg_hr}")
         if load is not None:
-            parts.append(f"负荷 {round(load)}")
+            parts.append(f"负荷 {load}")
         detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
     else:
         label = _ACTIVITY_LABELS.get(raw_type) or ascii_clean(raw_type.replace("_", " "), 12) or "workout"
@@ -1507,9 +1526,9 @@ def build_activity_card(facts, *, lang="en"):
         sub = ascii_clean(f"{mins}min {label} logged" if mins is not None else f"{label.capitalize()} logged", MAX_SUB)
         parts = [f"{mins}min {label}" if mins is not None else label]
         if avg_hr is not None:
-            parts.append(f"avg HR {round(avg_hr)}")
+            parts.append(f"avg HR {avg_hr}")
         if load is not None:
-            parts.append(f"load {round(load)}")
+            parts.append(f"load {load}")
         detail = ascii_clean(f"{', '.join(parts)}.", MAX_DETAIL)
     return {
         "for_date": for_date,
@@ -1987,7 +2006,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         elif args.suggest is not None:
             sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
         else:
-            sub_text = ascii_clean(args.coach_detail, MAX_SUB)
+            sub_text = coach.truncate_watch_text(args.coach_detail, MAX_SUB)
         card = {"for_date": target_date, "state": state, "tone": tone,
                 "headline": headline,
                 "sub": sub_text,
@@ -2000,6 +2019,14 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
             card["plan"] = args.coach_plan.strip()
         plan_fit = fit_plan_to_watch(slot, card)
+        payload_bytes = sync_response_bytes(slot, card)
+        max_bytes = bridge_limits("max_sync_response_bytes")
+        if payload_bytes > max_bytes:
+            raise Outcome(
+                EXIT_CONFIG,
+                "error",
+                f"watch sync payload is {payload_bytes} bytes (max {max_bytes}); shorten --coach-detail or --sub",
+            )
         resp = publish_daily_card(bridge, status_data, slot, card, args.force)
         facts["bridge"] = {
             "action": "set_card",
@@ -2021,7 +2048,7 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             anchor = dt.date.fromisoformat(facts["night_of"])
             wake_time = parse_hhmm(facts["wake"], "wake")
             _, in_bed_by, remind_at = bedtime_schedule(
-                anchor, wake_time, facts["need_minutes"], facts["fall_asleep_buffer_minutes"], args.lead
+                anchor, wake_time, facts["need_minutes"], facts["fall_asleep_buffer_minutes"], args.lead, tz=tz
             )
             card = build_bedtime_card(facts, tz, now, in_bed_by, remind_at, lang=card_lang)
         except Outcome as outcome:
@@ -2110,6 +2137,15 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         if args.night_action:
             payload["night_action"] = True
     plan_fit = None if record_only else fit_plan_to_watch("day", payload)
+    if not record_only:
+        payload_bytes = sync_response_bytes("day", payload)
+        max_bytes = bridge_limits("max_sync_response_bytes")
+        if payload_bytes > max_bytes:
+            raise Outcome(
+                EXIT_CONFIG,
+                "error",
+                f"watch sync payload is {payload_bytes} bytes (max {max_bytes}); shorten --coach-detail",
+            )
     payload["activity_key"] = key_for_id(facts["activity"]["id"])
     resp = bridge.put_card("day", payload)
     if isinstance(resp, dict) and resp.get("duplicate") is True:
