@@ -31,11 +31,11 @@ Legacy `fallback` calls accept `--lang` and skip delivery without reading or cha
 
 1. **Connect Garmin and pair your watch without detour.** Verify your Garmin key first. For a chat-only reading, you immediately get your full baseline-backed recovery summary and can stop there. For watch cards, your assistant continues straight into pairing (enable **2. Enable Agent Mode**, save, reopen, paste the 8-character code from step 3, and send the test card) before delivering your full summary—hold the center of the watch face to trigger a sync within 5 minutes and confirm **SETUP OK**.
 2. **Start light with daily questions.** Ongoing chat starts with just two default questions (symptoms and how you feel today)—no upfront 5-question interview required; add habit questions anytime later.
-3. **Confirm delivery and optional plan.** Existing accepted plans stay active, and new plans are drafted only on request. For automatic delivery, your assistant checks actual host jobs, timezone and next run, and explains how to change or pause them. On-demand use is always available.
+3. **Get a baseline schedule.** For ongoing use your assistant asks only when you usually wake up (07:30 if unanswered), then creates the jobs: on the watch, a morning card update and a 20:00 workout recap and bedtime card update; in chat, one recovery summary each morning. It reports each next run and how to change or pause it. Ask in chat at any time, for example “How is my recovery today?” or “Review today's workout.” Say so if you want one summary or no schedule. Existing accepted plans stay active, and new plans are drafted only on request.
 
 Ask “Which services are on, where will I receive them, and when is the next one?” Your assistant checks Grok Routines or Dot’s Scheduled list and reports active, paused and missing jobs. Timed jobs have a local next run. Event-driven jobs have a trigger condition. If the job list is unavailable, the status is unknown.
 
-For workout recaps, you can ask your assistant to check Garmin on a schedule. To wake Grok Bot from a watch event, pair the face and set up the [Grok Routine trigger](#workout-recap).
+The 20:00 run picks up workouts synced by then. To wake Grok Bot from a watch event, pair the face and set up the [Grok Routine trigger](#workout-recap).
 
 ## What happens between bedtime and the next day?
 

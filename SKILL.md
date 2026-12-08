@@ -29,11 +29,20 @@ For a requested private reading, run `python3 scripts/brief.py morning --preview
 
 For ongoing use unless the user declines questions, start with the library's two defaults (`symptoms` and `feel_today`) right away—no custom 5-question interview is required during first setup. Use **Daily journal** below whenever the user wants to add habit questions (caffeine, alcohol, late meals, etc.) or adjust wording. Use the same private set and persistent answer log when the user enters a relevant conversation. Do not schedule questions or proactive notifications. The first summary can arrive before any answers.
 
-### 3. Confirm delivery
+### 3. Create the baseline schedule
 
-Keep any accepted plan. Only an explicit request to add or revise one starts the **Optional coach workflow** below. Offer on-demand operation and quiet card updates. Do not create proactive notification or journal jobs. Preserve the pairing. Verify the agreed service against the host jobs as described below. Report an unavailable job list as unknown.
+Keep any accepted plan. Only an explicit request to add or revise one starts the **Optional coach workflow** below. Preserve the pairing.
 
-The watch morning card appears only once last night's sleep reaches Garmin (see **Morning card waits for sleep**), so watch morning service needs the registered webhook. It is the same endpoint as post-workout, set up as in the guide's workout section, and the workflow routes by `reason`. List it as a `morning` job with `trigger: "webhook"`, and keep at least one scheduled morning run, such as the user's usual morning time, in case a wake is lost. A host that cannot receive webhooks needs a morning run every hour from 06:00 to 18:00 local, both included, instead; the 18:00 run ends the day like Bridge's 18:00 wake. Create those runs only after the user agrees at setup. Completion: `services status --jobs -` reports no `gaps`; on a host without webhooks, only the `webhook` gap remains and the agreed hourly runs appear in the host jobs.
+For ongoing use, setup ends only after the baseline jobs exist. Create them without asking whether the user wants a schedule; a request for one summary, or a refusal, creates none. Ask one question, the usual wake time, and use 07:30 if unanswered. Keep and reuse matching jobs the user already has.
+
+- **Watch:** a daily `morning --post` run at that time and a daily 20:00 run that follows [the post-workout workflow](workflows/post-workout.md) and then `bedtime --post`. Both update cards quietly. Save the selection as `morning bedtime activity journal`.
+- **Chat:** a daily morning summary in the private chat at that time. Save the selection as `morning journal`.
+
+Never create journal or question jobs. Then tell the user what was created, each next run in local time, how to change or stop it, and that they can ask in chat at any time, for example “how is my recovery today” or “review today's workout”; answer those from a fresh Garmin read. If the host cannot create jobs, say that no card arrives on its own and give the sentence to ask each morning. Verify the jobs against the host listing as described below. Report an unavailable job list as unknown.
+
+On the watch path, continue straight into the webhook setup in the guide's workout section. It lets the watch wake the assistant: after a workout, and on a wrist raise or long-press while a morning card or workout record is still pending.
+
+The watch morning card appears only once last night's sleep reaches Garmin (see **Morning card waits for sleep**), so watch morning service needs the registered webhook. It is the same endpoint as post-workout, set up as in the guide's workout section, and the workflow routes by `reason`. List it as a `morning` job with `trigger: "webhook"`, and keep at least one scheduled morning run, such as the user's usual morning time, in case a wake is lost. A host that cannot receive webhooks needs a morning run every hour from 06:00 to 18:00 local, both included, instead; the 18:00 run ends the day like Bridge's 18:00 wake. These runs are part of the baseline; include them in the report above. Completion: `services status --jobs -` reports no `gaps`; on a host without webhooks, only the `webhook` gap remains and the agreed hourly runs appear in the host jobs.
 
 ### Check enabled services
 
