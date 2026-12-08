@@ -137,6 +137,58 @@ def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
     return cleaned[:max_len].rstrip()
 
 
+_TRAILING_BOUNDARY = " ,.;:/—–，、；："
+_NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|分鐘|分钟|小時|小时|分|秒|公里|米|次|組|组)?")
+_CJK_CLAUSE_MARKS = "，。、；："
+_CJK_CLAUSE_WINDOW = 3
+_TRAILING_LABEL = re.compile(r"[A-Za-z]+\s*$")
+
+
+def _is_ascii_word_char(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
+    """Trim watch text to max_len without slicing numbers, units or English words (#69).
+
+    A cut inside a number, time or unit backs up to the start of that token and drops an English
+    label written right before it (HRV 58, RHR +5bpm), since the label alone reads as a reading.
+    A cut inside an English word backs up to the start of that word. CJK text is cut at max_len:
+    every CJK character is a word boundary, so it only moves back to a full-width clause mark
+    within the last few characters instead of dropping content.
+    """
+    cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
+    cleaned = " ".join(cjk_spacing(cleaned).split())
+    if uppercase:
+        cleaned = cleaned.upper()
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = max_len
+    for match in _NUM_UNIT_TOKEN.finditer(cleaned):
+        if match.start() >= cut:
+            break
+        if cut < match.end():
+            cut = match.start()
+            label = _TRAILING_LABEL.search(cleaned, 0, cut)
+            if label and label.start() > 0:
+                cut = label.start()
+            break
+    if 0 < cut < len(cleaned) and _is_ascii_word_char(cleaned[cut - 1]) and _is_ascii_word_char(cleaned[cut]):
+        j = cut
+        while j > 0 and _is_ascii_word_char(cleaned[j - 1]):
+            j -= 1
+        if j > 0:
+            cut = j
+    # A full-width clause mark within the last few characters ends the line more cleanly than a
+    # stray CJK character; ASCII marks are skipped because they also appear inside times (4:30).
+    for k in range(cut - 1, max(0, cut - _CJK_CLAUSE_WINDOW) - 1, -1):
+        if cleaned[k] in _CJK_CLAUSE_MARKS and k > 0:
+            cut = k
+            break
+    result = cleaned[:cut].rstrip(_TRAILING_BOUNDARY)
+    return result or cleaned[:max_len].rstrip()
+
+
 def ascii_clean(text: Any, max_len: int, uppercase: bool = False) -> str:
     """Backward-compatible watch text sanitizer preserving printable UTF-8 BMP."""
     return clean_watch_text(text, max_len, uppercase=uppercase)
@@ -798,37 +850,41 @@ def build_planned_activity_card(
     if primary is None:
         return None
     act = activity_facts["activity"]
-    mins = act.get("minutes")
-    load = act.get("training_load")
-    avg_hr = act.get("avg_hr")
-    planned_min = primary.get("duration_min")
+    raw_mins = act.get("minutes")
+    mins = round(raw_mins) if raw_mins is not None and round(raw_mins) > 0 else None
+    raw_load = act.get("training_load")
+    load = round(raw_load) if raw_load is not None and round(raw_load) > 0 else None
+    raw_hr = act.get("avg_hr")
+    avg_hr = round(raw_hr) if raw_hr is not None and round(raw_hr) > 0 else None
+    raw_planned_min = primary.get("duration_min")
+    planned_min = round(raw_planned_min) if raw_planned_min is not None and round(raw_planned_min) > 0 else None
 
-    title = clean_watch_text(primary.get("title"), 28)
+    title = truncate_watch_text(primary.get("title"), 28)
     sport = sport_family(_activity_type_key(act))
     if lang in ("zht", "zhs"):
         label = {"run": "跑步", "strength": "肌力" if lang == "zht" else "力量"}[sport]
         headline = label + ("已記錄" if lang == "zht" else "已记录")
         planned = "原訂" if lang == "zht" else "原订"
-        sub = f"{planned}{title}"
+        sub = f"{planned}{title}" if title else headline
         if mins is not None:
             sub = f"{mins}分／{planned}{planned_min}分" if planned_min else f"{label}{mins}分"
         parts = [f"{mins}分{label}" if mins is not None else headline]
         if avg_hr is not None:
-            parts.append(f"均心率 {round(avg_hr)}")
+            parts.append(f"均心率 {avg_hr}")
         if load is not None:
-            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(round(load)))
-        detail = "、".join(parts) + f"。{planned}：{title}。"
+            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(load))
+        detail = "、".join(parts) + (f"。{planned}：{title}。" if title else "。")
     else:
         headline = sport.upper() + " LOGGED"
-        sub = f"Plan: {title}"
+        sub = f"Plan: {title}" if title else f"{sport.capitalize()} logged"
         if mins is not None:
             sub = f"{mins}min vs {planned_min}min plan" if planned_min else f"{mins}min logged"
         parts = [f"{mins}min {sport}" if mins is not None else f"{sport.capitalize()} logged"]
         if avg_hr is not None:
-            parts.append(f"avg HR {round(avg_hr)}")
+            parts.append(f"avg HR {avg_hr}")
         if load is not None:
-            parts.append(f"load {round(load)}")
-        detail = ", ".join(parts) + f". Planned: {title}."
+            parts.append(f"load {load}")
+        detail = ", ".join(parts) + (f". Planned: {title}." if title else ".")
 
     card = {
         "for_date": for_date,
