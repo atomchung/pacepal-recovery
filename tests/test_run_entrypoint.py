@@ -213,14 +213,16 @@ class RunEntrypointTest(unittest.TestCase):
     def test_run_skips_a_stopped_service_that_a_shared_job_still_wakes(self):
         jobs = self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook",
                            "--wake", "07:00"])["required_triggers"]
-        old = next(j for j in jobs if j["id"] == "pacepal-webhook")["command"]
+        self.assertIn("pacepal-webhook", [j["id"] for j in jobs])
         torn = self._call(["teardown", "--service", "morning"], bridge=FakeBridge())
+        self.assertEqual([j["id"] for j in torn["required_triggers"]], ["pacepal-evening", "pacepal-webhook"])
         disabled = ("done", [{"step": "morning", "result": "disabled"}])
-        # A job the host has not updated yet still names morning; the saved selection wins.
-        res = self._call(shlex.split(old.replace("--payload -", "--reason morning_awaiting_sleep"))[2:])
+        res = self._call(["run", "webhook", "--reason", "morning_awaiting_sleep"])
         self.assertEqual((res["status"], res["actions_taken"]), disabled)
-        # A host without services.json relies on the updated command from teardown.
+        # The kept webhook job gets a command without morning; it holds with or without services.json.
         new = next(j for j in torn["required_triggers"] if j["id"] == "pacepal-webhook")["command"]
+        res = self._call(shlex.split(new.replace("--payload -", "--reason morning_awaiting_sleep"))[2:])
+        self.assertEqual((res["status"], res["actions_taken"]), disabled)
         self.assertNotIn("morning", new.split("--services")[1].split("--")[0])
         (self.root / "services.json").unlink()
         res = self._call(shlex.split(new.replace("--payload -", "--reason morning_awaiting_sleep"))[2:])
@@ -389,11 +391,37 @@ class RunEntrypointTest(unittest.TestCase):
         self.assertEqual(bridge.wake_calls, [])
         self.assertIn("morning", partial["remaining_services"])
 
+        self.assertEqual([j["id"] for j in partial["required_triggers"]],
+                         ["pacepal-morning", "pacepal-evening", "pacepal-webhook"])
         full = self._call(["teardown", "--all"], bridge=bridge)
         self.assertFalse(full["webhook_still_needed"])
         self.assertEqual(full["webhook_action"], "removed")
         self.assertEqual(bridge.wake_calls, [("", None)])
         self.assertFalse((self.root / "services.json").exists())
+
+    def test_teardown_without_saved_setup_stops_only_everything(self):
+        bridge = FakeBridge()
+        with self.assertRaises(brief.Outcome) as caught:
+            self._call(["teardown", "--service", "morning"], bridge=bridge)
+        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
+        self.assertEqual(bridge.wake_calls, [])
+        full = self._call(["teardown", "--all"], bridge=bridge)
+        self.assertEqual((full["required_triggers"], full["host_slots_to_remove"]),
+                         ([], ["morning", "evening", "webhook"]))
+
+    def test_legacy_selection_follows_the_services_the_job_passes(self):
+        # services.json saved by `services select` has no trigger tier; the workflow passes --services.
+        self._call(["services", "select", "morning", "journal", "--channel", "watch", "--tz", TZ])
+        torn = self._call(["teardown", "--service", "journal"], bridge=FakeBridge())
+        self.assertIsNone(torn["required_triggers"])
+        self._call(["services", "select", "morning", "journal", "--channel", "watch", "--tz", TZ])
+        act = {"activityId": 99003, "activityName": "Easy Run", "activityType": {"typeKey": "running"},
+               "startTimeLocal": "2026-01-10 18:30:00", "duration": 1800.0, "distance": 5000.0, "averageHR": 142}
+        garmin = EveningGarmin(sleep_at="06:30", activities=[act])
+        garmin.now = "19:30"
+        res = self._call(["run", "webhook", "--reason", "activity_completed", "--services", "morning", "activity",
+                          "--now", "2026-01-10T19:30:00+08:00"], garmin=garmin, bridge=FakeBridge())
+        self.assertEqual([task["task_kind"] for task in res["tasks"]], ["activity_card"])
 
 
 if __name__ == "__main__":

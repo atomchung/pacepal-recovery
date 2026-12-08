@@ -3047,9 +3047,9 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     tz = _resolve_setup_tz(args, saved)
     now = parse_now(args.now, tz)
     channel = run_channel(args, saved)
-    # The saved selection is this machine's latest choice (teardown updates it); a job's --services
-    # and --trigger stand in for it only on a host that starts without services.json.
-    enabled = set((saved or {}).get("services") or args.services or (
+    # A job runs with the options its command carries, like --channel and --wake; the saved setup
+    # fills in only what the command leaves out. setup and teardown print the commands to apply.
+    enabled = set(args.services or (saved or {}).get("services") or (
         services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
     ))
     sched = (saved or {}).get("schedule") or {}
@@ -3057,7 +3057,7 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
-    trigger_tier = (saved or {}).get("trigger_tier") or args.trigger
+    trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
 
     wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
         "activity" if reason == "activity_completed" else None)
@@ -3135,8 +3135,14 @@ def run_teardown(args, bridge_factory=None):
         saved = services.load_preference(path)
     except ValueError:
         saved = None
+    if saved is None and not args.all:
+        # Without the saved selection the remaining services are unknown; guessing would remove
+        # jobs and the Wrist Bridge webhook that the user keeps.
+        raise Outcome(EXIT_CONFIG, "error",
+                      "no saved setup on this machine: to keep some services, run setup again with them "
+                      "and make the host jobs match its required_triggers; teardown --all stops everything")
     plan = services.teardown_selection(saved, remove_services=args.service, remove_all=args.all)
-    triggers = None
+    triggers = [] if saved is None else None
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"])
