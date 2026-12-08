@@ -230,6 +230,16 @@ class RunEntrypointTest(unittest.TestCase):
         res = self._call(argv, garmin=garmin)
         self.assertEqual(res["tasks"][0]["task_kind"], "morning_chat")
 
+    def test_morning_follow_up_repeats_the_run_choices(self):
+        # A host without services.json must still post the waiting bedtime card with the right wake time.
+        garmin = EveningGarmin(sleep_at="06:30")
+        garmin.now = "09:00"
+        res = self._call(["run", "morning", "--channel", "watch", "--tz", TZ, "--wake", "06:40", "--lead", "45",
+                          "--now", "2026-01-10T09:00:00+08:00"], garmin=garmin, bridge=FakeBridge())
+        self.assertEqual(res["tasks"][0]["task_kind"], "morning_card")
+        self.assertEqual(res["follow_up"],
+                         f"python3 scripts/brief.py run morning --channel watch --tz {TZ} --wake 06:40 --lead 45")
+
     def test_run_evening_posts_bedtime_even_without_new_activity(self):
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00", "--lead", "60"])
         garmin = EveningGarmin(sleep_at="06:30", activities=[])

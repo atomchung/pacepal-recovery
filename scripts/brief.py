@@ -2981,7 +2981,9 @@ def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, tr
             "status": "needs_agent",
             "actions_taken": actions,
             "tasks": [task],
-            "follow_up": "python3 scripts/brief.py run morning" if bedtime_enabled else None,
+            # Repeat this run's choices so the follow-up works on a host without the saved setup.
+            "follow_up": services.run_command("morning", channel, str(tz), wake, buffer_min, lead_min,
+                                              getattr(args, "plan", None)) if bedtime_enabled else None,
             "retry_at": None,
         }
 

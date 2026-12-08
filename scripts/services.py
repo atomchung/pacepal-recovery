@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shlex
 from pathlib import Path
 import sys
 
@@ -110,7 +111,7 @@ def cron_morning_checkpoints(wake):
     return [_format_hhmm(t) for t in times] + ["18:00"]
 
 
-def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None):
+def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None):
     """`brief.py run` command line that carries the saved choices, for hosts that start each run fresh."""
     parts = ["python3 scripts/brief.py run", slot, "--channel", channel]
     if timezone:
@@ -121,6 +122,8 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--buffer", str(buffer_min)]
     if lead_min is not None and lead_min != DEFAULT_LEAD_MIN:
         parts += ["--lead", str(lead_min)]
+    if plan:
+        parts += ["--plan", shlex.quote(str(plan))]
     if slot == "webhook":
         parts += ["--payload", "-"]
     return " ".join(parts)
