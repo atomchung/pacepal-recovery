@@ -337,6 +337,43 @@ class CoachCoreTests(unittest.TestCase):
         assert_card_matches_contract(self, act_card_zht)
 
 
+class ReaderLimitTests(unittest.TestCase):
+    def session(self, **extra):
+        return dict({"date": "2026-12-01", "sport": "run", "title": "Run", "intensity": "easy"}, **extra)
+
+    def test_reader_limit_by_language(self):
+        for text, expected in (("字" * 41, 41), ("a" * 80, 80), ("睡了7" + "7" * 39, 41), ("easy，go", 41)):
+            with self.subTest(text=text):
+                self.assertEqual(coach.reader_limit(text), expected)
+        self.assertIsNone(coach.reader_limit_error("x", "字" * 41))
+        self.assertIsNone(coach.reader_limit_error("x", "a" * 80))
+        self.assertIn("x has 42 characters; text with Chinese fits one watch page at 41 characters, rewrite it shorter",
+                      coach.reader_limit_error("x", "字" * 42))
+        self.assertIn("text without Chinese fits one watch page at 80 characters", coach.reader_limit_error("x", "a" * 81))
+
+    def test_validate_rejects_an_explicit_watch_plan_over_the_limit(self):
+        for text, ok in (("字" * 41, True), ("字" * 42, False), ("a" * 80, True), ("a" * 81, False)):
+            with self.subTest(length=len(text), text=text[:1]):
+                res = coach.validate_plan({"sessions": [self.session(watch_plan=text)]})
+                self.assertEqual(res["valid"], ok)
+                if not ok:
+                    self.assertIn("sessions[0].watch_plan has", res["errors"][0])
+
+    def test_validate_rejects_a_plan_rendered_from_steps_over_the_limit(self):
+        steps = [{"duration_min": 10, "target": {"kind": "pace", "low_sec_per_km": 280, "high_sec_per_km": 290}}] * 3
+        res = coach.validate_plan({"sessions": [self.session(steps=steps)]})
+        self.assertFalse(res["valid"])
+        self.assertIn("rendered watch_plan", res["errors"][0])
+        short = coach.validate_plan({"sessions": [self.session(steps=steps[:1])]})
+        self.assertTrue(short["valid"], short)
+        self.assertLessEqual(len(short["sessions"][0]["watch_plan"]), 80)
+
+    def test_rendered_preview_is_shortened_when_not_validating(self):
+        sess = self.session(watch_plan="字" * 60)
+        self.assertLessEqual(len(coach.render_session_watch_plan(sess)), 41)
+        self.assertEqual(len(coach.render_session_watch_plan(sess, fit_reader=False)), 60)
+
+
 class CjkSpacingTests(unittest.TestCase):
     def test_spaces_chinese_from_latin_and_digits(self):
         cases = {

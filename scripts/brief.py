@@ -1113,6 +1113,11 @@ def ascii_clean(text, max_len, uppercase=False):
     return coach.clean_watch_text(text, max_len, uppercase=uppercase)
 
 
+def reader_detail(text):
+    """Sanitize CLI-generated detail text to the wire limit and one watch reader page."""
+    return coach.fit_reader_text(text, MAX_DETAIL)
+
+
 def resolve_card_lang(args, status_data=None):
     """Resolve card language: --lang > GARMIN_BRIEF_LANG > Bridge watch_lang > 'en' fallback."""
     explicit = (getattr(args, "lang", None) or "").strip()
@@ -1482,7 +1487,7 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
             sub = ascii_clean(f"Need {coach.watch_duration(need, lang)} tonight", MAX_SUB)
         detail_text = f"Need {coach.watch_duration(need, lang)} tonight. Lights out by {facts['in_bed_by']} for {facts['wake']} wake."
 
-    detail = ascii_clean(detail_text, MAX_DETAIL)
+    detail = reader_detail(detail_text)
 
     now_ts = int(now.timestamp())
     show_dt = remind_at if remind_at.tzinfo is not None else remind_at.replace(tzinfo=tz)
@@ -1576,7 +1581,7 @@ def build_activity_card(facts, *, lang="en"):
             parts.append(f"均心率 {avg_hr}")
         if load is not None:
             parts.append(f"負荷 {load}")
-        detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
+        detail = reader_detail(f"{'、'.join(parts)}。")
     elif lang == "zhs":
         label = _ACTIVITY_LABELS_ZHS.get(raw_type) or "训练"
         headline = "训练完成"
@@ -1586,7 +1591,7 @@ def build_activity_card(facts, *, lang="en"):
             parts.append(f"均心率 {avg_hr}")
         if load is not None:
             parts.append(f"负荷 {load}")
-        detail = ascii_clean(f"{'、'.join(parts)}。", MAX_DETAIL)
+        detail = reader_detail(f"{'、'.join(parts)}。")
     else:
         label = _ACTIVITY_LABELS.get(raw_type) or ascii_clean(raw_type.replace("_", " "), 12) or "workout"
         headline = "WORKOUT DONE"
@@ -1596,7 +1601,7 @@ def build_activity_card(facts, *, lang="en"):
             parts.append(f"avg HR {avg_hr}")
         if load is not None:
             parts.append(f"load {load}")
-        detail = ascii_clean(f"{', '.join(parts)}.", MAX_DETAIL)
+        detail = reader_detail(f"{', '.join(parts)}.")
     return {
         "for_date": for_date,
         "state": "payoff",
@@ -1626,7 +1631,7 @@ def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
         "tone": "good",
         "headline": headline,
         "sub": sub,
-        "detail": ascii_clean(detail, MAX_DETAIL),
+        "detail": reader_detail(detail),
         "show_in_min": 0,
         "expires_in_min": min(max(40, int(expires_in_min)), MAX_CARD_TTL_SECONDS // 60),
     }
@@ -1812,7 +1817,7 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--host-jobs", metavar="FILE",
                                         help="current host scheduler rows (same JSON as `services status --jobs`, or -); "
                                              "reports the next scheduled morning run to Wrist Bridge while the card waits for sleep")
-    sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation, up to 120 printable BMP characters")
+    sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation: at most 41 characters with Chinese, 80 otherwise (one watch page)")
     sub.choices["morning"].add_argument("--state", choices=("push", "easy", "rest"),
                                         help="watch card pose and tone override (defaults from --recovery-score when provided)")
     sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
@@ -1826,7 +1831,7 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--coach-plan", help="final watch text for today's accepted plan")
     activity_cmd.add_argument("--night-action", action="store_true", help="mark a final action useful within 30 minutes of completion")
     activity_cmd.add_argument("--coach-plan", help="confirm the remaining session at its accepted time with this reviewed title (omit if cancelled or uncertain)")
-    activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (up to 120 printable BMP characters)")
+    activity_cmd.add_argument("--coach-detail", help="one coach-authored detail line for the selected activity (at most 41 characters with Chinese, 80 otherwise; one watch page)")
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show personal recovery baselines and available Garmin readings in chat without marking or posting a daily brief")
     sub.choices["morning"].add_argument("--full", action="store_true", help="compatibility alias; morning --preview already includes full personal baselines")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
@@ -2222,8 +2227,10 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             facts["planned_session"] = primary
     if args.coach_detail is not None:
         card["detail"] = args.coach_detail.strip()
-    if len(card.get("plan", "")) > MAX_PLAN:
-        raise Outcome(EXIT_CONFIG, "error", "shorten --coach-plan to fit 72 characters including the label and time")
+    if card.get("plan"):
+        over = coach.reader_limit_error("--coach-plan", card["plan"])
+        if over:
+            raise Outcome(EXIT_CONFIG, "error", f"{over} (the limit counts the label and time)")
     if activity_read_only:
         facts["planned_sessions"] = coach.find_today_sessions(plan, target_date)
         facts["morning_context"] = None
@@ -3240,6 +3247,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             if text is not None and (not text.strip() or len(text.strip()) > limit
                                      or not coach.is_printable_watch_text(text)):
                 raise Outcome(EXIT_CONFIG, "error", f"{name} requires 1–{limit} printable BMP characters")
+            if text is not None and name in ("--coach-detail", "--coach-plan"):
+                over = coach.reader_limit_error(name, text)
+                if over:
+                    raise Outcome(EXIT_CONFIG, "error", over)
         if args.coach_detail is not None and (not args.post or args.hold or args.preview or args.text):
             raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires a final morning --post")
         if args.coach_plan is not None and not args.coach_detail:
@@ -3250,6 +3261,9 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         if (not args.coach_plan.strip() or len(args.coach_plan.strip()) > MAX_PLAN
                 or not coach.is_printable_watch_text(args.coach_plan)):
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires 1–72 printable BMP characters including the label and time")
+        over = coach.reader_limit_error("--coach-plan", args.coach_plan)
+        if over:
+            raise Outcome(EXIT_CONFIG, "error", over)
     if args.command == "activity" and args.night_action and not args.coach_detail:
         raise Outcome(EXIT_CONFIG, "error", "--night-action requires a final --coach-detail")
     if args.command == "activity" and args.record_only:
@@ -3266,6 +3280,9 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires --activity-id and a final post")
             if not detail or len(detail) > MAX_DETAIL or not coach.is_printable_watch_text(args.coach_detail):
                 raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires 1–120 printable BMP characters")
+            over = coach.reader_limit_error("--coach-detail", detail)
+            if over:
+                raise Outcome(EXIT_CONFIG, "error", over)
     if args.command == "morning" and args.preview:
         if args.post or args.hold or args.force:
             raise Outcome(EXIT_CONFIG, "error", "--preview cannot be combined with --post, --hold or --force")

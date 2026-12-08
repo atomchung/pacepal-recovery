@@ -153,10 +153,10 @@ class CardEdgeCaseTest(unittest.TestCase):
         # exceeds 768 bytes on a small limit; test against actual Bridge limit via monkeypatched limit if needed
         # or a maximal 120-char CJK detail + 26-char CJK sub + 18-char CJK headline.
         long_detail = "昨夜睡眠不足且心率偏高建議今天改為輕鬆恢復跑並提早休息保持身體狀態穩定" * 3
-        long_detail = long_detail[:120]
+        long_detail = long_detail[:41]
         long_sub = "今天建議輕鬆恢復跑三十分鐘並提早休息調整節奏避免過勞"[:26]
         long_headline = "恢復分數偏低建議今天輕鬆活動休息調整"[:18]
-        with patch.object(brief, "bridge_limits", return_value=500):
+        with patch.object(brief, "bridge_limits", return_value=200):
             with self.assertRaises(brief.Outcome) as err:
                 brief.run(
                     brief.parse_args([

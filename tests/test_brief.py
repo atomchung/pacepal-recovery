@@ -815,21 +815,60 @@ class CloudAndMetricsTest(unittest.TestCase):
         self.assertNotIn("next_plan_until", card)
         self.assertLessEqual(brief.sync_response_bytes("day", card), load_limits()["max_sync_response_bytes"])
 
-    def test_morning_post_with_a_long_chinese_plan_publishes_the_shortened_plan(self):
+    def morning_post(self, detail, plan=None, lang="zht"):
         session = {"date": "2026-01-10", "sport": "run", "intensity": "easy", "title": "輕鬆跑"}
         plan_path = pathlib.Path(self.tmp.name) / "accepted.json"
         plan_path.write_text(json.dumps({"version": 1, "sessions": [session]}))
         bridge = FakeBridge()
-        bridge.watch_lang = "zht"
-        code, out = self.call("morning", "--post", "--coach-detail", self.ZH_DETAIL, "--coach-plan", self.ZH_PLAN,
-                              "--recovery-score", "100", "--suggest", "輕鬆跑", "30-45", "--plan", str(plan_path),
-                              "--tz", TZ, "--now", "2026-01-10T09:00", bridge=bridge)
-        self.assertEqual((code, out["bridge"]["action"], out["bridge"]["plan_fit"]), (0, "set_card", "shortened"))
-        posted = bridge.put_calls[-1][1]
-        self.assertEqual((posted["headline"], posted["sub"]), ("恢復 100/100", "輕鬆跑 30-45分鐘"))
-        self.assertTrue(posted["plan"].endswith("…"))
-        self.assertEqual(out["bridge"]["card"]["plan"], posted["plan"])
-        self.assertLessEqual(brief.sync_response_bytes("morning", posted), load_limits()["max_sync_response_bytes"])
+        bridge.watch_lang = lang
+        argv = ["morning", "--post", "--coach-detail", detail, "--recovery-score", "100",
+                "--suggest", "輕鬆跑", "30-45", "--plan", str(plan_path), "--tz", TZ, "--now", "2026-01-10T09:00"]
+        if plan is not None:
+            argv += ["--coach-plan", plan]
+        code, out = self.call(*argv, bridge=bridge)
+        return code, out, bridge
+
+    def test_morning_post_accepts_a_chinese_plan_at_the_reader_limit(self):
+        plan = "輕鬆跑" * 13 + "輕鬆"  # 41 characters
+        code, out, bridge = self.morning_post("昨晚睡得夠，今天輕鬆跑" * 2, plan)
+        self.assertEqual((code, out["bridge"]["action"]), (0, "set_card"))
+        self.assertEqual(bridge.put_calls[-1][1]["plan"], plan)
+
+    def test_morning_post_rejects_a_chinese_plan_over_the_reader_limit(self):
+        code, out, bridge = self.morning_post("昨晚睡得夠，今天輕鬆跑" * 2, "輕鬆跑" * 14)
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertIn("--coach-plan has 42 characters", json.dumps(out, ensure_ascii=False))
+        self.assertFalse(bridge.put_calls)
+
+    def test_morning_detail_reader_limit_by_language(self):
+        zh_ok, zh_long = "字" * 41, "字" * 42
+        code, out, _ = self.morning_post(zh_ok)
+        self.assertEqual(code, 0)
+        code, out, _ = self.morning_post(zh_long)
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertIn("--coach-detail has 42 characters; text with Chinese fits one watch page at 41 characters, "
+                      "rewrite it shorter", json.dumps(out, ensure_ascii=False))
+        code, out, _ = self.morning_post("a" * 80, lang="en")
+        self.assertEqual(code, 0)
+        code, out, _ = self.morning_post("a" * 81, lang="en")
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertIn("--coach-detail has 81 characters; text without Chinese fits one watch page at 80 characters",
+                      json.dumps(out, ensure_ascii=False))
+
+    def test_mixed_chinese_and_digits_count_as_chinese(self):
+        mixed = "睡了" + "7" * 40  # 42 characters, contains Chinese
+        code, out, _ = self.morning_post(mixed)
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertIn("fits one watch page at 41 characters", json.dumps(out, ensure_ascii=False))
+
+    def test_fullwidth_punctuation_counts_as_chinese(self):
+        self.assertEqual(brief.coach.reader_limit("Go easy，rest"), 41)
+        self.assertEqual(brief.coach.reader_limit("Go easy, rest"), 80)
+
+    def test_generated_detail_is_shortened_to_the_reader_limit(self):
+        self.assertLessEqual(len(brief.reader_detail("字" * 100)), 41)
+        self.assertLessEqual(len(brief.reader_detail("word " * 40)), 80)
+        self.assertEqual(brief.reader_detail("短句"), "短句")
 
     def test_bedtime_preview_and_final_use_the_same_time(self):
         bridge = FakeBridge()
