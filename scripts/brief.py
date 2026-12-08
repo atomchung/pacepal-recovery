@@ -1646,6 +1646,52 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(prog="brief.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     services.add_commands(sub.add_parser("services", help="select services and check host jobs"))
+
+    setup_cmd = sub.add_parser("setup", help="save setup preferences and emit minimal triggers for this host's capability tier")
+    setup_cmd.add_argument("--channel", required=True, choices=services.CHANNELS)
+    setup_cmd.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
+                           help="highest background trigger tier this host supports: webhook, timer, cron, or none")
+    setup_cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
+    setup_cmd.add_argument("--wake", help="usual wake time HH:MM (auto-inferred from Garmin sleep history if omitted)")
+    setup_cmd.add_argument("--buffer", type=int, default=services.DEFAULT_BUFFER_MIN,
+                           help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
+    setup_cmd.add_argument("--lead", type=int, default=services.DEFAULT_LEAD_MIN,
+                           help=f"minutes before bedtime to show reminder (default {services.DEFAULT_LEAD_MIN})")
+    setup_cmd.add_argument("--evening-at", default=services.DEFAULT_EVENING_AT,
+                           help=f"local HH:MM for daily evening run (default {services.DEFAULT_EVENING_AT})")
+    setup_cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
+    setup_cmd.add_argument("--services", nargs="+", choices=services.NAMES,
+                           help="override default enabled services for the chosen channel")
+    setup_cmd.add_argument("--key-file", help=f"file holding only the key (default {DEFAULT_KEY_FILE})")
+    setup_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+
+    run_cmd = sub.add_parser("run", help="single deterministic entrypoint for scheduled and webhook runs")
+    run_cmd.add_argument("slot", choices=("morning", "evening", "webhook"))
+    run_cmd.add_argument("--tz", help="IANA timezone override (default: saved setup or GARMIN_BRIEF_TZ)")
+    run_cmd.add_argument("--channel", choices=services.CHANNELS, help="channel override (default: saved setup or watch)")
+    run_cmd.add_argument("--wake", help="wake time HH:MM override (default: saved setup)")
+    run_cmd.add_argument("--buffer", type=int, help="fall-asleep buffer override (default: saved setup)")
+    run_cmd.add_argument("--lead", type=int, help="bedtime reminder lead override (default: saved setup)")
+    run_cmd.add_argument("--plan", help="plan.json path override (default: saved setup or GARMIN_COACH_PLAN)")
+    run_cmd.add_argument("--host-jobs", metavar="FILE", help="current host scheduler rows JSON, or -")
+    run_cmd.add_argument("--reason", help="webhook event reason (for `run webhook`): activity_completed, morning_awaiting_sleep, or ping")
+    run_cmd.add_argument("--payload", metavar="FILE", help="webhook JSON payload file or - for stdin (for `run webhook`)")
+    run_cmd.add_argument("--key-file", help=f"file holding only the key (default {DEFAULT_KEY_FILE})")
+    run_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    run_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
+    run_cmd.add_argument("--bridge-token", help="Wrist Bridge agent token (or WRIST_BRIDGE_TOKEN)")
+    run_cmd.add_argument("--token-file", help=f"file holding the Bridge token (default {DEFAULT_BRIDGE_TOKEN_FILE})")
+    run_cmd.add_argument("--lang", help="watch card language override: en, zht, zhs")
+
+    teardown_cmd = sub.add_parser("teardown", help="disable selected or all services while keeping shared webhooks intact when still needed")
+    teardown_cmd.add_argument("--all", action="store_true", help="remove all saved services and unregister webhook")
+    teardown_cmd.add_argument("--service", action="append", choices=services.NAMES, default=[],
+                              help="service to disable (repeat for multiple)")
+    teardown_cmd.add_argument("--keep-bridge-wake", action="store_true",
+                              help="do not call Bridge to delete the webhook even if no service needs it")
+    teardown_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
+    teardown_cmd.add_argument("--bridge-token", help="Wrist Bridge agent token (or WRIST_BRIDGE_TOKEN)")
+    teardown_cmd.add_argument("--token-file", help=f"file holding the Bridge token (default {DEFAULT_BRIDGE_TOKEN_FILE})")
     wake_cmd = sub.add_parser("wake", help="register or remove the post-workout wake-up endpoint")
     wake_cmd.add_argument("operation", choices=("register", "remove"),
                           help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets")
@@ -2519,7 +2565,427 @@ def pair_timezone(args):
     return dt.timezone.utc
 
 
+def _resolve_setup_tz(args, saved):
+    if getattr(args, "tz", None) or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
+        return timezone(args)
+    if saved and saved.get("timezone"):
+        return timezone(argparse.Namespace(tz=saved["timezone"]))
+    return timezone(args)
+
+
+def _infer_wake_from_garmin(args, tz, now, garmin_factory=None):
+    """Best-effort 14-day median wake time from Garmin sleep history; falls back to None on any error."""
+    try:
+        garmin = make_garmin(args, garmin_factory)
+        history = sleep_history(garmin, now.date())
+        anchor = usual_wake_at(history["nights"], tz, now.date())
+        if anchor is not None:
+            return hhmm(dt.datetime.fromtimestamp(anchor, tz))
+    except (Outcome, OSError, ValueError, KeyError):
+        return None
+    return None
+
+
+def _build_slot_args(base_args, command, *, tz_name, post, plan=None, wake=None, buffer_min=None,
+                     lead_min=None, preview=False, host_jobs=None):
+    return argparse.Namespace(
+        command=command,
+        tz=tz_name,
+        key_file=getattr(base_args, "key_file", None),
+        now=getattr(base_args, "now", None),
+        bridge_url=getattr(base_args, "bridge_url", None),
+        bridge_token=getattr(base_args, "bridge_token", None),
+        token_file=getattr(base_args, "token_file", None),
+        lang=getattr(base_args, "lang", None),
+        force=False,
+        text=False,
+        post=post,
+        plan=plan,
+        preview=preview,
+        full=False,
+        hold=False,
+        withdraw=False,
+        cutoff="11:00",
+        host_jobs=host_jobs,
+        coach_detail=None,
+        state=None,
+        headline=None,
+        sub=None,
+        recovery_score=None,
+        suggest=None,
+        target_load=None,
+        coach_plan=None,
+        activity_id=None,
+        record_only=False,
+        night_action=False,
+        wake=wake,
+        buffer=services.DEFAULT_BUFFER_MIN if buffer_min is None else buffer_min,
+        lead=services.DEFAULT_LEAD_MIN if lead_min is None else lead_min,
+        workout_quiet=0,
+    )
+
+
+def _read_webhook_reason(args):
+    if getattr(args, "reason", None):
+        return args.reason.strip()
+    payload_arg = getattr(args, "payload", None)
+    if not payload_arg:
+        raise Outcome(EXIT_CONFIG, "error", "pass --reason or --payload <FILE|-> to `run webhook`")
+    try:
+        raw = sys.stdin.read() if payload_arg == "-" else pathlib.Path(payload_arg).read_text(encoding="utf-8")
+        data = json.loads(raw) if raw.strip() else {}
+    except (OSError, json.JSONDecodeError) as exc:
+        raise Outcome(EXIT_CONFIG, "error", f"invalid webhook payload: {exc}") from None
+    if not isinstance(data, dict) or not isinstance(data.get("reason"), str) or not data["reason"].strip():
+        raise Outcome(EXIT_CONFIG, "error", "webhook payload must be a JSON object with a non-empty reason")
+    return data["reason"].strip()
+
+
+def run_setup(args, garmin_factory=None):
+    """Persist unified setup config and emit the minimal declarative trigger list for this host tier."""
+    path = state_dir() / "services.json"
+    try:
+        saved = services.load_preference(path)
+    except ValueError:
+        saved = None
+    tz = _resolve_setup_tz(args, saved)
+    now = parse_now(args.now, tz)
+    if args.wake:
+        parse_hhmm(args.wake, "--wake")
+        wake, wake_source = args.wake.strip(), "explicit"
+    else:
+        inferred = _infer_wake_from_garmin(args, tz, now, garmin_factory=garmin_factory)
+        if inferred is not None:
+            wake, wake_source = inferred, "garmin_median_14d"
+        else:
+            wake, wake_source = services.DEFAULT_WAKE, "default"
+    parse_hhmm(args.evening_at, "--evening-at")
+    enabled = list(dict.fromkeys(
+        args.services if args.services else (
+            services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES
+        )
+    ))
+    plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
+    config = {
+        "channel": args.channel,
+        "timezone": str(tz),
+        "services": enabled,
+        "trigger_tier": args.trigger,
+        "schedule": {
+            "wake": wake,
+            "wake_source": wake_source,
+            "buffer_min": args.buffer,
+            "lead_min": args.lead,
+            "evening_at": args.evening_at.strip(),
+        },
+        **({"plan_path": plan_path} if plan_path else {}),
+    }
+    local_fs_ok = True
+    try:
+        write_private(path, config)
+    except OSError:
+        local_fs_ok = False
+    triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=args.evening_at.strip())
+    return {
+        "kind": "setup_plan",
+        "status": "ok",
+        "capabilities": {
+            "trigger_tier": args.trigger,
+            "local_fs_ok": local_fs_ok,
+        },
+        "config": config,
+        "required_triggers": triggers,
+    }
+
+
+def _run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min, garmin_factory, bridge_factory):
+    sub_args = _build_slot_args(
+        args, "bedtime", tz_name=str(tz), post=(channel == "watch"),
+        wake=wake, buffer_min=buffer_min, lead_min=lead_min,
+    )
+    try:
+        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+                 if channel == "watch"
+                 else run(sub_args, garmin_factory=garmin_factory, bridge_factory=bridge_factory))
+    except Outcome as err:
+        if err.code in (EXIT_DONE, EXIT_LATER):
+            return {"step": "bedtime", "result": err.status, "reason": err.reason}
+        raise
+    bridge_info = facts.get("bridge") or {}
+    return {
+        "step": "bedtime",
+        "result": bridge_info.get("action") or facts.get("status", "ready"),
+        **({"ver": bridge_info["ver"]} if bridge_info.get("ver") is not None else {}),
+        **({"in_bed_by": facts["in_bed_by"]} if facts.get("in_bed_by") is not None else {}),
+        **({"remind_at": facts["remind_at"]} if facts.get("remind_at") is not None else {}),
+    }
+
+
+def _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory):
+    sub_args = _build_slot_args(
+        args, "activity", tz_name=str(tz), post=(channel == "watch"),
+        plan=plan_path, preview=True,
+    )
+    try:
+        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+                 if channel == "watch"
+                 else run(sub_args, garmin_factory=garmin_factory, bridge_factory=bridge_factory))
+    except Outcome as err:
+        if err.code in (EXIT_DONE, EXIT_LATER):
+            return {"step": "activity", "result": err.status, "reason": err.reason}, None
+        raise
+    activity_id = (facts.get("activity") or {}).get("id")
+    if channel == "watch":
+        task = {
+            "task_kind": "activity_card",
+            "activity_id": activity_id,
+            "remaining_activities": facts.get("remaining_activities", 0),
+            "evidence": facts,
+            "submit_hint": f"python3 scripts/brief.py activity --post --activity-id {activity_id} --coach-detail <TEXT>",
+            "skip_hint": f"python3 scripts/brief.py activity --post --activity-id {activity_id} --record-only",
+        }
+    else:
+        task = {
+            "task_kind": "activity_chat",
+            "activity_id": activity_id,
+            "remaining_activities": facts.get("remaining_activities", 0),
+            "evidence": facts,
+            "submit_hint": f"python3 scripts/brief.py activity --activity-id {activity_id}",
+        }
+    return {"step": "activity", "result": "awaiting_agent", "activity_id": activity_id}, task
+
+
+def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, trigger_tier,
+                      wake, buffer_min, lead_min, plan_path, garmin_factory, bridge_factory):
+    actions = []
+    bedtime_enabled = "bedtime" in enabled
+    sub_args = _build_slot_args(
+        args, "morning", tz_name=str(tz), post=(channel == "watch"),
+        plan=plan_path, host_jobs=getattr(args, "host_jobs", None),
+    )
+    try:
+        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+                 if channel == "watch"
+                 else run(sub_args, garmin_factory=garmin_factory, bridge_factory=bridge_factory))
+    except Outcome as err:
+        if err.code == EXIT_LATER:
+            actions.append({"step": "morning", "result": err.status, "reason": err.reason})
+            retry_at = None
+            recheck = (err.details.get("bridge") or {}).get("recheck_at") or []
+            if trigger_tier == "timer" and recheck:
+                retry_at = dt.datetime.fromtimestamp(recheck[0], tz).isoformat()
+            return {
+                "kind": "run_result",
+                "slot": slot_label,
+                **({"reason": reason} if reason else {}),
+                "status": "done",
+                "actions_taken": actions,
+                "retry_at": retry_at,
+            }
+        if err.code == EXIT_DONE:
+            actions.append({"step": "morning", "result": err.status, "reason": err.reason})
+            if err.status == "sleep_missing" and bedtime_enabled and channel == "watch":
+                actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
+                                                 garmin_factory, bridge_factory))
+            return {
+                "kind": "run_result",
+                "slot": slot_label,
+                **({"reason": reason} if reason else {}),
+                "status": "done",
+                "actions_taken": actions,
+                "retry_at": None,
+            }
+        raise
+
+    if channel == "watch":
+        if facts.get("status") == "published":
+            ver = (facts.get("bridge") or {}).get("ver")
+            actions.append({"step": "morning", "result": "published", **({"ver": ver} if ver is not None else {})})
+            if bedtime_enabled:
+                actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
+                                                 garmin_factory, bridge_factory))
+            return {
+                "kind": "run_result",
+                "slot": slot_label,
+                **({"reason": reason} if reason else {}),
+                "status": "done",
+                "actions_taken": actions,
+                "retry_at": None,
+            }
+        actions.append({"step": "morning", "result": "awaiting_agent"})
+        task = {
+            "task_kind": "morning_card",
+            "evidence": facts,
+            "submit_hint": (
+                "python3 scripts/brief.py morning --post --coach-detail <TEXT> "
+                "[--recovery-score N] [--suggest ACTIVITY MINUTES]"
+            ),
+        }
+        return {
+            "kind": "run_result",
+            "slot": slot_label,
+            **({"reason": reason} if reason else {}),
+            "status": "needs_agent",
+            "actions_taken": actions,
+            "tasks": [task],
+            "follow_up": "python3 scripts/brief.py run morning" if bedtime_enabled else None,
+            "retry_at": None,
+        }
+
+    # Chat mode
+    if facts.get("status") == "awaiting_data":
+        actions.append({"step": "morning", "result": "awaiting_data"})
+        return {
+            "kind": "run_result",
+            "slot": slot_label,
+            "status": "done",
+            "actions_taken": actions,
+            "retry_at": None,
+        }
+    actions.append({"step": "morning", "result": "ready"})
+    return {
+        "kind": "run_result",
+        "slot": slot_label,
+        "status": "needs_agent",
+        "actions_taken": actions,
+        "tasks": [{"task_kind": "morning_chat", "evidence": facts}],
+        "retry_at": None,
+    }
+
+
+def run_slot(args, garmin_factory=None, bridge_factory=None):
+    """Single deterministic entrypoint for morning, evening, and webhook runs."""
+    if args.slot == "webhook":
+        reason = _read_webhook_reason(args)
+        if reason == "ping":
+            return {
+                "kind": "run_result",
+                "slot": "webhook",
+                "reason": "ping",
+                "status": "done",
+                "pong": True,
+                "actions_taken": [{"step": "webhook", "result": "pong"}],
+                "retry_at": None,
+            }
+        if reason not in ("morning_awaiting_sleep", "activity_completed"):
+            return {
+                "kind": "run_result",
+                "slot": "webhook",
+                "reason": reason,
+                "status": "done",
+                "actions_taken": [{"step": "webhook", "result": "ignored"}],
+                "retry_at": None,
+            }
+    else:
+        reason = None
+
+    path = state_dir() / "services.json"
+    try:
+        saved = services.load_preference(path)
+    except ValueError:
+        saved = None
+    tz = _resolve_setup_tz(args, saved)
+    now = parse_now(args.now, tz)
+    channel = args.channel or (saved or {}).get("channel") or "watch"
+    enabled = set((saved or {}).get("services") or (
+        services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
+    ))
+    sched = (saved or {}).get("schedule") or {}
+    wake = args.wake or sched.get("wake")
+    buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
+    lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
+    plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
+    trigger_tier = (saved or {}).get("trigger_tier")
+
+    if args.slot == "morning" or reason == "morning_awaiting_sleep":
+        return _run_morning_flow(
+            args, tz, now, slot_label=args.slot, reason=reason, channel=channel,
+            enabled=enabled, trigger_tier=trigger_tier, wake=wake, buffer_min=buffer_min,
+            lead_min=lead_min, plan_path=plan_path, garmin_factory=garmin_factory,
+            bridge_factory=bridge_factory,
+        )
+
+    if reason == "activity_completed":
+        step, task = _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
+        result = {
+            "kind": "run_result",
+            "slot": "webhook",
+            "reason": "activity_completed",
+            "status": "needs_agent" if task else "done",
+            "actions_taken": [step],
+            "retry_at": None,
+        }
+        if task:
+            result["tasks"] = [task]
+        return result
+
+    # Evening slot: always run bedtime first so a missing activity never skips the bedtime card.
+    actions = []
+    if "bedtime" in enabled:
+        actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
+                                         garmin_factory, bridge_factory))
+    task = None
+    if "activity" in enabled:
+        step, task = _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
+        actions.append(step)
+    result = {
+        "kind": "run_result",
+        "slot": "evening",
+        "status": "needs_agent" if task else "done",
+        "actions_taken": actions,
+        "retry_at": None,
+    }
+    if task:
+        result["tasks"] = [task]
+    return result
+
+
+def run_teardown(args, bridge_factory=None):
+    """Disable selected or all services while preserving shared webhooks when still needed."""
+    if not args.all and not args.service:
+        raise Outcome(EXIT_CONFIG, "error", "pass --all or at least one --service NAME to teardown")
+    path = state_dir() / "services.json"
+    try:
+        saved = services.load_preference(path)
+    except ValueError:
+        saved = None
+    plan = services.teardown_selection(saved, remove_services=args.service, remove_all=args.all)
+    if saved is not None:
+        if plan["remaining_services"]:
+            updated = dict(saved, services=plan["remaining_services"])
+            write_private(path, updated)
+        elif path.exists():
+            path.unlink()
+    webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
+    if not plan["webhook_still_needed"] and not args.keep_bridge_wake:
+        try:
+            res = make_bridge(args, bridge_factory).set_wake("", None)
+            if isinstance(res, dict) and res.get("configured") is False:
+                webhook_action = "removed"
+            else:
+                webhook_action = "remove_failed"
+        except Outcome:
+            webhook_action = "remove_skipped"
+    elif not plan["webhook_still_needed"] and args.keep_bridge_wake:
+        webhook_action = "remove_needed"
+    return {
+        "kind": "teardown",
+        "status": "ok",
+        "removed_services": plan["removed_services"],
+        "remaining_services": plan["remaining_services"],
+        "webhook_still_needed": plan["webhook_still_needed"],
+        "webhook_action": webhook_action,
+        "host_slots_to_remove": plan["slots_to_remove"],
+    }
+
+
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
+    if args.command == "setup":
+        return run_setup(args, garmin_factory=garmin_factory)
+    if args.command == "run":
+        return run_slot(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    if args.command == "teardown":
+        return run_teardown(args, bridge_factory=bridge_factory)
     if args.command == "services":
         try:
             return services.run(args, state_dir() / "services.json", write_private, timezone)
