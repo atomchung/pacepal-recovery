@@ -247,6 +247,52 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out["days_with_answers"], 0)
 
+    def test_zhs_library_support_and_completeness(self):
+        self.assertEqual(journal.pick_lang("zhs"), "zhs")
+        self.assertEqual(journal.pick_lang("zh-CN"), "zhs")
+        self.assertEqual(journal.pick_lang("zht"), "zht")
+        library = journal.load_library()
+        for qid, q in library.items():
+            self.assertIn("zhs", q["prompt"], f"{qid} missing zhs prompt")
+            self.assertTrue(q["prompt"]["zhs"].strip(), f"{qid} blank zhs prompt")
+            for opt in q["options"]:
+                self.assertIn("zhs", opt["label"], f"{qid}.{opt['value']} missing zhs label")
+                self.assertTrue(opt["label"]["zhs"].strip(), f"{qid}.{opt['value']} blank zhs label")
+        code, out = run_cli(["journal", "library", "--lang", "zhs"], self.env)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["lang"], "zhs")
+        symptoms = next(q for q in out["questions"] if q["id"] == "symptoms")
+        self.assertEqual(symptoms["prompt"], "身体有不舒服吗？")
+        self.assertEqual(symptoms["options"][1]["label"], "肌肉酸痛")
+
+    def test_daily_signals_and_morning_preview_integration(self):
+        # Record yesterday's unusual answer (feel_today=1, alcohol=3_plus)
+        code, _ = run_cli(
+            ["journal", "record", "--now", "2026-12-03T08:00:00", "--date", "2026-12-02",
+             "--answer", "symptoms=none", "--answer", "alcohol=3_plus"],
+            self.env,
+        )
+        self.assertEqual(code, 0)
+        personal = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        questions, errors = journal.validate_personal(personal, journal.load_library())
+        self.assertFalse(errors)
+        by_date = journal.read_answers(pathlib.Path(self.env["GARMIN_BRIEF_JOURNAL_LOG"]))
+        signals = journal.daily_signals(questions, by_date, dt.date(2026, 12, 3))
+        self.assertIsNotNone(signals)
+        self.assertEqual(signals["for_date"], "2026-12-02")
+        self.assertEqual([u["id"] for u in signals["yesterday_unusual"]], ["alcohol"])
+        self.assertEqual(signals["yesterday_unusual"][0]["value"], "3_plus")
+        self.assertEqual(signals["comparable_habits"], [])
+        self.assertEqual(signals["no_variance_habits"], [])
+
+        # Confirm morning --preview includes journal_signals when log exists
+        fixture = pathlib.Path(__file__).resolve().parent / "fixture_sample.json"
+        env = dict(self.env, GARMIN_BRIEF_FIXTURE=str(fixture))
+        code, preview = run_cli(["morning", "--preview", "--now", "2026-12-03T08:30:00"], env)
+        self.assertEqual(code, 0)
+        self.assertIn("journal_signals", preview)
+        self.assertEqual(preview["journal_signals"]["yesterday_unusual"][0]["id"], "alcohol")
+
 
 if __name__ == "__main__":
     unittest.main()

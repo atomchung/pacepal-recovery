@@ -1764,7 +1764,7 @@ def parse_args(argv):
     journal_cmd = sub.add_parser("journal")
     j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True)
     j_lib = j_sub.add_parser("library")
-    j_lib.add_argument("--lang", help="zht or en (default zht)")
+    j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
     for name in ("validate", "today", "record", "review"):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="path to the personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
@@ -1983,6 +1983,9 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
         facts = morning(garmin, tz, now, {}, force=True, history=history)
         sessions = coach.find_today_sessions(plan, target_date)
         facts["planned_sessions"] = sessions
+        j_signals = optional_journal_signals(args, now.date())
+        if j_signals is not None:
+            facts["journal_signals"] = j_signals
         if args.coach_detail is None:
             facts["status"] = "awaiting_agent"
             facts["next_step"] = (
@@ -2272,6 +2275,19 @@ def load_journal_set(args):
     if errors:
         raise Outcome(EXIT_CONFIG, "invalid_journal", "; ".join(errors))
     return path, personal, questions
+
+
+def optional_journal_signals(args, target_date):
+    """Best-effort journal signals for today's brief; returns None if no log exists or invalid."""
+    try:
+        path, _, questions = load_journal_set(args)
+        log_path = journal_answers_path(path)
+        if not log_path.exists():
+            return None
+        by_date = journal.read_answers(log_path)
+        return journal.daily_signals(questions, by_date, target_date)
+    except (Outcome, journal.JournalError, OSError, ValueError):
+        return None
 
 
 def run_journal(args):
@@ -2709,6 +2725,9 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         garmin = make_garmin(args, garmin_factory)
         facts = morning(garmin, tz, now, {}, force=True)
         facts["planned_sessions"] = coach.find_today_sessions(load_optional_plan(args), facts["date"])
+        j_signals = optional_journal_signals(args, now.date())
+        if j_signals is not None:
+            facts["journal_signals"] = j_signals
         return facts
     if args.command == "bedtime" and args.preview:
         if args.post or args.force:
