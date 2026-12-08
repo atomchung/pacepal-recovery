@@ -60,7 +60,7 @@
   "inactive_pair_ttl_days": 30,
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
-  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
+  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep", "step_goal"],
   "morning_wait": {
     "max_wakes_per_date": 12,
     "max_refresh_wakes_per_day": 12,
