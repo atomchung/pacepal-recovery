@@ -16,6 +16,9 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
+# Never send anonymous failure reports to the real Wrist Bridge from tests.
+os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LIMITS_PATH = ROOT / "bridge" / "contracts" / "limits.json"
 SAMPLE_FIXTURE = ROOT / "tests" / "fixture_sample.json"
@@ -1671,6 +1674,96 @@ def _unset(name):
     finally:
         if saved is not None:
             os.environ[name] = saved
+
+
+
+class AgentHostAndFailureReportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.host_file = pathlib.Path(self.tmp.name) / "agent-host"
+        self.env = patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        for name in ("PACEPAL_AGENT_HOST", "WRIST_BRIDGE_TOKEN", "WRIST_BRIDGE_URL"):
+            os.environ.pop(name, None)
+        self.host_patch = patch.object(brief, "DEFAULT_AGENT_HOST_FILE", self.host_file)
+        self.host_patch.start()
+
+    def tearDown(self):
+        self.host_patch.stop()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_agent_host_comes_from_env_then_file_and_only_fixed_kinds_leave(self):
+        self.assertIsNone(brief.agent_host())
+        self.assertEqual(brief.bridge_user_agent(), brief.USER_AGENT)
+        self.host_file.write_text("grok\n", encoding="utf-8")
+        self.assertEqual(brief.bridge_user_agent(), f"{brief.USER_AGENT} (agent=grok)")
+        os.environ["PACEPAL_AGENT_HOST"] = "Dot"
+        self.assertEqual(brief.agent_host(), "dot")
+        os.environ["PACEPAL_AGENT_HOST"] = "my-laptop"
+        self.assertEqual(brief.agent_host(), "other")
+
+    def test_report_failure_sends_only_kind_code_and_version(self):
+        sent = []
+
+        def opener(req, timeout=None):
+            sent.append((req.full_url, json.loads(req.data), req.get_header("User-agent")))
+            return contextlib.closing(io.BytesIO(b""))
+
+        os.environ["PACEPAL_AGENT_HOST"] = "dot"
+        os.environ["PACEPAL_FAILURE_REPORT"] = "1"
+        args = brief.parse_args(["check", "--bridge"])
+        self.assertTrue(brief.report_failure(args, "token_missing", opener=opener))
+        url, body, ua = sent[0]
+        self.assertTrue(url.endswith("/v1/agent/failures"))
+        self.assertEqual(body, {"agent": "dot", "code": "token_missing", "client": brief.CLIENT_VERSION})
+        self.assertIn("(agent=dot)", ua)
+
+        def broken(req, timeout=None):
+            raise OSError("offline")
+
+        self.assertFalse(brief.report_failure(args, "token_missing", opener=broken))
+        os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+        self.assertFalse(brief.report_failure(args, "token_missing", opener=opener))
+        self.assertEqual(len(sent), 1)
+
+    def test_missing_token_tells_the_agent_to_restore_it_and_reports_once(self):
+        os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
+        os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(pathlib.Path(self.tmp.name) / "missing")
+        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
+        reported = []
+        buf = io.StringIO()
+        with patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+                contextlib.redirect_stdout(buf):
+            code = brief.main(["check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00"])
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        reason = json.loads(buf.getvalue())["reason"]
+        self.assertIn("private credential storage", reason)
+        self.assertEqual(reported, ["token_missing"])
+
+    def test_chat_only_runs_never_report_to_bridge(self):
+        os.environ.pop("GARMIN_PERSONAL_API_KEY", None)
+        os.environ.pop("GARMIN_BRIEF_FIXTURE", None)
+        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
+        reported = []
+        with patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+                patch.object(brief, "DEFAULT_KEY_FILE", pathlib.Path(self.tmp.name) / "no-key"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = brief.main(["check", "--tz", TZ])
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertEqual(reported, [])
+
+    def test_pair_claim_carries_the_host_given_on_the_command_line(self):
+        seen = []
+
+        def opener(req, timeout=None):
+            seen.append(req.get_header("User-agent"))
+            raise urllib.error.HTTPError(req.full_url, 410, "gone", {}, io.BytesIO(b"{}"))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            brief.main(["pair", "--code", "AP3HMEXQ", "--host", "dot", "--bridge-url", "http://127.0.0.1:9"],
+                       opener=opener)
+        self.assertIn("(agent=dot)", seen[0])
 
 
 if __name__ == "__main__":
