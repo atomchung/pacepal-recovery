@@ -177,7 +177,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
             "service": "webhook",
             "channel": "watch",
             "trigger": "webhook",
-            "events": [r for r, svc in (("morning_awaiting_sleep", "morning"), ("activity_completed", "activity"))
+            "events": [r for r, svc in (("morning_awaiting_sleep", "morning"), ("step_goal", "morning"),
+                                        ("activity_completed", "activity"))
                        if svc in enabled] + ["ping"],
             "command": command("webhook"),
             "register_command": "python3 scripts/brief.py wake register",
