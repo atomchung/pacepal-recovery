@@ -13,6 +13,8 @@ DEFAULT_WAKE = "07:30"
 DEFAULT_BUFFER_MIN = 30
 DEFAULT_LEAD_MIN = 60
 DEFAULT_EVENING_AT = "20:00"
+LAST_MORNING_CHECK_MIN = 17 * 60 + 45
+CRON_MORNING_MAX_GAP_MIN = 120
 WATCH_DEFAULT_SERVICES = ("morning", "bedtime", "activity", "journal")
 CHAT_DEFAULT_SERVICES = ("morning", "journal")
 WEBHOOK_SERVICES = ("morning", "activity")
@@ -90,18 +92,22 @@ def load_preference(path):
 
 
 def cron_morning_checkpoints(wake):
-    """Return 2-3 smart morning check times (wake+15m, wake+90m, 18:00) instead of 13 hourly jobs."""
+    """Fixed morning check times for a host that has neither webhooks nor dynamic timers.
+
+    wake+15m and wake+90m catch the usual early sync. After those, checks no more than two hours
+    apart run up to 17:45, so a sleep upload that arrives later still gets that day's card within
+    two hours and before the morning cutoff (5 minutes before 18:00). 18:00 ends the day as Bridge's
+    18:00 wake does."""
     hour, minute = _parse_hhmm(wake)
     wake_min = hour * 60 + minute
-    cutoff_min = 18 * 60
-    candidates = []
-    for offset in (15, 90):
-        t = wake_min + offset
-        if t < cutoff_min - 10:
-            candidates.append(_format_hhmm(t))
-    if "18:00" not in candidates:
-        candidates.append("18:00")
-    return candidates
+    times = [wake_min + offset for offset in (15, 90) if wake_min + offset < LAST_MORNING_CHECK_MIN]
+    if times and LAST_MORNING_CHECK_MIN - times[-1] >= 30:
+        start = times[-1]
+        span = LAST_MORNING_CHECK_MIN - start
+        # Space the checks evenly, rounded to 5 minutes; 5 minutes of slack keeps rounding within the gap.
+        steps = -(-span // (CRON_MORNING_MAX_GAP_MIN - 5))
+        times += [5 * round((start + i * span / steps) / 5) for i in range(1, steps)] + [LAST_MORNING_CHECK_MIN]
+    return [_format_hhmm(t) for t in times] + ["18:00"]
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT):
@@ -267,8 +273,14 @@ def next_host_morning_run(jobs, now_ts, until):
 def run(args, path, write_private, timezone):
     """Selecting is atomic. Reading never schedules, pairs, posts, or verifies a host run."""
     if args.operation == "select":
+        try:
+            saved = load_preference(path)
+        except ValueError:
+            saved = None
         selected = {"channel": args.channel, "timezone": str(timezone(args)),
                     "services": list(dict.fromkeys(args.services))}
+        # Keep what `setup` saved about the host and schedule; select only changes the services.
+        selected |= {key: saved[key] for key in ("trigger_tier", "schedule", "plan_path") if saved and key in saved}
         write_private(path, selected)
         return {"kind": "service_selection", "selection": selected}
     try:
