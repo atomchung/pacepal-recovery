@@ -111,9 +111,14 @@ def cron_morning_checkpoints(wake):
     return [_format_hhmm(t) for t in times] + ["18:00"]
 
 
-def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None):
+def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
+                trigger_tier=None, enabled_services=None):
     """`brief.py run` command line that carries the saved choices, for hosts that start each run fresh."""
     parts = ["python3 scripts/brief.py run", slot, "--channel", channel]
+    if trigger_tier:
+        parts += ["--trigger", trigger_tier]
+    if enabled_services:
+        parts += ["--services", *[name for name in NAMES if name in set(enabled_services)]]
     if timezone:
         parts += ["--tz", timezone]
     if wake:
@@ -130,7 +135,7 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,
-                       timezone=None, buffer_min=None, lead_min=None):
+                       timezone=None, buffer_min=None, lead_min=None, plan=None):
     """Build the minimal declarative trigger list for a given host capability tier."""
     if trigger_tier not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {trigger_tier!r}")
@@ -139,7 +144,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
     enabled = set(enabled_services)
 
     def command(slot):
-        return run_command(slot, channel, timezone, wake, buffer_min, lead_min)
+        return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services)
     triggers = []
     if "morning" in enabled:
         if channel == "watch" and trigger_tier == "cron":

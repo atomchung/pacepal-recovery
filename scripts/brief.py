@@ -1772,6 +1772,9 @@ def parse_args(argv):
     run_cmd.add_argument("slot", choices=("morning", "evening", "webhook"))
     run_cmd.add_argument("--tz", help="IANA timezone override (default: saved setup or GARMIN_BRIEF_TZ)")
     run_cmd.add_argument("--channel", choices=services.CHANNELS, help="channel override (default: saved setup or watch)")
+    run_cmd.add_argument("--trigger", choices=services.TRIGGER_TIERS, help="trigger tier override (default: saved setup)")
+    run_cmd.add_argument("--services", nargs="+", choices=services.NAMES,
+                         help="enabled services override (default: saved setup, else the channel defaults)")
     run_cmd.add_argument("--wake", help="wake time HH:MM override (default: saved setup)")
     run_cmd.add_argument("--buffer", type=int, help="fall-asleep buffer override (default: saved setup)")
     run_cmd.add_argument("--lead", type=int, help="bedtime reminder lead override (default: saved setup)")
@@ -2838,7 +2841,8 @@ def run_setup(args, garmin_factory=None):
     except OSError:
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
-                                           timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min)
+                                           timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
+                                           plan=args.plan or None)
     return {
         "kind": "setup_plan",
         "status": "ok",
@@ -2983,7 +2987,8 @@ def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, tr
             "tasks": [task],
             # Repeat this run's choices so the follow-up works on a host without the saved setup.
             "follow_up": services.run_command("morning", channel, str(tz), wake, buffer_min, lead_min,
-                                              getattr(args, "plan", None)) if bedtime_enabled else None,
+                                              getattr(args, "plan", None), trigger_tier, enabled)
+                         if bedtime_enabled else None,
             "retry_at": None,
         }
 
@@ -3042,7 +3047,7 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     tz = _resolve_setup_tz(args, saved)
     now = parse_now(args.now, tz)
     channel = run_channel(args, saved)
-    enabled = set((saved or {}).get("services") or (
+    enabled = set(args.services or (saved or {}).get("services") or (
         services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
     ))
     sched = (saved or {}).get("schedule") or {}
@@ -3050,7 +3055,7 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
-    trigger_tier = (saved or {}).get("trigger_tier")
+    trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
 
     wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
         "activity" if reason == "activity_completed" else None)

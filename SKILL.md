@@ -70,7 +70,7 @@ Every job made from `required_triggers` runs `python3 scripts/brief.py run morni
   - `morning_card`: write the card as in **Per-run execution order (watch-face mode)** and publish it with `submit_hint`. Then, when the result's top-level `follow_up` is not null, run it once; it publishes the bedtime card that waited for the morning card.
   - `activity_card`: write the review as in [the post-workout workflow](workflows/post-workout.md), starting at its review steps; the task's `evidence` is the preview, so run no other command first. Publish it with `submit_hint`, or run `skip_hint` when the workout adds no useful action.
   - `morning_chat` or `activity_chat`: send the reading or review in the private chat as in **Card & message writing rules**. For `activity_chat`, run `submit_hint` after the host confirms the send.
-  - After an `activity_card` or `activity_chat` task, when the publish or mark result shows `remaining_activities` above 0, run the job again for the next workout: the same command, or `run webhook --reason activity_completed` for a webhook job.
+  - After an `activity_card` or `activity_chat` task, when the publish or mark result shows `remaining_activities` above 0, run the job again for the next workout with the same command; in a webhook job, replace `--payload -` with `--reason activity_completed` and keep every other option.
 - In `run evening`, a failed bedtime card appears in `actions_taken` with `result: error` while the workout task still runs; keep it for the next status check. When nothing is left for you, the run instead exits non-zero with that error.
 - A non-zero exit follows the exit-code table under **Commands**.
 
