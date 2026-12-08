@@ -1952,7 +1952,11 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             raise Outcome(EXIT_CONFIG, "error", f"invalid --host-jobs listing: {exc}") from None
         history = sleep_history(garmin, now.date())
         # A Bridge without morning_wait in its status cannot hold the wait: publish without sleep.
-        if "morning_wait" in status_data and usual_wearer(history["recorded_prev_7"]):
+        # A card already published today is revised, not waited on: the cutoff only gates a first card.
+        today_card = _extract_slot_card(status_data, slot)
+        has_today_card = bool(today_card and today_card.get("for_date") == target_date)
+        if ("morning_wait" in status_data and not has_today_card
+                and usual_wearer(history["recorded_prev_7"])):
             if morning_window_closed(now, tz, now.date()):
                 end_morning_window(bridge, target_date)
             if not sleep_arrived(history["last"]):

@@ -732,6 +732,39 @@ class CloudAndMetricsTest(unittest.TestCase):
             self.assertEqual(bridge.checkin_calls[-1]["result"], "awaiting_sleep")
         self.assertEqual(len(bridge.checkin_calls), 2)
 
+    def morning_card_today(self, ver=3):
+        return {"slot": "morning", "ver": ver, "for_date": "2026-01-10", "state": "easy", "tone": "neutral",
+                "headline": "EASY DAY", "sub": "Walk", "detail": "Walk today.",
+                "show_at": 1768032000, "expires_at": 1768089600}
+
+    def test_force_revision_after_cutoff_updates_todays_existing_morning_card(self):
+        for name, garmin in (("sleep present", FullFakeGarmin()),
+                             ("sleep missing", FullFakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC))):
+            with self.subTest(garmin=name):
+                bridge = FakeBridge(cards={"morning": self.morning_card_today()})
+                code, out = self.call("morning", "--post", "--force", "--coach-detail", "Knee is tight; rest today.",
+                                      "--state", "rest", "--tz", TZ, "--now", "2026-01-10T18:30",
+                                      garmin=garmin, bridge=bridge)
+                self.assertEqual(code, brief.EXIT_OK)
+                self.assertEqual(out["bridge"]["action"], "set_card")
+                self.assertEqual(bridge.checkin_calls, [])
+                self.assertEqual(len(bridge.put_calls), 1)
+                slot, card = bridge.put_calls[0]
+                self.assertEqual((slot, card["state"]), ("morning", "rest"))
+
+    def test_post_after_cutoff_without_a_card_today_still_ends_with_sleep_missing(self):
+        for name, garmin in (("sleep arrived late", FullFakeGarmin()),
+                             ("sleep missing", FullFakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC))):
+            for force in ((), ("--force",)):
+                with self.subTest(garmin=name, force=force):
+                    bridge = FakeBridge()
+                    code, out = self.call("morning", "--post", *force, "--coach-detail", "Walk today.",
+                                          "--tz", TZ, "--now", "2026-01-10T18:30", garmin=garmin, bridge=bridge)
+                    self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "sleep_missing"))
+                    self.assertEqual([c["result"] for c in bridge.checkin_calls], ["quiet"])
+                    self.assertEqual(bridge.checkin_calls[0]["reason"], "sleep_missing")
+                    self.assertFalse(bridge.put_calls)
+
     ZH_DETAIL = ("昨晚睡眠六小時，比平常少一小時，心率變異在正常範圍。今天保持輕鬆，下午可以散步三十分鐘，"
                  "晚上早點上床，明天再看恢復情況決定是否加量。" * 2)[:120]
     ZH_PLAN = ("今日另排：" + "輕鬆跑三十分鐘配速六分半，結束後伸展十分鐘並補充水分與蛋白質" * 3)[:72]
