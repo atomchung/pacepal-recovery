@@ -32,18 +32,3 @@ jobs:
         with:
           name: guide-preview
           path: _site/
-
-      - name: Export the verified assistant from the pushed commit
-        if: github.event_name == 'push'
-        run: |
-          python3 scripts/release_bundle.py build --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/pacepal-recovery"
-          python3 scripts/release_bundle.py verify "$RUNNER_TEMP/pacepal-recovery"
-          cp -R "$RUNNER_TEMP/pacepal-recovery" "$RUNNER_TEMP/pacepal-test-install"
-          python3 -m unittest discover -s "$RUNNER_TEMP/pacepal-test-install/tests"
-          python3 scripts/release_bundle.py verify "$RUNNER_TEMP/pacepal-recovery"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
-        with:
-          name: pacepal-recovery-${{ github.sha }}
-          path: ${{ runner.temp }}/pacepal-recovery/
-          if-no-files-found: error
