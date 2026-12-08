@@ -32,11 +32,16 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.services("status", "--jobs", "-")["host_jobs"], [])
         self.assertFalse(list(self.root.iterdir()))
 
+    def setup(self, channel, *names, trigger="webhook"):
+        return brief.run(brief.parse_args(["setup", "--channel", channel, "--trigger", trigger, "--tz", "Asia/Taipei",
+                                           "--wake", "07:00", "--services", *names]))
+
     def test_both_entries_resume_same_selection_without_pairing_or_enabling(self):
         for channel in ("chat", "watch"):
-            selected = self.services("select", "morning", "bedtime", "activity", "--channel", channel, "--tz", "Asia/Taipei")
-            self.assertEqual(selected["selection"]["services"], ["morning", "bedtime", "activity"])
-            self.assertEqual(self.services("status")["selection"], selected["selection"])
+            config = self.setup(channel, "morning", "bedtime", "activity")["config"]
+            selection = self.services("status")["selection"]
+            self.assertEqual(selection["services"], ["morning", "bedtime", "activity"])
+            self.assertEqual((selection["channel"], selection["trigger_tier"]), (channel, config["trigger_tier"]))
             self.assertIsNone(self.services("status")["host_jobs"])
             path = self.root / "services.json"
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -60,7 +65,7 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(err.exception.code, 2)
 
     def test_watch_morning_without_a_webhook_job_or_a_scheduled_run_is_a_gap(self):
-        self.services("select", "morning", "activity", "--channel", "watch", "--tz", "Asia/Taipei")
+        self.setup("watch", "morning", "activity")
         hourly = {"id": "morning-07", "service": "morning", "channel": "watch", "trigger": "schedule",
                   "enabled": True, "next_run": "2030-01-02T07:00:00+08:00"}
         webhook = {"id": "pacepal-wake", "service": "morning", "channel": "watch", "trigger": "webhook", "enabled": True}
@@ -73,13 +78,19 @@ class ServiceTest(unittest.TestCase):
             with self.subTest(rows=[r["id"] + str(r["enabled"]) for r in rows]), patch("sys.stdin", io.StringIO(json.dumps(rows))):
                 self.assertEqual(self.services("status", "--jobs", "-")["gaps"], expected)
         self.assertIsNone(self.services("status")["gaps"])
-        # Chat delivery has no watch card to wait for; an unsaved selection is read from the jobs.
-        self.services("select", "morning", "--channel", "chat", "--tz", "Asia/Taipei")
+        # Timer and cron hosts need only a scheduled morning run.
+        for tier in ("timer", "cron"):
+            self.setup("watch", "morning", "activity", trigger=tier)
+            with self.subTest(tier=tier), patch("sys.stdin", io.StringIO("[]")):
+                self.assertEqual(self.services("status", "--jobs", "-")["gaps"], no_schedule)
+        # Chat delivery has no watch card to wait for, and a host without a saved setup has nothing
+        # to compare: run setup first.
+        self.setup("chat", "morning")
         with patch("sys.stdin", io.StringIO("[]")):
             self.assertEqual(self.services("status", "--jobs", "-")["gaps"], [])
         (self.root / "services.json").unlink()
         with patch("sys.stdin", io.StringIO(json.dumps([hourly]))):
-            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], no_webhook)
+            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], [])
 
     def test_watch_evidence_hides_card_copy_and_distinguishes_old_bridge(self):
         status = {"cards": {"day": {"ver": 3, "for_date": "2030-01-02", "views": 0, "detail": "private"}},

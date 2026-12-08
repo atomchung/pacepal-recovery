@@ -136,18 +136,24 @@ class RunEntrypointTest(unittest.TestCase):
                 self.assertTrue(later and later[0] - synced <= 120,
                                 f"wake {services._format_hhmm(wake)}, sleep synced {services._format_hhmm(synced)}: {checks}")
 
-    def test_services_select_keeps_the_setup_tier_and_schedule(self):
-        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "06:45",
-                    "--evening-at", "21:00", "--plan", str(self.root / "plan.json")])
-        selected = self._call(["services", "select", "morning", "bedtime", "journal", "--channel", "watch",
-                               "--tz", TZ])["selection"]
-        self.assertEqual(selected["services"], ["morning", "bedtime", "journal"])
-        self.assertEqual(selected["trigger_tier"], "cron")
-        self.assertEqual(selected["schedule"]["wake"], "06:45")
-        self.assertEqual(selected["schedule"]["evening_at"], "21:00")
-        self.assertEqual(selected["plan_path"], str(self.root / "plan.json"))
-        saved = json.loads((self.root / "services.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["trigger_tier"], "cron")
+    def test_a_run_without_a_trigger_tier_or_saved_setup_is_refused(self):
+        # Every job that setup prints passes --trigger; anything else predates setup.
+        with self.assertRaises(brief.Outcome) as caught:
+            self._call(["run", "morning", "--channel", "watch", "--tz", TZ,
+                        "--now", "2026-01-10T09:00:00+08:00"], garmin=EveningGarmin(sleep_at="06:30"), bridge=FakeBridge())
+        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
+        self.assertIn("brief.py setup", caught.exception.reason)
+
+    def test_a_saved_selection_without_a_trigger_tier_asks_for_setup(self):
+        (self.root / "services.json").write_text(json.dumps(
+            {"channel": "watch", "timezone": TZ, "services": ["morning", "journal"]}), encoding="utf-8")
+        with self.assertRaises(brief.Outcome) as caught:
+            self._call(["services", "status"])
+        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
+        self.assertIn("brief.py setup", caught.exception.reason)
+        with self.assertRaises(brief.Outcome) as caught:
+            self._call(["teardown", "--service", "journal"], bridge=FakeBridge())
+        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
 
     def test_run_evening_reviews_the_activity_when_the_bedtime_card_fails(self):
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
@@ -248,11 +254,11 @@ class RunEntrypointTest(unittest.TestCase):
         # A host without services.json must still post the waiting bedtime card with the right wake time.
         garmin = EveningGarmin(sleep_at="06:30")
         garmin.now = "09:00"
-        res = self._call(["run", "morning", "--channel", "watch", "--tz", TZ, "--wake", "06:40", "--lead", "45",
-                          "--now", "2026-01-10T09:00:00+08:00"], garmin=garmin, bridge=FakeBridge())
+        res = self._call(["run", "morning", "--channel", "watch", "--trigger", "webhook", "--tz", TZ, "--wake", "06:40",
+                          "--lead", "45", "--now", "2026-01-10T09:00:00+08:00"], garmin=garmin, bridge=FakeBridge())
         self.assertEqual(res["tasks"][0]["task_kind"], "morning_card")
         self.assertEqual(res["follow_up"],
-                         "python3 scripts/brief.py run morning --channel watch --services morning bedtime activity "
+                         "python3 scripts/brief.py run morning --channel watch --trigger webhook --services morning bedtime activity "
                          f"journal --tz {TZ} --wake 06:40 --lead 45")
 
     def test_a_fresh_host_keeps_the_tier_and_services_from_the_command(self):
@@ -408,20 +414,6 @@ class RunEntrypointTest(unittest.TestCase):
         full = self._call(["teardown", "--all"], bridge=bridge)
         self.assertEqual((full["required_triggers"], full["host_slots_to_remove"]),
                          ([], ["morning", "evening", "webhook"]))
-
-    def test_legacy_selection_follows_the_services_the_job_passes(self):
-        # services.json saved by `services select` has no trigger tier; the workflow passes --services.
-        self._call(["services", "select", "morning", "journal", "--channel", "watch", "--tz", TZ])
-        torn = self._call(["teardown", "--service", "journal"], bridge=FakeBridge())
-        self.assertIsNone(torn["required_triggers"])
-        self._call(["services", "select", "morning", "journal", "--channel", "watch", "--tz", TZ])
-        act = {"activityId": 99003, "activityName": "Easy Run", "activityType": {"typeKey": "running"},
-               "startTimeLocal": "2026-01-10 18:30:00", "duration": 1800.0, "distance": 5000.0, "averageHR": 142}
-        garmin = EveningGarmin(sleep_at="06:30", activities=[act])
-        garmin.now = "19:30"
-        res = self._call(["run", "webhook", "--reason", "activity_completed", "--services", "morning", "activity",
-                          "--now", "2026-01-10T19:30:00+08:00"], garmin=garmin, bridge=FakeBridge())
-        self.assertEqual([task["task_kind"] for task in res["tasks"]], ["activity_card"])
 
 
 if __name__ == "__main__":

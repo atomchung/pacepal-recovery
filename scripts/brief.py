@@ -9,7 +9,7 @@ Exit codes:
   0   facts printed: morning "ready" or "awaiting_data", bedtime "due", activity "ready"
   10  not yet: run again on the next scheduled check (morning "awaiting_sleep": a usual wearer's
       sleep is not in Garmin yet, so no card; Wrist Bridge was told when to wake the assistant)
-  11  already done for this day, or "sleep_missing" (no morning card today); legacy fallback always skips delivery
+  11  already done for this day, or "sleep_missing" (no morning card today)
   2   configuration problem (no key, no timezone, missing Bridge config, bad option)
   3   Garmin or Wrist Bridge refused credentials (HTTP 401/403): fix credentials, do not retry
   4   rate limit (HTTP 429): back off / stop until tomorrow
@@ -1003,7 +1003,7 @@ def activity_end_epoch(row, start, now):
     return None
 
 
-def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy_before=None, requested_id=None,
+def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, requested_id=None,
              await_new=False):
     """Return one undelivered activity and dated evidence for the rest of today's plan.
 
@@ -1042,9 +1042,7 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, legacy
     if not records:
         raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet",
                       {"awaiting_activity": True})
-    pending = [item for start, item in records
-               if key_for_id(item["id"]) not in delivered and
-               (legacy_before is None or (item["activity_end_at"] or start.timestamp()) > legacy_before)]
+    pending = [item for _, item in records if key_for_id(item["id"]) not in delivered]
     if requested_id is not None:
         selected = next((item for _, item in records if str(item["id"]) == requested_id), None)
         if selected is None:
@@ -1080,21 +1078,7 @@ def local_activity(args, garmin, tz, now):
         db.execute("CREATE TABLE IF NOT EXISTS receipts (day TEXT, id TEXT, PRIMARY KEY(day, id))")
         db.execute("DELETE FROM receipts WHERE day <> ?", (today,))
         delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
-        # Date-only markers from older clients have no ID. Preserve their last known delivery time.
-        marker = root / "sent.json"
-        legacy_before = None
-        for receipt in delivered:
-            if receipt.startswith("before:"):
-                legacy_before = float(receipt[7:])
-                break
-        if legacy_before is None and (read_json(marker) or {}).get("activity") == today:
-            legacy_before = marker.stat().st_mtime
-            db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, f"before:{legacy_before}"))
-            db.commit()
-            db.execute("BEGIN IMMEDIATE")
-            delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
-        facts = activity(garmin, tz, now, delivered, latest=args.force, legacy_before=legacy_before,
-                         requested_id=args.activity_id)
+        facts = activity(garmin, tz, now, delivered, latest=args.force, requested_id=args.activity_id)
         if plan is not None:
             session = coach.find_activity_session(plan, facts)
             if session is not None:
@@ -1850,7 +1834,6 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--preview", action="store_true", help="show personal recovery baselines and available Garmin readings in chat without marking or posting a daily brief")
     sub.choices["morning"].add_argument("--full", action="store_true", help="compatibility alias; morning --preview already includes full personal baselines")
     sub.choices["morning"].add_argument("--hold", action="store_true", help="with --post, clear today's training advice before a safety hold")
-    sub.choices["morning"].add_argument("--cutoff", default="11:00", help="legacy local cutoff, accepted for compatibility; partial readings are available at any time")
     sub.choices["bedtime"].add_argument("--preview", action="store_true", help="read tonight's estimated schedule without publishing or marking it sent")
     sub.choices["bedtime"].add_argument("--wake", help="planned wake time HH:MM (default: Garmin's optimal sleep window end)")
     sub.choices["bedtime"].add_argument("--buffer", type=int, default=30, help="minutes to fall asleep (default 30)")
@@ -1858,15 +1841,6 @@ def parse_args(argv):
     sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=0,
                                         help="obsolete; accepted for compatibility and ignored")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
-
-    fb = sub.add_parser("fallback", help="legacy phone reminder check (always skips delivery)",
-                        description="Accepts existing schedules. Exit 11 means no delivery. No credentials or network required.")
-    fb.add_argument("--slot", required=True, choices=("morning", "bedtime"))
-    for flag in ("--lang", "--tz", "--now", "--bridge-url", "--bridge-token", "--token-file",
-                 "--min-shown-min", "--ack-ver"):
-        fb.add_argument(flag, help="accepted for compatibility and ignored")
-    for flag in ("--all-states", "--dry-run", "--text"):
-        fb.add_argument(flag, action="store_true", help="accepted for compatibility")
 
     pair_cmd = sub.add_parser("pair")
     pair_cmd.add_argument("--code", required=True, help="8-character pairing code shown on PacePal")
@@ -2063,7 +2037,6 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     if not read_only and status_data.get("card_contract") != 2:
         raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge needs the current card contract before --post")
     if args.command == "morning":
-        parse_hhmm(args.cutoff, "--cutoff")
         slot, target_date = "morning", now.date().isoformat()
         if args.hold:
             withdraw_card(bridge, slot, target_date, hold=True)
@@ -2214,13 +2187,12 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
     plan = load_optional_plan(args)
     receipts = (status_data or {}).get("activity_receipts", [])
     delivered = {r["delivery_key"] for r in receipts if r["for_date"] == target_date}
-    legacy_before = ((status_data or {}).get("activity_legacy_before") or {}).get(target_date)
 
     def key_for_id(activity_id):
         return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
     try:
-        facts = activity(garmin, tz, now, delivered, latest=not per_activity, legacy_before=legacy_before,
+        facts = activity(garmin, tz, now, delivered, latest=not per_activity,
                          key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id,
                          await_new=per_activity)
     except Outcome as outcome:
@@ -2568,8 +2540,6 @@ def wake_receipt(receipt):
 
 def wake_status_fields(status):
     """Return only the Bridge's registration and most recent HTTP delivery evidence."""
-    if "webhook_configured" not in status and "webhook_delivery" not in status:
-        return {}  # Keep the legacy watch-status shape; missing fields are unknown.
     configured = status.get("webhook_configured")
     if configured is not None and type(configured) is not bool:
         raise Outcome(EXIT_NETWORK, "error", "invalid webhook registration status from Wrist Bridge")
@@ -2755,7 +2725,6 @@ def _build_slot_args(base_args, command, *, tz_name, post, plan=None, wake=None,
         full=False,
         hold=False,
         withdraw=False,
-        cutoff="11:00",
         host_jobs=host_jobs,
         coach_detail=None,
         state=None,
@@ -3058,6 +3027,10 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
     trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
+    if trigger_tier is None:
+        # Every job `setup` prints passes --trigger; a run with neither it nor a saved setup is not one.
+        raise Outcome(EXIT_CONFIG, "error",
+                      "no trigger tier: run `brief.py setup` and make the host jobs match its required_triggers")
 
     wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
         "activity" if reason == "activity_completed" else None)
@@ -3142,21 +3115,20 @@ def run_teardown(args, bridge_factory=None):
                       "no saved setup on this machine: to keep some services, run setup again with them "
                       "and make the host jobs match its required_triggers; teardown --all stops everything")
     plan = services.teardown_selection(saved, remove_services=args.service, remove_all=args.all)
-    triggers = [] if saved is None else None
+    triggers = []
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"])
             write_private(path, updated)
-            if updated.get("trigger_tier"):
-                # Kept jobs need the shorter --services list; a host without services.json
-                # learns about the stopped service only from its job commands.
-                sched = updated.get("schedule") or {}
-                triggers = services.build_trigger_plan(
-                    updated["channel"], updated["services"], updated["trigger_tier"],
-                    wake=sched.get("wake", services.DEFAULT_WAKE),
-                    evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
-                    timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
-                    lead_min=sched.get("lead_min"), plan=updated.get("plan_path"))
+            # Kept jobs need the shorter --services list; a host without services.json
+            # learns about the stopped service only from its job commands.
+            sched = updated.get("schedule") or {}
+            triggers = services.build_trigger_plan(
+                updated["channel"], updated["services"], updated["trigger_tier"],
+                wake=sched.get("wake", services.DEFAULT_WAKE),
+                evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
+                timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
+                lead_min=sched.get("lead_min"), plan=updated.get("plan_path"))
         else:
             if path.exists():
                 path.unlink()
@@ -3250,8 +3222,6 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             return run_journal(args)
         except (journal.JournalError, OSError, UnicodeError) as err:
             raise Outcome(EXIT_CONFIG, "invalid_journal", str(err)) from None
-    if args.command == "fallback":
-        raise Outcome(EXIT_DONE, "not_needed", "phone_fallback_disabled")
     tz = timezone(args)
     now = parse_now(args.now, tz)
     if args.command == "check":
@@ -3384,7 +3354,6 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
     state = read_json(marker) or {}
     if args.command == "morning":
         plan = load_optional_plan(args)
-        parse_hhmm(args.cutoff, "--cutoff")
         facts = morning(garmin, tz, now, state, args.force, withhold=False)
         facts["planned_sessions"] = coach.find_today_sessions(plan, facts["date"])
         # Same wait as the watch card: a usual wearer gets no brief without last night's sleep.
@@ -3420,8 +3389,7 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None):
         if (outcome.report and opener is None and bridge_factory is None and garmin_factory is None
                 and uses_bridge(args)):
             report_failure(args, outcome.report)
-        if args.command != "fallback" or not args.text:
-            print(json.dumps({"status": outcome.status, "reason": outcome.reason, **outcome.details}, ensure_ascii=False))
+        print(json.dumps({"status": outcome.status, "reason": outcome.reason, **outcome.details}, ensure_ascii=False))
         return outcome.code
     print(render_text(facts) if getattr(args, "text", False) else json.dumps(facts, ensure_ascii=False, indent=2))
     return EXIT_OK

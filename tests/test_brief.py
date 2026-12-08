@@ -1429,10 +1429,6 @@ class BridgeHttpTest(unittest.TestCase):
             self.assertEqual((code, out["bridge"]["slot"], out["bridge"]["ver"]), (brief.EXIT_OK, "day", 4))
             assert_card_valid(self, "day", store["cards"]["day"])
 
-            # Legacy checks must leave the unread bedtime card unchanged.
-            code, out = run_cli("fallback", "--slot", "bedtime", "--lang", "zht")
-            self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "not_needed"))
-            self.assertIsNone(store["cards"]["bedtime"]["fallback_sent_at"])
         finally:
             server.shutdown()
             server.server_close()
@@ -1509,26 +1505,6 @@ class BridgeHttpTest(unittest.TestCase):
         text = out.getvalue()
         return code, (json.loads(text) if text.strip().startswith("{") else text)
 
-    def test_legacy_fallback_is_silent_and_never_contacts_providers(self):
-        def forbidden(*args, **kwargs):
-            self.fail("legacy fallback must never contact Garmin or Bridge")
-
-        for slot in ("morning", "bedtime"):
-            for flags in ([], ["--lang", "zh-TW", "--dry-run", "--all-states"],
-                          ["--lang", "zht", "--ack-ver", "12", "--min-shown-min", "0"],
-                          ["--text", "--lang", "en"]):
-                with self.subTest(slot=slot, flags=flags):
-                    output = io.StringIO()
-                    with contextlib.redirect_stdout(output):
-                        code = brief.main(["fallback", "--slot", slot, "--tz", TZ, *flags],
-                                          garmin_factory=forbidden, bridge_factory=forbidden)
-                    self.assertEqual(code, brief.EXIT_DONE)
-                    if "--text" in flags:
-                        self.assertEqual(output.getvalue(), "")
-                    else:
-                        self.assertEqual(json.loads(output.getvalue()),
-                                         {"status": "not_needed", "reason": "phone_fallback_disabled"})
-
     def test_auto_watch_lang_zht_zhs_fallback_and_overrides(self):
         # 1. Bridge reports watch_lang="zht" -> morning, bedtime, check, activity all emit Traditional Chinese
         os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
@@ -1581,7 +1557,8 @@ class BridgeHttpTest(unittest.TestCase):
 
     def test_watch_status_reads_only_version_and_sync_without_garmin(self):
         calls = []
-        payload = {"paired": True, "app_version": None, "last_sync_at": None, "cards": {"day": "private"}}
+        payload = {"paired": True, "app_version": None, "last_sync_at": None, "cards": {"day": "private"},
+                   "webhook_configured": False, "webhook_delivery": None}
 
         def read_status(request, timeout):
             calls.append((request.get_method(), request.full_url))
@@ -1596,6 +1573,7 @@ class BridgeHttpTest(unittest.TestCase):
         self.assertEqual(brief.run(args, bridge_factory=lambda: bridge), {
             "kind": "watch_status", "paired": True, "app_version": "1.1.2",
             "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
+            "webhook_configured": False, "webhook_delivery_supported": True, "webhook_delivery": None,
         })
         self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 2)
 

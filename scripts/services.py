@@ -40,11 +40,6 @@ def _format_hhmm(total_minutes):
 
 def add_commands(parser):
     sub = parser.add_subparsers(dest="operation", required=True)
-    select = sub.add_parser("select", help="save the complete agreed selection without changing any host jobs")
-    select.add_argument("services", nargs="+", choices=NAMES)
-    select.add_argument("--channel", required=True, choices=CHANNELS,
-                        help="destination for recovery cards; journal always goes to private chat")
-    select.add_argument("--tz", help="user's timezone or GARMIN_BRIEF_TZ")
     status = sub.add_parser("status", help="show saved preferences and optionally compare a fresh host job listing")
     status.add_argument("--jobs", metavar="FILE", help="current host rows in JSON, or - for stdin")
 
@@ -55,11 +50,9 @@ def preference(data):
             or not isinstance(data.get("services"), list) or not data["services"]
             or any(name not in NAMES for name in data["services"])):
         raise ValueError("invalid saved service selection")
-    result = {key: data[key] for key in ("channel", "timezone", "services")}
-    if "trigger_tier" in data and data["trigger_tier"] is not None:
-        if data["trigger_tier"] not in TRIGGER_TIERS:
-            raise ValueError(f"invalid trigger_tier: {data['trigger_tier']!r}")
-        result["trigger_tier"] = data["trigger_tier"]
+    if data.get("trigger_tier") not in TRIGGER_TIERS:
+        raise ValueError(f"invalid trigger_tier: {data.get('trigger_tier')!r}; run `brief.py setup` again")
+    result = {key: data[key] for key in ("channel", "timezone", "services", "trigger_tier")}
     if "schedule" in data and data["schedule"] is not None:
         sched = data["schedule"]
         if not isinstance(sched, dict):
@@ -256,19 +249,16 @@ def service_gaps(selected, jobs):
     """Known gaps between the selection and the host jobs; None when the jobs were not listed.
 
     The watch morning card appears only after last night's sleep reaches Garmin, so a webhook-tier
-    host (or legacy selection without trigger_tier) needs an enabled webhook job and at least one
-    enabled scheduled morning run. Timer and cron tiers only require an enabled scheduled morning run;
-    none tier expects no background jobs."""
+    host needs an enabled webhook job and at least one enabled scheduled morning run. Timer and cron
+    tiers only require an enabled scheduled morning run; none tier expects no background jobs.
+    Without a saved setup there is nothing to compare: run `brief.py setup` first."""
     if jobs is None:
         return None
-    tier = (selected or {}).get("trigger_tier")
-    if tier == "none":
+    if selected is None or selected["trigger_tier"] == "none":
         return []
-    watch_morning = ((selected is not None and selected["channel"] == "watch" and "morning" in selected["services"])
-                     or any(job["service"] == "morning" and job["channel"] == "watch" for job in jobs))
-    if not watch_morning:
+    if selected["channel"] != "watch" or "morning" not in selected["services"]:
         return []
-    required = ("schedule",) if tier in ("timer", "cron") else ("webhook", "schedule")
+    required = ("webhook", "schedule") if selected["trigger_tier"] == "webhook" else ("schedule",)
     return [{"service": "morning", "channel": "watch", "missing": trigger} for trigger in required
             if not any(job["service"] == "morning" and job["channel"] == "watch"
                        and job["trigger"] == trigger and job["enabled"] for job in jobs)]
@@ -299,18 +289,7 @@ def next_host_morning_run(jobs, now_ts, until):
 
 
 def run(args, path, write_private, timezone):
-    """Selecting is atomic. Reading never schedules, pairs, posts, or verifies a host run."""
-    if args.operation == "select":
-        try:
-            saved = load_preference(path)
-        except ValueError:
-            saved = None
-        selected = {"channel": args.channel, "timezone": str(timezone(args)),
-                    "services": list(dict.fromkeys(args.services))}
-        # Keep what `setup` saved about the host and schedule; select only changes the services.
-        selected |= {key: saved[key] for key in ("trigger_tier", "schedule", "plan_path") if saved and key in saved}
-        write_private(path, selected)
-        return {"kind": "service_selection", "selection": selected}
+    """Reading never schedules, pairs, posts, or verifies a host run."""
     try:
         selected = preference(json.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
