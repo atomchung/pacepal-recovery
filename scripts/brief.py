@@ -1756,12 +1756,12 @@ def parse_args(argv):
                            help="highest background trigger tier this host supports: webhook, timer, cron, or none")
     setup_cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
     setup_cmd.add_argument("--wake", help="usual wake time HH:MM (auto-inferred from Garmin sleep history if omitted)")
-    setup_cmd.add_argument("--buffer", type=int, default=services.DEFAULT_BUFFER_MIN,
-                           help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
-    setup_cmd.add_argument("--lead", type=int, default=services.DEFAULT_LEAD_MIN,
-                           help=f"minutes before bedtime to show reminder (default {services.DEFAULT_LEAD_MIN})")
-    setup_cmd.add_argument("--evening-at", default=services.DEFAULT_EVENING_AT,
-                           help=f"local HH:MM for daily evening run (default {services.DEFAULT_EVENING_AT})")
+    setup_cmd.add_argument("--buffer", type=int,
+                           help=f"minutes to fall asleep (default: saved setup, else {services.DEFAULT_BUFFER_MIN})")
+    setup_cmd.add_argument("--lead", type=int,
+                           help=f"minutes before bedtime to show reminder (default: saved setup, else {services.DEFAULT_LEAD_MIN})")
+    setup_cmd.add_argument("--evening-at",
+                           help=f"local HH:MM for daily evening run (default: saved setup, else {services.DEFAULT_EVENING_AT})")
     setup_cmd.add_argument("--plan", help="optional path to coach plan.json (or GARMIN_COACH_PLAN)")
     setup_cmd.add_argument("--services", nargs="+", choices=services.NAMES,
                            help="override default enabled services for the chosen channel")
@@ -2806,7 +2806,12 @@ def run_setup(args, garmin_factory=None):
             wake, wake_source = inferred, "garmin_median_14d"
         else:
             wake, wake_source = services.DEFAULT_WAKE, "default"
-    parse_hhmm(args.evening_at, "--evening-at")
+    # Re-running setup keeps saved bedtime and evening choices that this run does not name.
+    saved_sched = (saved or {}).get("schedule") or {}
+    buffer_min = args.buffer if args.buffer is not None else saved_sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
+    lead_min = args.lead if args.lead is not None else saved_sched.get("lead_min", services.DEFAULT_LEAD_MIN)
+    evening_at = (args.evening_at or saved_sched.get("evening_at") or services.DEFAULT_EVENING_AT).strip()
+    parse_hhmm(evening_at, "--evening-at")
     enabled = list(dict.fromkeys(
         args.services if args.services else (
             services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES
@@ -2821,9 +2826,9 @@ def run_setup(args, garmin_factory=None):
         "schedule": {
             "wake": wake,
             "wake_source": wake_source,
-            "buffer_min": args.buffer,
-            "lead_min": args.lead,
-            "evening_at": args.evening_at.strip(),
+            "buffer_min": buffer_min,
+            "lead_min": lead_min,
+            "evening_at": evening_at,
         },
         **({"plan_path": plan_path} if plan_path else {}),
     }
@@ -2832,7 +2837,8 @@ def run_setup(args, garmin_factory=None):
         write_private(path, config)
     except OSError:
         local_fs_ok = False
-    triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=args.evening_at.strip())
+    triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
+                                           timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min)
     return {
         "kind": "setup_plan",
         "status": "ok",
@@ -3043,6 +3049,19 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
     trigger_tier = (saved or {}).get("trigger_tier")
+
+    wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
+        "activity" if reason == "activity_completed" else None)
+    if wanted and wanted not in enabled:
+        # A shared job or webhook can outlive a stopped service; do nothing for it.
+        return {
+            "kind": "run_result",
+            "slot": args.slot,
+            **({"reason": reason} if reason else {}),
+            "status": "done",
+            "actions_taken": [{"step": wanted, "result": "disabled"}],
+            "retry_at": None,
+        }
 
     if args.slot == "morning" or reason == "morning_awaiting_sleep":
         return _run_morning_flow(

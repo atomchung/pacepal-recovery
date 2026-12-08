@@ -93,10 +93,11 @@ class RunEntrypointTest(unittest.TestCase):
         self.assertEqual(res["config"]["schedule"]["wake"], "07:15")
         self.assertEqual(res["config"]["schedule"]["wake_source"], "garmin_median_14d")
         self.assertEqual([t["trigger"] for t in res["required_triggers"]], ["schedule", "schedule", "webhook"])
+        # Commands carry channel, timezone and wake so a host that starts each run fresh needs no saved file.
         self.assertEqual([t["command"] for t in res["required_triggers"]], [
-            "python3 scripts/brief.py run morning",
-            "python3 scripts/brief.py run evening",
-            "python3 scripts/brief.py run webhook --payload -",
+            f"python3 scripts/brief.py run morning --channel watch --tz {TZ} --wake 07:15",
+            f"python3 scripts/brief.py run evening --channel watch --tz {TZ} --wake 07:15",
+            f"python3 scripts/brief.py run webhook --channel watch --tz {TZ} --wake 07:15 --payload -",
         ])
 
         # Tier 2: timer (2 jobs, dynamic_retry on morning)
@@ -196,6 +197,38 @@ class RunEntrypointTest(unittest.TestCase):
             else:
                 self.assertEqual(reported, [])
         self.assertTrue(brief.uses_bridge(brief.parse_args(["run", "morning", "--channel", "watch"])))
+
+    def test_rerunning_setup_keeps_named_bedtime_choices_and_commands_carry_them(self):
+        first = self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "06:45",
+                            "--buffer", "20", "--lead", "45", "--evening-at", "21:00"])
+        self.assertIn("--buffer 20 --lead 45", first["required_triggers"][0]["command"])
+        again = self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "07:15"])
+        self.assertEqual(again["config"]["schedule"],
+                         {"wake": "07:15", "wake_source": "explicit", "buffer_min": 20, "lead_min": 45,
+                          "evening_at": "21:00"})
+        self.assertEqual(again["required_triggers"][-1]["time_local"], "21:00")
+
+    def test_run_skips_a_stopped_service_that_a_shared_job_still_wakes(self):
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
+        self._call(["teardown", "--service", "morning"], bridge=FakeBridge())
+        res = self._call(["run", "webhook", "--reason", "morning_awaiting_sleep"])
+        self.assertEqual((res["status"], res["actions_taken"]), ("done", [{"step": "morning", "result": "disabled"}]))
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00",
+                    "--services", "morning", "bedtime"])
+        res = self._call(["run", "webhook", "--reason", "activity_completed"])
+        self.assertEqual(res["actions_taken"], [{"step": "activity", "result": "disabled"}])
+
+    def test_a_fresh_host_runs_the_chat_command_without_saved_setup(self):
+        # No services.json: the command's --channel chat keeps the run off Wrist Bridge.
+        cmd = self._call(["setup", "--channel", "chat", "--tz", TZ, "--trigger", "cron",
+                          "--wake", "07:00"])["required_triggers"][0]["command"]
+        (self.root / "services.json").unlink()
+        argv = cmd.split()[2:] + ["--now", "2026-01-10T08:00:00+08:00"]
+        self.assertFalse(brief.uses_bridge(brief.parse_args(argv)))
+        garmin = EveningGarmin(sleep_at="06:30")
+        garmin.now = "08:00"
+        res = self._call(argv, garmin=garmin)
+        self.assertEqual(res["tasks"][0]["task_kind"], "morning_chat")
 
     def test_run_evening_posts_bedtime_even_without_new_activity(self):
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00", "--lead", "60"])
