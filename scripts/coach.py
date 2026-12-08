@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -94,15 +95,98 @@ def is_printable_watch_text(text: str) -> bool:
     return all(is_printable_watch_char(ch) for ch in text)
 
 
+_HAN = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+# A number written straight before one of these units stays attached ("6小時", "10分鐘"); the watch
+# colours and wraps such a quantity as one piece.
+_CJK_UNITS = ("分鐘", "分钟", "小時", "小时", "公里", "公尺", "毫秒", "分", "秒", "天", "次", "步", "圈", "組", "组", "米")
+_HAN_BEFORE_LATIN = re.compile(rf"([{_HAN}])(?=[A-Za-z0-9<>@+])")
+_LATIN_BEFORE_HAN = re.compile(rf"([A-Za-z0-9%])(?=[{_HAN}])")
+# A number then spaces then a unit; an ordinal ("第 3 組") keeps its space.
+_NUMBER_SPACE_UNIT = re.compile(rf"(第 ?)?(\d+(?:\.\d+)?) +(?=(?:{'|'.join(_CJK_UNITS)}))")
+
+
+def cjk_spacing(text: str) -> str:
+    """Put one space between Chinese and Latin letters or digits ("睡了 6小時", "HRV 58 偏低").
+
+    A number and its Chinese unit are written together ("6 小時" becomes "6小時"), except after
+    第; full-width punctuation gets no space."""
+    text = _HAN_BEFORE_LATIN.sub(r"\1 ", text)
+
+    def after_latin(m: re.Match) -> str:
+        if m.group(1).isdigit() and text.startswith(_CJK_UNITS, m.end()):
+            number_start = m.start(1)
+            while number_start > 0 and (text[number_start - 1].isdigit() or text[number_start - 1] == "."):
+                number_start -= 1
+            if not text[:number_start].rstrip(" ").endswith("第"):
+                return m.group(1)
+        return m.group(1) + " "
+
+    text = _LATIN_BEFORE_HAN.sub(after_latin, text)
+    return _NUMBER_SPACE_UNIT.sub(lambda m: m.group(0) if m.group(1) else m.group(2), text)
+
+
 def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
-    """Collapse whitespace, strip control/non-BMP chars, and trim to max_len."""
+    """Collapse whitespace, strip control/non-BMP chars, space Chinese from Latin and digits, and
+    trim to max_len."""
     cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
-    cleaned = " ".join(cleaned.split())
+    cleaned = " ".join(cjk_spacing(cleaned).split())
     if uppercase:
         cleaned = cleaned.upper()
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[:max_len].rstrip()
+
+
+_TRAILING_BOUNDARY = " ,.;:/—–，、；："
+_NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|分鐘|分钟|小時|小时|分|秒|公里|米|次|組|组)?")
+_CJK_CLAUSE_MARKS = "，。、；："
+_CJK_CLAUSE_WINDOW = 3
+_TRAILING_LABEL = re.compile(r"[A-Za-z]+\s*$")
+
+
+def _is_ascii_word_char(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
+    """Trim watch text to max_len without slicing numbers, units or English words (#69).
+
+    A cut inside a number, time or unit backs up to the start of that token and drops an English
+    label written right before it (HRV 58, RHR +5bpm), since the label alone reads as a reading.
+    A cut inside an English word backs up to the start of that word. CJK text is cut at max_len:
+    every CJK character is a word boundary, so it only moves back to a full-width clause mark
+    within the last few characters instead of dropping content.
+    """
+    cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
+    cleaned = " ".join(cjk_spacing(cleaned).split())
+    if uppercase:
+        cleaned = cleaned.upper()
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = max_len
+    for match in _NUM_UNIT_TOKEN.finditer(cleaned):
+        if match.start() >= cut:
+            break
+        if cut < match.end():
+            cut = match.start()
+            label = _TRAILING_LABEL.search(cleaned, 0, cut)
+            if label and label.start() > 0:
+                cut = label.start()
+            break
+    if 0 < cut < len(cleaned) and _is_ascii_word_char(cleaned[cut - 1]) and _is_ascii_word_char(cleaned[cut]):
+        j = cut
+        while j > 0 and _is_ascii_word_char(cleaned[j - 1]):
+            j -= 1
+        if j > 0:
+            cut = j
+    # A full-width clause mark within the last few characters ends the line more cleanly than a
+    # stray CJK character; ASCII marks are skipped because they also appear inside times (4:30).
+    for k in range(cut - 1, max(0, cut - _CJK_CLAUSE_WINDOW) - 1, -1):
+        if cleaned[k] in _CJK_CLAUSE_MARKS and k > 0:
+            cut = k
+            break
+    result = cleaned[:cut].rstrip(_TRAILING_BOUNDARY)
+    return result or cleaned[:max_len].rstrip()
 
 
 def ascii_clean(text: Any, max_len: int, uppercase: bool = False) -> str:
@@ -190,16 +274,20 @@ def normalize_coach_activity(item: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- structured step rendering (aligned with Coach time_axis model) ----------
 
+def _zh_minutes(lang: str) -> str:
+    return "分钟" if lang == "zhs" else "分鐘"
+
+
 def _render_step_duration(step: dict[str, Any], lang: str = "en") -> str:
     is_zh = lang in ("zht", "zhs")
     if step.get("duration_min") is not None:
         val = float(step["duration_min"])
         num = f"{int(val)}" if val.is_integer() else f"{val:g}"
-        return f"{num}分" if is_zh else f"{num}min"
+        return f"{num}{_zh_minutes(lang)}" if is_zh else f"{num}min"
     if step.get("duration_sec") is not None:
         secs = int(round(float(step["duration_sec"])))
         if secs % 60 == 0 and secs >= 60:
-            return f"{secs // 60}分" if is_zh else f"{secs // 60}min"
+            return f"{secs // 60}{_zh_minutes(lang)}" if is_zh else f"{secs // 60}min"
         return f"{secs}秒" if is_zh else f"{secs}s"
     if step.get("distance_m") is not None:
         meters = int(round(float(step["distance_m"])))
@@ -218,7 +306,7 @@ def _render_step_target(target: Any, lang: str = "en") -> str:
     if kind == "pace":
         low = target.get("low_sec_per_km")
         high = target.get("high_sec_per_km")
-        at = "@" if is_zh else "@ "
+        at = ("配速 " if is_zh else "@ ")
         if low is not None and high is not None:
             if int(round(float(low))) == int(round(float(high))):
                 return f"{at}{format_pace(low)}"
@@ -227,7 +315,7 @@ def _render_step_target(target: Any, lang: str = "en") -> str:
             return f"{at}{format_pace(low)}"
     if kind == "hr_ceiling" and target.get("bpm") is not None:
         bpm = int(round(float(target["bpm"])))
-        return f"<{bpm}心率" if is_zh else f"<{bpm}bpm"
+        return f"心率 <{bpm}" if is_zh else f"<{bpm}bpm"
     return ""
 
 
@@ -239,21 +327,17 @@ def _render_work_step(step: dict[str, Any], lang: str = "en") -> str:
     lower = name.lower()
     if name and lower in ("wu", "warmup", "cd", "cooldown", "jog", "rest", "easy"):
         if is_zh:
+            zht = lang == "zht"
             zh_map = {
-                "wu": "暖",
-                "warmup": "暖",
-                "cd": "收",
-                "cooldown": "收",
+                "wu": "暖身" if zht else "热身",
+                "warmup": "暖身" if zht else "热身",
+                "cd": "收操" if zht else "放松",
+                "cooldown": "收操" if zht else "放松",
                 "jog": "慢跑",
-                "rest": "休",
-                "easy": "輕鬆" if lang == "zht" else "轻松",
+                "rest": "休息",
+                "easy": "輕鬆跑" if zht else "轻松跑",
             }
-            label = zh_map[lower]
-            if dur and not tgt:
-                return f"{dur}{label}"
-            if dur and tgt:
-                return f"{dur}{label}{tgt}"
-            return label
+            return " ".join(p for p in (zh_map[lower], dur, tgt) if p)
         label = "WU" if lower in ("wu", "warmup") else ("CD" if lower in ("cd", "cooldown") else lower)
         if dur and not tgt:
             return f"{dur} {label}"
@@ -261,9 +345,7 @@ def _render_work_step(step: dict[str, Any], lang: str = "en") -> str:
             return f"{dur} {label} {tgt}"
         return label
     if is_zh:
-        if dur and tgt:
-            return f"{dur}{tgt}"
-        return dur or tgt or name
+        return " ".join(p for p in (dur, tgt) if p) or name
     parts = [p for p in (dur, tgt) if p]
     if parts:
         return " ".join(parts)
@@ -291,7 +373,7 @@ def render_steps_watch_plan(steps: Any, lang: str = "en") -> str:
                 continue
             if len(work_parts) == 2:
                 if lang in ("zht", "zhs"):
-                    rendered.append(f"{int(reps)}x{work_parts[0]}({work_parts[1]})")
+                    rendered.append(f"{int(reps)}x{work_parts[0]}（{work_parts[1]}）")
                 else:
                     rendered.append(f"{int(reps)}x{work_parts[0]} ({work_parts[1]})")
             else:
@@ -768,37 +850,41 @@ def build_planned_activity_card(
     if primary is None:
         return None
     act = activity_facts["activity"]
-    mins = act.get("minutes")
-    load = act.get("training_load")
-    avg_hr = act.get("avg_hr")
-    planned_min = primary.get("duration_min")
+    raw_mins = act.get("minutes")
+    mins = round(raw_mins) if raw_mins is not None and round(raw_mins) > 0 else None
+    raw_load = act.get("training_load")
+    load = round(raw_load) if raw_load is not None and round(raw_load) > 0 else None
+    raw_hr = act.get("avg_hr")
+    avg_hr = round(raw_hr) if raw_hr is not None and round(raw_hr) > 0 else None
+    raw_planned_min = primary.get("duration_min")
+    planned_min = round(raw_planned_min) if raw_planned_min is not None and round(raw_planned_min) > 0 else None
 
-    title = clean_watch_text(primary.get("title"), 28)
+    title = truncate_watch_text(primary.get("title"), 28)
     sport = sport_family(_activity_type_key(act))
     if lang in ("zht", "zhs"):
         label = {"run": "跑步", "strength": "肌力" if lang == "zht" else "力量"}[sport]
         headline = label + ("已記錄" if lang == "zht" else "已记录")
         planned = "原訂" if lang == "zht" else "原订"
-        sub = f"{planned}{title}"
+        sub = f"{planned}{title}" if title else headline
         if mins is not None:
             sub = f"{mins}分／{planned}{planned_min}分" if planned_min else f"{label}{mins}分"
         parts = [f"{mins}分{label}" if mins is not None else headline]
         if avg_hr is not None:
-            parts.append(f"均心率 {round(avg_hr)}")
+            parts.append(f"均心率 {avg_hr}")
         if load is not None:
-            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(round(load)))
-        detail = "、".join(parts) + f"。{planned}：{title}。"
+            parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(load))
+        detail = "、".join(parts) + (f"。{planned}：{title}。" if title else "。")
     else:
         headline = sport.upper() + " LOGGED"
-        sub = f"Plan: {title}"
+        sub = f"Plan: {title}" if title else f"{sport.capitalize()} logged"
         if mins is not None:
             sub = f"{mins}min vs {planned_min}min plan" if planned_min else f"{mins}min logged"
         parts = [f"{mins}min {sport}" if mins is not None else f"{sport.capitalize()} logged"]
         if avg_hr is not None:
-            parts.append(f"avg HR {round(avg_hr)}")
+            parts.append(f"avg HR {avg_hr}")
         if load is not None:
-            parts.append(f"load {round(load)}")
-        detail = ", ".join(parts) + f". Planned: {title}."
+            parts.append(f"load {load}")
+        detail = ", ".join(parts) + (f". Planned: {title}." if title else ".")
 
     card = {
         "for_date": for_date,
@@ -807,7 +893,6 @@ def build_planned_activity_card(
         "headline": headline,
         "sub": clean_watch_text(sub, MAX_SUB),
         "detail": clean_watch_text(detail, MAX_DETAIL),
-        "decay": "seen",
         "show_in_min": 0,
         "expires_in_min": 180,
     }

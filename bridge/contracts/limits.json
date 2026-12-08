@@ -11,28 +11,27 @@
     "payoff": "payoff"
   },
   "tone_colors": {
-    "alert": "#FF7A6B",
+    "alert": "#8BB8E8",
     "caution": "#E8C26A",
     "calm": "#8BB8E8",
-    "easy": "#D7C29E",
+    "easy": "#E8C26A",
     "good": "#9CC28A",
     "payoff": "#F5C542",
     "neutral": "#F1E6D0"
   },
   "decays": ["seen", "window"],
   "default_decay_by_state": {
-    "rest": "window",
-    "breathe": "window",
-    "bedtime": "window",
+    "rest": "seen",
+    "breathe": "seen",
+    "bedtime": "seen",
     "easy": "seen",
     "push": "seen",
     "payoff": "seen"
   },
-  "checkin_results": ["quiet", "not_synced", "error"],
-  "sync_events": ["temporal", "activity_completed"],
+  "checkin_results": ["quiet", "not_synced", "error", "awaiting_sleep", "awaiting_activity"],
+  "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
   "notify_actions": ["ok", "snooze", "dismissed"],
-  "notify_states": ["rest", "bedtime"],
   "text_encoding": "utf-8-bmp-printable",
   "max_lengths": {
     "headline": 18,
@@ -47,7 +46,7 @@
   },
   "max_card_ttl_seconds": 64800,
   "card_ttl_rule": "expires_at_from_now",
-  "max_sync_response_bytes": 768,
+  "max_sync_response_bytes": 829,
   "pairing": {
     "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
     "code_length": 8,
@@ -61,6 +60,16 @@
   "inactive_pair_ttl_days": 30,
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
+  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep"],
+  "morning_wait": {
+    "max_wakes_per_date": 12,
+    "max_refresh_wakes_per_day": 12,
+    "refresh_wake_spacing_seconds": 300,
+    "raise_wake_spacing_seconds": 3600,
+    "fetch_after_wake_seconds": 300,
+    "max_rechecks": 4,
+    "max_until_ahead_seconds": 64800
+  },
   "rate_limits": {
     "pair_start_per_ip": { "limit": 10, "window_seconds": 600 },
     "pair_start_global": { "limit": 120, "window_seconds": 600 },

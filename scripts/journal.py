@@ -28,7 +28,7 @@ INSIGHT_MIN_EACH = 5
 INSIGHT_WINDOW_DAYS = 90
 # A question whose last this-many answers all fell on one side cannot be compared.
 NO_VARIANCE_RUN = 14
-LANGS = ("zht", "en")
+LANGS = ("zht", "zhs", "en")
 
 
 class JournalError(ValueError):
@@ -46,8 +46,10 @@ def load_library(path=None):
 
 
 def pick_lang(lang):
-    lang = (lang or "zht").strip().lower()
-    if lang in ("zhs", "zh", "zh-hans", "zh-cn"):
+    lang = (lang or "zht").strip().lower().replace("_", "-")
+    if lang in ("zhs", "zh-hans", "zh-cn"):
+        return "zhs"
+    if lang in ("zht", "zh", "zh-hant", "zh-tw", "zh-hk"):
         return "zht"
     return lang if lang in LANGS else "en"
 
@@ -328,6 +330,55 @@ def review(questions, by_date, today, days=INSIGHT_WINDOW_DAYS):
         "to": today.isoformat(),
         "days_with_answers": sum(bool(entry["answers"]) for _, entry in dated),
         "questions": out,
+    }
+
+
+def daily_signals(questions, by_date, target_date):
+    """Compact journal signals for today's brief: yesterday's unusual answers, comparable habits,
+    and optional no-variance habits (#85). Returns None when no journal answers exist."""
+    if not by_date:
+        return None
+    yesterday = (target_date - dt.timedelta(days=1)).isoformat()
+    entry = by_date.get(yesterday)
+    yesterday_unusual = []
+    if entry:
+        answered = matching_answers(entry, questions)
+        for q in questions:
+            val = answered.get(q["id"])
+            if val is None or val in q["usual"]:
+                continue
+            label = next((o["label"] for o in q["options"] if o["value"] == val), val)
+            yesterday_unusual.append({
+                "id": q["id"],
+                "value": val,
+                "label": label,
+                "period": q["period"],
+                "measures": q.get("measures", []),
+            })
+    summary = review(questions, by_date, target_date)
+    by_id = {q["id"]: q for q in questions}
+    comparable_habits = [
+        {
+            "id": item["id"],
+            "usual_days": item["usual_days"],
+            "unusual_days": item["unusual_days"],
+            "measures": by_id[item["id"]].get("measures", []),
+        }
+        for item in summary["questions"]
+        if item["comparable"]
+    ]
+    no_variance_habits = [
+        {"id": item["id"], "answered_days": item["answered_days"]}
+        for item in summary["questions"]
+        if item["no_variance"] and not item["required"]
+    ]
+    if not (yesterday_unusual or comparable_habits or no_variance_habits):
+        return None
+    return {
+        "for_date": yesterday,
+        "yesterday_unusual": yesterday_unusual,
+        "comparable_habits": comparable_habits,
+        "no_variance_habits": no_variance_habits,
     }
 
 
