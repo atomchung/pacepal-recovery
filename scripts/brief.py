@@ -2842,7 +2842,7 @@ def run_setup(args, garmin_factory=None):
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
-                                           plan=args.plan or None)
+                                           plan=plan_path)
     return {
         "kind": "setup_plan",
         "status": "ok",
@@ -3047,7 +3047,9 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     tz = _resolve_setup_tz(args, saved)
     now = parse_now(args.now, tz)
     channel = run_channel(args, saved)
-    enabled = set(args.services or (saved or {}).get("services") or (
+    # The saved selection is this machine's latest choice (teardown updates it); a job's --services
+    # and --trigger stand in for it only on a host that starts without services.json.
+    enabled = set((saved or {}).get("services") or args.services or (
         services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
     ))
     sched = (saved or {}).get("schedule") or {}
@@ -3055,7 +3057,7 @@ def run_slot(args, garmin_factory=None, bridge_factory=None):
     buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
-    trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
+    trigger_tier = (saved or {}).get("trigger_tier") or args.trigger
 
     wanted = "morning" if (args.slot == "morning" or reason == "morning_awaiting_sleep") else (
         "activity" if reason == "activity_completed" else None)
@@ -3134,12 +3136,25 @@ def run_teardown(args, bridge_factory=None):
     except ValueError:
         saved = None
     plan = services.teardown_selection(saved, remove_services=args.service, remove_all=args.all)
+    triggers = None
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"])
             write_private(path, updated)
-        elif path.exists():
-            path.unlink()
+            if updated.get("trigger_tier"):
+                # Kept jobs need the shorter --services list; a host without services.json
+                # learns about the stopped service only from its job commands.
+                sched = updated.get("schedule") or {}
+                triggers = services.build_trigger_plan(
+                    updated["channel"], updated["services"], updated["trigger_tier"],
+                    wake=sched.get("wake", services.DEFAULT_WAKE),
+                    evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
+                    timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
+                    lead_min=sched.get("lead_min"), plan=updated.get("plan_path"))
+        else:
+            if path.exists():
+                path.unlink()
+            triggers = []
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
     if not plan["webhook_still_needed"] and not args.keep_bridge_wake:
         try:
@@ -3160,6 +3175,7 @@ def run_teardown(args, bridge_factory=None):
         "webhook_still_needed": plan["webhook_still_needed"],
         "webhook_action": webhook_action,
         "host_slots_to_remove": plan["slots_to_remove"],
+        "required_triggers": triggers,
     }
 
 

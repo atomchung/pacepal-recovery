@@ -3,8 +3,9 @@ import datetime as dt
 import io
 import json
 import os
-from pathlib import Path
+import shlex
 import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -210,10 +211,20 @@ class RunEntrypointTest(unittest.TestCase):
         self.assertEqual(again["required_triggers"][-1]["time_local"], "21:00")
 
     def test_run_skips_a_stopped_service_that_a_shared_job_still_wakes(self):
-        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
-        self._call(["teardown", "--service", "morning"], bridge=FakeBridge())
-        res = self._call(["run", "webhook", "--reason", "morning_awaiting_sleep"])
-        self.assertEqual((res["status"], res["actions_taken"]), ("done", [{"step": "morning", "result": "disabled"}]))
+        jobs = self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook",
+                           "--wake", "07:00"])["required_triggers"]
+        old = next(j for j in jobs if j["id"] == "pacepal-webhook")["command"]
+        torn = self._call(["teardown", "--service", "morning"], bridge=FakeBridge())
+        disabled = ("done", [{"step": "morning", "result": "disabled"}])
+        # A job the host has not updated yet still names morning; the saved selection wins.
+        res = self._call(shlex.split(old.replace("--payload -", "--reason morning_awaiting_sleep"))[2:])
+        self.assertEqual((res["status"], res["actions_taken"]), disabled)
+        # A host without services.json relies on the updated command from teardown.
+        new = next(j for j in torn["required_triggers"] if j["id"] == "pacepal-webhook")["command"]
+        self.assertNotIn("morning", new.split("--services")[1].split("--")[0])
+        (self.root / "services.json").unlink()
+        res = self._call(shlex.split(new.replace("--payload -", "--reason morning_awaiting_sleep"))[2:])
+        self.assertEqual((res["status"], res["actions_taken"]), disabled)
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00",
                     "--services", "morning", "bedtime"])
         res = self._call(["run", "webhook", "--reason", "activity_completed"])
@@ -263,8 +274,21 @@ class RunEntrypointTest(unittest.TestCase):
                            "--services", "morning", "activity", "journal"])["required_triggers"]
         (self.root / "services.json").unlink()
         evening = next(t for t in chat if t["id"] == "pacepal-evening")
-        parsed = brief.parse_args(evening["command"].split()[2:])
-        self.assertEqual((parsed.channel, parsed.trigger, parsed.services), ("chat", "cron", ["morning", "activity", "journal"]))
+        act = {"activityId": 99002, "activityName": "Easy Run", "activityType": {"typeKey": "running"},
+               "startTimeLocal": "2026-01-10 18:30:00", "duration": 1800.0, "distance": 5000.0, "averageHR": 142}
+        garmin = EveningGarmin(sleep_at="06:30", activities=[act])
+        garmin.now = "20:00"
+        res = self._call(evening["command"].split()[2:] + ["--now", "2026-01-10T20:00:00+08:00"], garmin=garmin)
+        self.assertEqual([task["task_kind"] for task in res["tasks"]], ["activity_chat"])
+
+    def test_setup_commands_carry_the_plan_and_keep_it_on_rerun(self):
+        plan = str(self.root / "my plan.json")
+        Path(plan).write_text("{}", encoding="utf-8")
+        for argv in (["--plan", plan], []):
+            jobs = self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron",
+                               "--wake", "07:00", *argv])["required_triggers"]
+            for job in jobs:
+                self.assertEqual(brief.parse_args(shlex.split(job["command"])[2:]).plan, plan)
 
     def test_run_evening_posts_bedtime_even_without_new_activity(self):
         self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00", "--lead", "60"])
