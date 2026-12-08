@@ -25,7 +25,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
-助理用 Git 把本 repo clone 到私人工作區，依 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) 操作，之後在同一個 checkout 用 `git pull --ff-only origin main` 更新。沿用既有配對、金鑰與排程。以前從官網下載安裝包的，改用 Git 重新 clone，配對與設定會沿用。
+助理用 Git 把本 repo clone 到私人工作區，依 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) 操作，之後在同一個 checkout 用 `git pull --ff-only origin main` 更新。沿用既有配對、金鑰與排程。
 
 舊排程的 `fallback` 即使帶有 `--lang` 也會安靜略過。退出碼 11 表示無需發送，不讀寫卡片。晨卡由獨立的 `morning --post` 流程處理。助理收到 `awaiting_agent` 時依指南完稿，收到 `published` 就結束。Git 更新無法讓只執行固定指令的排程自動產生判讀。
 

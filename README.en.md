@@ -25,7 +25,7 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, morning questions in chat.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
-Use a private workspace with Python 3.9+, Git, HTTPS and secure secret storage. The assistant clones this repository with Git, follows [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md), and updates the same checkout with `git pull --ff-only origin main`. Reuse the existing pairing, credentials and schedules. If you installed from a download on the website before, clone with Git again; the pairing and settings carry over.
+Use a private workspace with Python 3.9+, Git, HTTPS and secure secret storage. The assistant clones this repository with Git, follows [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md), and updates the same checkout with `git pull --ff-only origin main`. Reuse the existing pairing, credentials and schedules.
 
 Legacy `fallback` calls accept `--lang` and skip delivery without reading or changing any card. Exit 11 means nothing to send. The independent `morning --post` flow needs an agent to finish an `awaiting_agent` result per the guide and stop on `published`. A Git update alone cannot turn a shell-only schedule into an agent.
 
