@@ -137,12 +137,26 @@ def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
     return cleaned[:max_len].rstrip()
 
 
-_BOUNDARY_CHARS = frozenset(" ,.;:/—–，。、；：")
+_TRAILING_BOUNDARY = " ,.;:/—–，、；："
 _NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|分鐘|分钟|小時|小时|分|秒|公里|米|次|組|组)?")
+_CJK_CLAUSE_MARKS = "，。、；："
+_CJK_CLAUSE_WINDOW = 3
+_TRAILING_LABEL = re.compile(r"[A-Za-z]+\s*$")
+
+
+def _is_ascii_word_char(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
 
 
 def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
-    """Trim watch text at a word or punctuation boundary without slicing numbers or units (#69)."""
+    """Trim watch text to max_len without slicing numbers, units or English words (#69).
+
+    A cut inside a number, time or unit backs up to the start of that token and drops an English
+    label written right before it (HRV 58, RHR +5bpm), since the label alone reads as a reading.
+    A cut inside an English word backs up to the start of that word. CJK text is cut at max_len:
+    every CJK character is a word boundary, so it only moves back to a full-width clause mark
+    within the last few characters instead of dropping content.
+    """
     cleaned = "".join(ch if is_printable_watch_char(ch) else " " for ch in str(text or ""))
     cleaned = " ".join(cjk_spacing(cleaned).split())
     if uppercase:
@@ -150,27 +164,28 @@ def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str
     if len(cleaned) <= max_len:
         return cleaned
     cut = max_len
-    # If cut lands inside a number/time/unit token, back up before that token.
     for match in _NUM_UNIT_TOKEN.finditer(cleaned):
-        if match.start() < cut < match.end():
-            cut = match.start()
+        if match.start() >= cut:
             break
-    # Prefer a trailing punctuation or whitespace boundary when it preserves meaningful text.
-    prefix = cleaned[:cut]
-    if cut < len(cleaned) and cleaned[cut] not in _BOUNDARY_CHARS:
-        for i in range(len(prefix) - 1, 0, -1):
-            if prefix[i] in _BOUNDARY_CHARS:
-                cut = i + 1 if prefix[i] in "，。、；：,.;:" else i
-                break
-        else:
-            # No boundary found; if cutting mid-ASCII word, back up to avoid half-words when possible.
-            if prefix and prefix[-1].isascii() and prefix[-1].isalnum() and cleaned[cut].isascii() and cleaned[cut].isalnum():
-                j = len(prefix)
-                while j > 0 and cleaned[j - 1].isascii() and cleaned[j - 1].isalnum():
-                    j -= 1
-                if j > 0:
-                    cut = j
-    result = cleaned[:cut].rstrip(" ,.;:/—–，、；：")
+        if cut < match.end():
+            cut = match.start()
+            label = _TRAILING_LABEL.search(cleaned, 0, cut)
+            if label and label.start() > 0:
+                cut = label.start()
+            break
+    if 0 < cut < len(cleaned) and _is_ascii_word_char(cleaned[cut - 1]) and _is_ascii_word_char(cleaned[cut]):
+        j = cut
+        while j > 0 and _is_ascii_word_char(cleaned[j - 1]):
+            j -= 1
+        if j > 0:
+            cut = j
+    # A full-width clause mark within the last few characters ends the line more cleanly than a
+    # stray CJK character; ASCII marks are skipped because they also appear inside times (4:30).
+    for k in range(cut - 1, max(0, cut - _CJK_CLAUSE_WINDOW) - 1, -1):
+        if cleaned[k] in _CJK_CLAUSE_MARKS and k > 0:
+            cut = k
+            break
+    result = cleaned[:cut].rstrip(_TRAILING_BOUNDARY)
     return result or cleaned[:max_len].rstrip()
 
 

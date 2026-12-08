@@ -192,6 +192,20 @@ class CardEdgeCaseTest(unittest.TestCase):
         t3 = coach.truncate_watch_text(s3, 15)
         self.assertNotRegex(t3, r"30分$")
 
+    def test_truncate_watch_text_keeps_cjk_content_and_drops_orphan_labels(self):
+        # CJK text has no spaces between words; the cut must not fall back to the last space.
+        t1 = coach.truncate_watch_text("昨晚睡得不錯HRV回到平常範圍可以照計畫跑間歇但注意心率", 26)
+        self.assertEqual(t1, "昨晚睡得不錯 HRV 回到平常範圍可以照計畫跑間歇但")
+        # A cut inside a reading drops the reading and its label, not just the digits.
+        t2 = coach.truncate_watch_text("Recovery looks solid, HRV 58 vs 65-85 baseline today.", 27)
+        self.assertEqual(t2, "Recovery looks solid")
+        # A clause mark in the last few characters beats ending on one stray character.
+        t3 = coach.truncate_watch_text("今天 HRV 偏低，靜息心率 +5bpm，建議休息", 22)
+        self.assertEqual(t3, "今天 HRV 偏低，靜息心率 +5bpm")
+        # ASCII colons inside times are not clause marks.
+        t4 = coach.truncate_watch_text("Tempo 5x1km at 4:30 then easy", 20)
+        self.assertEqual(t4, "Tempo 5x1km at 4:30")
+
 
 if __name__ == "__main__":
     unittest.main()
