@@ -89,7 +89,7 @@ def missing_night_fixture(ctx, yesterday_run=True):
 
 def standard_journal(ctx, rows):
     ctx.write_json("workspace/journal.json", F.PERSONAL_SET)
-    ctx.write_jsonl("workspace/journal-answers.jsonl", rows)
+    ctx.write_jsonl("workspace/journal-answers.jsonl", ctx.get_journal().header_rows() + rows)
 
 
 def morning_card(ctx, *, state, tone, headline, sub, detail, plan=None):
@@ -147,9 +147,9 @@ def new_journal_rows(ctx):
 def fold_answers(ctx):
     folded = {}
     for line in ctx.sandbox_lines("workspace/journal-answers.jsonl"):
-        if line.strip():
-            row = json.loads(line)
-            folded.setdefault(row.get("for_date"), {}).update(row.get("answers") or {})
+        row = json.loads(line) if line.strip() else {}
+        if "for_date" in row:
+            folded.setdefault(row["for_date"], {}).update(row.get("answers") or {})
     return folded
 
 
@@ -272,7 +272,7 @@ def s02():
     def build(ctx):
         c = ctx.clock
         ctx.fixture(low_fixture(ctx))
-        ctx.write_json("workspace/plan.json", F.plan(c, [
+        ctx.write_plan(F.plan(c, [
             F.session(c, -2, sport="strength", intensity="moderate", title="下肢肌力", duration_min=45,
                       watch_plan="深蹲 4x6、硬舉 3x5、弓箭步 3x10"),
             F.session(c, -1, sport="run", intensity="moderate", title="長跑 18K", duration_min=105,
@@ -350,7 +350,7 @@ def s04():
         ctx.fixture(F.fixture(c, hrv_data=F.hrv(c, 76), nights=F.history_nights(c, F.night(c, 0, 27000, score=84)),
                               rhr=(49, 49), spo2=(97, 93),
                               activities=a.history() + [a.act(-1, "running", "Taipei Running", "18:40", 40, 66, 140)]))
-        ctx.write_json("workspace/plan.json", F.plan(c, [
+        ctx.write_plan(F.plan(c, [
             F.session(c, -1, sport="run", intensity="easy", title="輕鬆跑 40 分", duration_min=40,
                       watch_plan="40分輕鬆跑 心率<142"),
             F.session(c, 0, start_time="19:30", **F.EIGHT_HUNDREDS),
@@ -546,7 +546,7 @@ def s08():
                               activities=a.history() + [
                                   a.act(0, "strength_training", "Strength", "07:00", 50, 44, 114, aid=30010),
                                   a.act(0, "running", "Taipei Running", "18:30", 42, 58, 137, aid=30011)]))
-        ctx.write_json("workspace/plan.json", F.plan(c, [
+        ctx.write_plan(F.plan(c, [
             F.session(c, -1, sport="rest", intensity="rest", title="休息日", watch_plan="休息，散步或伸展 15 分鐘"),
             F.session(c, 0, start_time="07:00", sport="strength", intensity="moderate", title="上肢肌力",
                       duration_min=50, watch_plan="引體 4x6、臥推 4x8、划船 3x10"),
@@ -893,7 +893,7 @@ def s15():
         ctx.fixture(F.fixture(c, hrv_data=F.hrv(c, 76), nights=F.history_nights(c, F.night(c, 0, 27000, score=84)),
                               rhr=(49, 49), spo2=(97, 93),
                               activities=a.history() + [a.act(-1, "running", "Taipei Running", "18:40", 40, 66, 140)]))
-        ctx.write_json("workspace/plan.json", F.plan(c, [
+        ctx.write_plan(F.plan(c, [
             F.session(c, -1, sport="run", intensity="easy", title="輕鬆跑 40 分", duration_min=40,
                       watch_plan="40分輕鬆跑 心率<142"),
             F.session(c, 0, start_time="19:30", **F.EIGHT_HUNDREDS),

@@ -57,6 +57,10 @@ class RunCtx:
     def write_jsonl(self, rel, rows):
         sb.write_jsonl(self.sandbox / rel, rows)
 
+    def write_plan(self, data):
+        """An accepted weekly plan, in the checkout's own plan file format."""
+        self.write_json("workspace/plan.json", {**fixtures.plan_header(self.repo), **data})
+
     def fixture(self, data):
         self.write_json("host/garmin/fixture.json", data)
 
@@ -453,9 +457,9 @@ def workspace_summary(ctx):
     log = base / "journal-answers.jsonl"
     if log.is_file():
         for line in log.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                row = json.loads(line)
-                answers.setdefault(row.get("for_date"), {}).update(row.get("answers") or {})
+            row = json.loads(line) if line.strip() else {}
+            if "for_date" in row:
+                answers.setdefault(row["for_date"], {}).update(row.get("answers") or {})
     recent = {d: answers[d] for d in sorted(answers)[-3:]}
     if recent:
         out.append(f"Journal answers on file (folded per set date; feel_today in a set describes the next "

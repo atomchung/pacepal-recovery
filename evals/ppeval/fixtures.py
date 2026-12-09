@@ -146,19 +146,29 @@ FULL_USUAL = {"symptoms": "none", "feel_today": "4", "alcohol": "none", "caffein
               "late_meal": "normal"}
 
 
-def load_journal_module(repo):
-    """Import the journal module of the checkout under test, so answer digests match it."""
+def load_checkout_module(repo, name):
+    """Import one module of the checkout under test, with its scripts/ on the path as brief.py has it."""
     scripts = pathlib.Path(repo) / "scripts"
-    path = scripts / "journal.py"
-    spec = importlib.util.spec_from_file_location(f"pp_eval_journal_{abs(hash(str(path)))}", path)
+    path = scripts / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"pp_eval_{name}_{abs(hash(str(path)))}", path)
     module = importlib.util.module_from_spec(spec)
-    # journal.py may import its sibling modules, as brief.py does with scripts/ on the path.
     sys.path.insert(0, str(scripts))
     try:
         spec.loader.exec_module(module)
     finally:
         sys.path.remove(str(scripts))
     return module
+
+
+def load_journal_module(repo):
+    """The checkout's journal module, so answer digests match it."""
+    return load_checkout_module(repo, "journal")
+
+
+def plan_header(repo):
+    """The version fields the checkout writes into a plan file (none for a checkout without versioning)."""
+    version = getattr(load_checkout_module(repo, "coach"), "PLAN_SCHEMA_VERSION", None)
+    return {} if version is None else {"schema_version": version}
 
 
 class Journal:
@@ -182,6 +192,11 @@ class Journal:
             "update": True,
             "question_digests": {qid: self.mod.question_digest(self.by_id[qid]) for qid in answers},
         }
+
+    def header_rows(self):
+        """The first line the checkout writes to a new answers log (none for a checkout without versioning)."""
+        version = getattr(self.mod, "LOG_SCHEMA_VERSION", None)
+        return [] if version is None else [{"schema_version": version}]
 
     def history(self, deltas):
         """Ordinary complete days (for_date delta, recorded the next morning)."""
