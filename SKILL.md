@@ -55,9 +55,20 @@ work needs them:
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status questions.
 - [references/cards.md](references/cards.md): the watch card tasks.
-- [references/chat.md](references/chat.md): the chat tasks and chat replies.
+- [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
 - [references/journal.md](references/journal.md): the private daily questions.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+
+## Replying in chat
+
+Every recovery reading or workout review you write in chat has this shape:
+
+1. **Line 1:** the status and today's advice. In a review, what was recorded.
+2. **Line 2:** the date of the data, then the numbers against the user's ranges.
+3. **At most two more short lines:** the reason, or a labelled estimate.
+
+Each line is one or two sentences. Add pending journal questions or more detail after these lines
+only when they help. A reported symptom replaces this shape with the one under Safety.
 
 ## Safety
 
