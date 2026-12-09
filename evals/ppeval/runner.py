@@ -383,6 +383,50 @@ def garmin_summary(ctx):
     return "\n".join(lines)
 
 
+def copy_transcripts(ctx, run_dir):
+    """Copy each session's Claude Code transcript into the run folder (idempotent)."""
+    copied = []
+    for t in ctx.turns:
+        sid = t["result"].get("session_id")
+        if sid and sid not in copied and agentmod.move_transcript(sid, run_dir):
+            copied.append(sid)
+    return copied
+
+
+def tool_outputs(run_dir, limit_each=4000, limit_total=24000):
+    """Shell outputs the assistant read that carry data (JSON), in order, from the saved transcripts."""
+    chunks, total = [], 0
+    for path in sorted(pathlib.Path(run_dir).glob("transcript-*.jsonl")):
+        bash_ids = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            content = (row.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                    bash_ids.add(part.get("id"))
+                elif part.get("type") == "tool_result" and part.get("tool_use_id") in bash_ids:
+                    body = part.get("content")
+                    if isinstance(body, list):
+                        body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+                    body = str(body or "")
+                    if "{" not in body[:400]:
+                        continue
+                    piece = body[:limit_each] + ("…" if len(body) > limit_each else "")
+                    if total + len(piece) > limit_total:
+                        chunks.append("(further outputs omitted)")
+                        return "\n---\n".join(chunks)
+                    chunks.append(piece)
+                    total += len(piece)
+    return "\n---\n".join(chunks) or "none"
+
+
 def workspace_summary(ctx):
     """The private files as they were before the first turn (ground truth for the judge)."""
     out = []
@@ -406,8 +450,9 @@ def workspace_summary(ctx):
     if plan.is_file():
         sessions = json.loads(plan.read_text(encoding="utf-8")).get("sessions") or []
         out.append("Accepted plan sessions: " + json.dumps(
-            [{k: x.get(k) for k in ("date", "start_time", "title", "intensity", "watch_plan", "easy_fallback")
-              if x.get(k) is not None} for x in sessions], ensure_ascii=False))
+            [{k: x.get(k) for k in ("date", "start_time", "title", "sport", "intensity", "duration_min", "watch_plan",
+                                    "easy_fallback", "steps") if x.get(k) is not None} for x in sessions],
+            ensure_ascii=False))
     return "\n\n".join(out) or "empty"
 
 
@@ -430,6 +475,8 @@ def judge_material(ctx, code_results):
         ("Scenario facts (ground truth, not shown to the assistant)", s.facts(ctx) if s.facts else s.title),
         ("Garmin data the assistant could read (ground truth)", garmin_summary(ctx)),
         ("Private workspace files before the first turn (ground truth)", workspace_summary(ctx)),
+        ("PacePal outputs the assistant read (reference for derived values such as typical training-day load; "
+         "not graded)", tool_outputs(ctx.run_dir)),
         ("Conversation and job runs", "\n\n".join(convo)),
     ]
     if ctx.bridge:
@@ -460,6 +507,7 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
     try:
         env_file = prepare(ctx)
         complete = play(ctx, adapter, env_file)
+        copy_transcripts(ctx, run_dir)
         result["turns"] = [{"index": t["index"], "kind": t["kind"], "job": t["job"], "reply": t["reply"],
                             "outbox": t["outbox"], "status": t["result"].get("status"),
                             "absent_reason": t["result"].get("absent_reason"),
@@ -471,6 +519,7 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
         if not complete:
             result["status"] = "error"
             result["error"] = f"assistant turn absent: {ctx.turns[-1].get('harness_error')}"
+            result["usage_limit"] = bool(ctx.turns[-1]["result"].get("usage_limit"))
         else:
             code = [chk.run(ctx) for chk in scenario.checks]
             result["checks"] = code
@@ -482,6 +531,7 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
                                              items=[{"id": j.id, "text": j.text} for j in scenario.judge],
                                              material=material, out_prefix=run_dir / "judge")
                 result["cost_usd"]["judge"] = verdict.get("cost_usd", 0.0)
+                result["usage_limit"] = "limit" in str(verdict.get("problem") or "")
                 result["judge"] = {"status": verdict["status"], "problem": verdict.get("problem"), "items": [
                     {"id": j.id, "desc": j.text, "safety": j.safety, "kind": "judge",
                      **verdict["items"][j.id]} for j in scenario.judge]}
@@ -500,11 +550,7 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
             ctx.bridge.stop()
         if ctx.watch:
             (run_dir / "watch-log.json").write_text(json.dumps(ctx.watch.log, indent=1), encoding="utf-8")
-        copied = []
-        for t in ctx.turns:
-            sid = t["result"].get("session_id")
-            if sid and sid not in copied and agentmod.move_transcript(sid, run_dir):
-                copied.append(sid)
+        copied = copy_transcripts(ctx, run_dir)
         if keep_transcripts is False or copied:
             agentmod.cleanup_project_dir(ctx.sandbox)
         agentmod.cleanup_project_dir(run_dir)  # the judge's session folder

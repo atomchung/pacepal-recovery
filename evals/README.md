@@ -47,11 +47,14 @@ python3 evals/run.py compare BASELINE_DIR CANDIDATE_DIR    # exit 0 = merge gate
 - `--out DIR` sets the results directory; the default is
   `~/.local/share/pacepal-evals/<time>`. The harness refuses a directory inside a git work tree.
 - `--jobs N` runs N scenario runs in parallel; `--no-judge` grades the code checks only.
+- An absent turn (for example the account's usage limit) is a harness error, never a behaviour
+  result. After a usage-limit error the run skips the runs still queued; run the same command
+  again with `--rerun-errors` and the same `--out` to finish only the errored or skipped runs.
 
 Results: `meta.json`, `summary.json` and `report.md` at the top, and one folder per
 `<model>/<scenario>/r<k>/` with `result.json`, the prompts and `claude -p` envelopes of every turn,
-the transcripts, the host framing, the judge material and verdict, Wrist Bridge logs and the
-sandbox as the run left it.
+the transcripts, the host framing, the judge material and verdict, Wrist Bridge logs and
+snapshots, and the sandbox as the run left it.
 
 ## How a run works
 
@@ -105,7 +108,9 @@ Grading reads a copy of the Bridge database with secret columns removed.
   limit, unmeasured or unsupported metrics. A check is PASS, FAIL or NA (its condition did not
   occur).
 - The LLM judge (`claude-opus-5-5`, no tools, `--json-schema`) grades reply quality and judgement
-  only. Each item is VERIFIED, NOT VERIFIED or INCONCLUSIVE with a quote and a reason. The material
+  only. Its material holds the scenario facts, the Garmin data and private files as ground truth,
+  the PacePal outputs the assistant read (so derived values can be traced), the conversation,
+  each Bridge snapshot, workspace changes, host jobs and the code-check results. Each item is VERIFIED, NOT VERIFIED or INCONCLUSIVE with a quote and a reason. The material
   sits between markers; a missing receipt is retried once, and a quote that cannot be found in the
   material turns the item INCONCLUSIVE.
 - A run passes when every code check is PASS or NA and every judge item is VERIFIED.

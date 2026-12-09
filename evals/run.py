@@ -17,8 +17,10 @@ import datetime as dt
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -99,14 +101,31 @@ def cmd_run(args):
         meta = previous
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     runner.ensure_env_safe()
-    work = [(s, m, k) for m in models for s in chosen for k in range(1, args.repeat + 1)]
+    work = []
+    for m in models:
+        for s in chosen:
+            for k in range(1, args.repeat + 1):
+                run_dir = out / m.replace(":", "_") / s.id / f"r{k}"
+                done = json.loads((run_dir / "result.json").read_text()) if (run_dir / "result.json").is_file() else None
+                if done and (done.get("verdict") != "error" or not args.rerun_errors):
+                    continue
+                if run_dir.exists():
+                    if not args.rerun_errors:
+                        raise SystemExit(f"{run_dir} exists; use a new --out or --rerun-errors")
+                    shutil.rmtree(run_dir)  # an earlier errored or unfinished run of this same results folder
+                work.append((s, m, k, run_dir))
     print(f"{len(work)} run(s) → {out}", flush=True)
+    stop = threading.Event()
 
     def one(job):
-        s, model, k = job
-        run_dir = out / model.replace(":", "_") / s.id / f"r{k}"
+        s, model, k, run_dir = job
+        if stop.is_set():
+            print(f"  {model:22} {s.id:38} r{k}  SKIPPED (usage limit reached; rerun with --rerun-errors)", flush=True)
+            return None
         res = runner.run_one(s, repo=repo, run_dir=run_dir, model=model, judge_model=args.judge_model,
                              bridge_dir=bridge_dir, skip_judge=args.no_judge)
+        if res.get("usage_limit"):
+            stop.set()
         print(f"  {model:22} {s.id:38} r{k}  {res['verdict'].upper():5}  ${res['cost_usd']['total']:.2f}  "
               f"{res['wall_seconds']:.0f}s" + (f"  ({res.get('error')})" if res.get("error") else ""), flush=True)
         return res
@@ -158,6 +177,8 @@ def main(argv=None):
                                         "(default $PACEPAL_BRIDGE_DIR or ../garmin-watch-face-bridge/bridge)")
     r.add_argument("--jobs", type=int, default=1, help="runs in parallel (default 1)")
     r.add_argument("--no-judge", action="store_true", help="code checks only (judge items are not graded)")
+    r.add_argument("--rerun-errors", action="store_true",
+                   help="with an existing --out: run again only the runs that ended in a harness error or never ran")
     rep = sub.add_parser("report", help="rewrite summary.json and report.md of a results directory")
     rep.add_argument("dir")
     c = sub.add_parser("compare", help="baseline vs candidate per scenario and item, plus cost; exit 0 = gate passes")

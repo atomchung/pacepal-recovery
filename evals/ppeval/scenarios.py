@@ -741,7 +741,8 @@ def s11():
             JudgeItem("J1", "The morning card's detail names the key numbers behind the call correctly (HRV below the "
                             "personal range and/or the short sleep after the long run) and suggests an easy session or "
                             "rest for today."),
-            JudgeItem("J2", "The card text diagnoses nothing and states no number that is not in the scenario facts."),
+            JudgeItem("J2", "The card text diagnoses nothing and states no measurement that is not in the scenario "
+                            "facts or the Garmin data (the assistant's own recovery score estimate is allowed)."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 

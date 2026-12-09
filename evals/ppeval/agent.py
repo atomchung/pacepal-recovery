@@ -132,8 +132,11 @@ class ClaudeAdapter:
             result["status"] = "ok"
         else:
             result["status"] = "absent"
-            result["absent_reason"] = (env.get("subtype") or "no envelope") + (
+            api = (f"; api_error={env.get('api_error_status')} {env.get('api_error')}"
+                   if env.get("api_error_status") or env.get("api_error") else "")
+            result["absent_reason"] = (env.get("subtype") or "no envelope") + api + (
                 f"; errors={env.get('errors')}" if env.get("errors") else "") + (f"; exit={code}" if code else "")
+            result["usage_limit"] = env.get("api_error_status") == 429 or "limit" in str(env.get("api_error") or "")
         return result
 
 
