@@ -44,6 +44,12 @@
     "checkin_reason": 120,
     "app_version": 32
   },
+  "recovery_data": {
+    "score": [0, 100],
+    "hrv_ms": [1, 300],
+    "rhr_bpm": [20, 250],
+    "sleep_min": [0, 1440]
+  },
   "max_card_ttl_seconds": 64800,
   "card_ttl_rule": "expires_at_from_now",
   "max_sync_response_bytes": 829,
