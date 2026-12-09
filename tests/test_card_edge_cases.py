@@ -238,9 +238,20 @@ class FaceLineTest(unittest.TestCase):
         # English keeps the wire limits.
         self.assertIsNone(coach.face_line_error("--sub", "Recharged, go for quality", brief.MAX_SUB))
 
-    def test_default_lines_fit_and_carry_a_conclusion(self):
-        _, bridge = self.post()
+    def test_agent_lines_fit_and_carry_a_conclusion(self):
+        _, bridge = self.post("--headline", "今天輕鬆練", "--sub", "23:00 前睡")
         card = bridge.cards["morning"]
-        self.assertEqual(card["headline"], "今天輕鬆練")
+        self.assertEqual((card["headline"], card["sub"]), ("今天輕鬆練", "23:00 前睡"))
+        self.assertLessEqual(len(card["headline"]), coach.FACE_HEADLINE_CHINESE)
         self.assertLessEqual(len(card["sub"]), coach.FACE_SUB_CHINESE)
         self.assertNotIn(card["headline"].upper(), coach.EMPTY_HEADLINES)
+
+    def test_a_morning_post_without_its_face_lines_is_refused(self):
+        for extra, message in (((), "needs the face's second line"),
+                               (("--headline", "今天輕鬆練"), "needs the face's second line"),
+                               (("--sub", "23:00 前睡"), "needs the face headline")):
+            with self.subTest(extra=extra):
+                with self.assertRaises(brief.Outcome) as err:
+                    self.post(*extra)
+                self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+                self.assertIn(message, err.exception.reason)

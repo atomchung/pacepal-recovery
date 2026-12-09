@@ -697,7 +697,7 @@ class CloudAndMetricsTest(unittest.TestCase):
     def test_post_not_synced_checkin_does_not_block_retry_and_no_sent_json(self):
         bridge = FakeBridge(checkins={"morning": {"for_date": "2026-01-10", "result": "not_synced"}})
         garmin = FullFakeGarmin()
-        code, out = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-01-10T09:00", garmin=garmin, bridge=bridge)
+        code, out = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--tz", TZ, "--now", "2026-01-10T09:00", garmin=garmin, bridge=bridge)
         self.assertEqual(code, brief.EXIT_OK)
         self.assertGreater(garmin.requests, 0)
         self.assertEqual(len(bridge.put_calls), 1)
@@ -712,7 +712,8 @@ class CloudAndMetricsTest(unittest.TestCase):
 
     def test_morning_post_ready_from_sleep_when_hrv_missing(self):
         bridge = FakeBridge()
-        code, out = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-01-10T09:00",
+        code, out = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min",
+                              "--headline", "WALK TODAY", "--tz", TZ, "--now", "2026-01-10T09:00",
                               garmin=FullFakeGarmin(hrv={"hrvSummary": None}), bridge=bridge)
         self.assertEqual((code, out["status"]), (brief.EXIT_OK, "ready"))
         self.assertEqual((out["hrv"]["last_night"], out["hrv"]["status"], out["data_arrived"]), (None, None, None))
@@ -727,7 +728,7 @@ class CloudAndMetricsTest(unittest.TestCase):
     def test_partial_readings_never_publish_while_a_usual_wearers_sleep_is_missing(self):
         missing = FullFakeGarmin(hrv={"hrvSummary": None}, nights=NIGHTS_BEFORE_SYNC)
         bridge = FakeBridge()
-        for time, extra in (("08:00", ()), ("11:05", ("--coach-detail", "Keep your planned walk short."))):
+        for time, extra in (("08:00", ()), ("11:05", ("--coach-detail", "Keep your planned walk short.", "--sub", "Walk 20min", "--headline", "WALK TODAY"))):
             code, out = self.call("morning", "--post", *extra, "--tz", TZ, "--now", f"2026-01-10T{time}",
                                   garmin=missing, bridge=bridge)
             self.assertEqual((code, out["status"]), (brief.EXIT_LATER, "awaiting_sleep"))
@@ -746,7 +747,7 @@ class CloudAndMetricsTest(unittest.TestCase):
             with self.subTest(garmin=name):
                 bridge = FakeBridge(cards={"morning": self.morning_card_today()})
                 code, out = self.call("morning", "--post", "--force", "--coach-detail", "Knee is tight; rest today.",
-                                      "--state", "rest", "--tz", TZ, "--now", "2026-01-10T18:30",
+                                      "--sub", "Rest today", "--headline", "REST TODAY", "--state", "rest", "--tz", TZ, "--now", "2026-01-10T18:30",
                                       garmin=garmin, bridge=bridge)
                 self.assertEqual(code, brief.EXIT_OK)
                 self.assertEqual(out["bridge"]["action"], "set_card")
@@ -762,6 +763,7 @@ class CloudAndMetricsTest(unittest.TestCase):
                 with self.subTest(garmin=name, force=force):
                     bridge = FakeBridge()
                     code, out = self.call("morning", "--post", *force, "--coach-detail", "Walk today.",
+                                          "--sub", "Walk 20min", "--headline", "WALK TODAY",
                                           "--tz", TZ, "--now", "2026-01-10T18:30", garmin=garmin, bridge=bridge)
                     self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "sleep_missing"))
                     self.assertEqual([c["result"] for c in bridge.checkin_calls], ["quiet"])
@@ -912,12 +914,12 @@ class CloudAndMetricsTest(unittest.TestCase):
     def test_morning_post_maps_dynamic_state_tone_and_overrides(self):
         cases = [
             (["--recovery-score", "82", "--suggest", "Easy run", "40"], "push", "good", "RECOVERY 82/100", "Easy run 40min"),
-            (["--recovery-score", "82", "--target-load", "120", "180"], "push", "good", "RECOVERY 82/100", "Keep today easy."),
+            (["--recovery-score", "82", "--target-load", "120", "180", "--sub", "Easy 30min"], "push", "good", "RECOVERY 82/100", "Easy 30min"),
             (["--recovery-score", "40", "--suggest", "散步", "20-30", "--lang", "zht"], "easy", "easy", "恢復 40/100", "散步 20-30分鐘"),
-            (["--recovery-score", "54"], "easy", "easy", "RECOVERY 54/100", "Keep today easy."),
-            (["--recovery-score", "28"], "rest", "alert", "RECOVERY 28/100", "Keep today easy."),
+            (["--recovery-score", "54", "--sub", "Easy 30min"], "easy", "easy", "RECOVERY 54/100", "Easy 30min"),
+            (["--recovery-score", "28", "--sub", "Rest today"], "rest", "alert", "RECOVERY 28/100", "Rest today"),
             (["--recovery-score", "80", "--state", "easy", "--headline", "legs sore", "--sub", "Take it light"], "easy", "easy", "LEGS SORE", "Take it light"),
-            (["--state", "rest", "--lang", "zht"], "rest", "alert", "今天先休息", "Keep today easy."),
+            (["--state", "rest", "--lang", "zht", "--headline", "今天先休息", "--sub", "散步 20分鐘"], "rest", "alert", "今天先休息", "散步 20分鐘"),
         ]
         for extra, exp_state, exp_tone, exp_head, exp_sub in cases:
             with self.subTest(extra=extra):
@@ -933,7 +935,7 @@ class CloudAndMetricsTest(unittest.TestCase):
     def test_morning_post_sends_the_recovery_data_numbers(self):
         bridge = FakeBridge()
         code, _ = self.call("morning", "--post", "--coach-detail", "HRV 70 ms, sleep 6h. Keep today easy.",
-                            "--recovery-score", "54", "--tz", TZ, "--now", "2026-01-10T09:00",
+                            "--recovery-score", "54", "--sub", "Easy 30min", "--tz", TZ, "--now", "2026-01-10T09:00",
                             garmin=FullFakeGarmin(), bridge=bridge)
         self.assertEqual(code, brief.EXIT_OK)
         slot, card = bridge.put_calls[0]
@@ -941,7 +943,8 @@ class CloudAndMetricsTest(unittest.TestCase):
         assert_card_valid(self, slot, card)
         # Without a score or a reading, only the numbers the evidence has are sent.
         bridge = FakeBridge()
-        self.call("morning", "--post", "--coach-detail", "Keep today easy.", "--tz", TZ,
+        self.call("morning", "--post", "--coach-detail", "Keep today easy.", "--sub", "Easy 30min",
+                  "--headline", "KEEP IT EASY", "--tz", TZ,
                   "--now", "2026-01-10T09:00", garmin=FullFakeGarmin(hrv={}), bridge=bridge)
         self.assertEqual(bridge.put_calls[0][1]["recovery_data"], {"rhr_bpm": 50, "sleep_min": 360})
 
@@ -1226,11 +1229,12 @@ class CloudAndMetricsTest(unittest.TestCase):
     def test_final_today_uses_the_agent_sentence(self):
         bridge = FakeBridge()
         code, out = self.call("morning", "--post", "--coach-detail", "Take a short walk today.",
-                              "--tz", TZ, "--now", "2026-01-10T09:00",
+                              "--sub", "Walk 20min", "--headline", "KEEP IT EASY", "--tz", TZ, "--now", "2026-01-10T09:00",
                               garmin=FullFakeGarmin(), bridge=bridge)
         self.assertEqual(code, brief.EXIT_OK)
         card = out["bridge"]["card"]
-        self.assertEqual((card["headline"], card["detail"]), ("KEEP IT EASY", "Take a short walk today."))
+        self.assertEqual((card["headline"], card["sub"], card["detail"]),
+                         ("KEEP IT EASY", "Walk 20min", "Take a short walk today."))
         self.assertNotIn("notify", card)
         assert_card_valid(self, "morning", card)
 
@@ -1430,10 +1434,10 @@ class BridgeHttpTest(unittest.TestCase):
             assert_card_valid(self, "day", store["cards"]["day"])
 
             # 2. morning --post -> posts the final Today card; second call exits 11
-            code, out = run_cli("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00")
+            code, out = run_cli("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--tz", TZ, "--now", "2026-12-01T09:00")
             self.assertEqual((code, out["bridge"]["state"], out["bridge"]["ver"]), (brief.EXIT_OK, "easy", 2))
             assert_card_valid(self, "morning", store["cards"]["morning"])
-            code, out = run_cli("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:15")
+            code, out = run_cli("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--tz", TZ, "--now", "2026-12-01T09:15")
             self.assertEqual((code, out["status"]), (brief.EXIT_DONE, "already_sent"))
 
             # 3. bedtime --post in the morning -> posts scheduled bedtime card; second call exits 11
@@ -1534,9 +1538,9 @@ class BridgeHttpTest(unittest.TestCase):
         self.assertEqual((code, out["card_lang"], b_zht.cards["day"]["headline"]), (brief.EXIT_OK, "zht", "連線成功"))
         assert_card_valid(self, "day", b_zht.cards["day"])
 
-        code_m, out_m = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zht)
+        code_m, out_m = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "散步 20分鐘", "--headline", "今天輕鬆練", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zht)
         self.assertEqual((code_m, out_m["bridge"]["card_lang"]), (brief.EXIT_OK, "zht"))
-        self.assertEqual(b_zht.cards["morning"]["headline"], "今天輕鬆練")
+        self.assertEqual((b_zht.cards["morning"]["headline"], b_zht.cards["morning"]["sub"]), ("今天輕鬆練", "散步 20分鐘"))
         assert_card_valid(self, "morning", b_zht.cards["morning"])
 
         code_b, out_b = self.call("bedtime", "--post", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zht)
@@ -1553,7 +1557,7 @@ class BridgeHttpTest(unittest.TestCase):
         # 2. Bridge reports watch_lang="zhs" -> Simplified Chinese
         b_zhs = FakeBridge()
         b_zhs.watch_lang = "zhs"
-        code_s, out_s = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zhs)
+        code_s, out_s = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "散步 20分钟", "--headline", "今天轻松练", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zhs)
         self.assertEqual((code_s, out_s["bridge"]["card_lang"]), (brief.EXIT_OK, "zhs"))
         self.assertEqual(b_zhs.cards["morning"]["headline"], "今天轻松练")
         assert_card_valid(self, "morning", b_zhs.cards["morning"])
@@ -1562,17 +1566,17 @@ class BridgeHttpTest(unittest.TestCase):
         for wl in ("other", None, "eng"):
             b_fb = FakeBridge()
             b_fb.watch_lang = wl
-            code_f, out_f = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_fb)
+            code_f, out_f = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min", "--headline", "KEEP IT EASY", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_fb)
             self.assertEqual((code_f, out_f["bridge"]["card_lang"]), (brief.EXIT_OK, "en"))
             self.assertEqual(b_fb.cards["morning"]["headline"], "KEEP IT EASY")
 
         # 4. Explicit --lang overrides watch_lang; invalid --lang fails with EXIT_CONFIG
         b_ovr = FakeBridge()
         b_ovr.watch_lang = "eng"
-        code_o, out_o = self.call("morning", "--post", "--coach-detail", "Walk today.", "--lang", "zh-TW", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_ovr)
+        code_o, out_o = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "散步 20分鐘", "--headline", "今天輕鬆練", "--lang", "zh-TW", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_ovr)
         self.assertEqual((code_o, out_o["bridge"]["card_lang"], b_ovr.cards["morning"]["headline"]), (brief.EXIT_OK, "zht", "今天輕鬆練"))
 
-        code_bad, _ = self.call("morning", "--post", "--coach-detail", "Walk today.", "--lang", "klingon", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=FakeBridge())
+        code_bad, _ = self.call("morning", "--post", "--coach-detail", "Walk today.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--lang", "klingon", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=FakeBridge())
         self.assertEqual(code_bad, brief.EXIT_CONFIG)
 
     def test_watch_status_reads_only_version_and_sync_without_garmin(self):

@@ -17,6 +17,7 @@ brief = fixtures.brief
 TZ = fixtures.TZ
 DAY = dt.date(2026, 1, 10)
 ADVICE = "Sleep 6h, 1h short. Keep today easy, 30min."
+ADVICE_FLAGS = ("--coach-detail", ADVICE, "--sub", "Easy 30min", "--headline", "KEEP IT EASY")
 CAUSE_WORDS = ("not synced", "didn't sync", "未同步", "沒同步", "没同步", "沒有同步")
 LAGS = (20, 30, 40, 50, 60, 90, 120)  # p50 50, p75 75, p90 102 minutes after sleep end
 WAIT_LIMITS = fixtures.load_limits()["morning_wait"]
@@ -206,7 +207,7 @@ class MorningWaitTest(unittest.TestCase):
         code, out = self.run_brief(bridge, garmin, clock)
         if out.get("status") != "awaiting_agent":
             return code, out
-        return self.run_brief(bridge, garmin, clock, "--coach-detail", ADVICE)
+        return self.run_brief(bridge, garmin, clock, *ADVICE_FLAGS)
 
     # --- the four cases of a morning run ------------------------------------------------
 
@@ -216,7 +217,7 @@ class MorningWaitTest(unittest.TestCase):
         self.assertEqual((code, out["status"], out["overnight_upload_pending"]), (0, "awaiting_agent", False))
         self.assertEqual((out["resting_hr"]["today"], out["body_battery"]["now"]), (50, 30))
         self.assertNotIn("sleep_pending", out)
-        code, out = self.run_brief(bridge, garmin, "07:20", "--coach-detail", ADVICE)
+        code, out = self.run_brief(bridge, garmin, "07:20", *ADVICE_FLAGS)
         card = out["bridge"]["card"]
         self.assertEqual((code, out["bridge"]["action"], card["detail"]), (0, "set_card", ADVICE))
         fixtures.assert_card_valid(self, "morning", card)
@@ -239,7 +240,7 @@ class MorningWaitTest(unittest.TestCase):
         self.assertEqual({name for name, _ in garmin.calls}, {"sleep", "hrv"})
 
         # A final post with the agent's sentence cannot publish either.
-        code, out = self.run_brief(bridge, garmin, "07:50", "--coach-detail", ADVICE)
+        code, out = self.run_brief(bridge, garmin, "07:50", *ADVICE_FLAGS)
         self.assertEqual((code, out["status"], bridge.put_calls), (brief.EXIT_LATER, "awaiting_sleep", []))
         self.assertEqual(len(bridge.checkin_bodies), 2)
 
@@ -317,7 +318,7 @@ class MorningWaitTest(unittest.TestCase):
 
     def test_sleep_that_arrives_after_the_cutoff_gives_no_morning_card(self):
         bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="17:56")
-        code, out = self.run_brief(bridge, garmin, "17:58", "--coach-detail", ADVICE)
+        code, out = self.run_brief(bridge, garmin, "17:58", *ADVICE_FLAGS)
         self.assertEqual((code, out["status"], bridge.put_calls), (brief.EXIT_DONE, "sleep_missing", []))
         self.assertEqual(bridge.checkin_bodies[-1]["reason"], "sleep_missing")
         # The workflow's bedtime step then sizes tonight from today's sleep.
@@ -335,7 +336,7 @@ class MorningWaitTest(unittest.TestCase):
                 self.assertEqual((code, out["status"], out["overnight_upload_pending"]), (0, "awaiting_agent", True))
                 self.assertEqual((out["resting_hr"]["today"], out["body_battery"]),
                                  (None, {"now": None, "charged_today": None}))
-                code, out = self.run_brief(bridge, garmin, clock, "--coach-detail", ADVICE)
+                code, out = self.run_brief(bridge, garmin, clock, *ADVICE_FLAGS)
                 self.assertEqual((code, out["bridge"]["action"]), (0, "set_card"))
                 self.assertEqual((bridge.checkin_bodies, garmin.lag_reads()), ([], []))
 
@@ -349,7 +350,7 @@ class MorningWaitTest(unittest.TestCase):
         self.assertEqual(out["body_battery"], {"now": None, "charged_today": None})
         self.assertFalse(out["coverage"]["resting_hr"])
         self.assertNotIn("summary", {name for name, _ in garmin.calls})  # Body Battery is not read
-        code, out = self.run_brief(bridge, garmin, "07:20", "--coach-detail", ADVICE)
+        code, out = self.run_brief(bridge, garmin, "07:20", *ADVICE_FLAGS)
         self.assertEqual((code, out["bridge"]["card"]["detail"]), (0, ADVICE))
         self.assertEqual((bridge.checkin_bodies, garmin.lag_reads()), ([], []))
 
@@ -695,8 +696,8 @@ class MorningWaitTest(unittest.TestCase):
         self.run_brief(bridge, garmin, "07:20")
         stale = bridge.status()
         bridge.status = lambda: stale  # Both runs read the Bridge before either publishes.
-        first = self.run_brief(bridge, garmin, "08:40", "--coach-detail", ADVICE)
-        second = self.run_brief(bridge, garmin, "08:40", "--coach-detail", ADVICE)
+        first = self.run_brief(bridge, garmin, "08:40", *ADVICE_FLAGS)
+        second = self.run_brief(bridge, garmin, "08:40", *ADVICE_FLAGS)
         self.assertEqual((first[0], second[0], second[1]["status"]), (0, brief.EXIT_DONE, "superseded"))
         self.assertEqual(len(bridge.put_calls), 1)
 

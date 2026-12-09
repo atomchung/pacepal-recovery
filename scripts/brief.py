@@ -2141,8 +2141,8 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation: at most 41 characters with Chinese, 80 otherwise (one watch page)")
     sub.choices["morning"].add_argument("--state", choices=("push", "easy", "rest"),
                                         help="watch card pose and tone override (defaults from --recovery-score when provided)")
-    sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
-    sub.choices["morning"].add_argument("--sub", help="optional watch card subtitle override, up to 26 printable BMP characters")
+    sub.choices["morning"].add_argument("--headline", help="watch face headline: today's conclusion, up to 18 characters (9 with Chinese); required unless --recovery-score or --refresh")
+    sub.choices["morning"].add_argument("--sub", help="watch face second line, up to 26 characters (12 with Chinese); --sub or --suggest is required with --coach-detail")
     sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
     sub.choices["morning"].add_argument("--suggest", nargs=2, metavar=("ACTIVITY", "MINUTES"),
                                         help="today's suggested activity and minutes (N or LOW-HIGH), "
@@ -3470,7 +3470,7 @@ def _run_refresh_step(args, tz, now, channel, plan_path, garmin_factory, bridge_
         "command": "python3 scripts/brief.py morning --refresh",
         "evidence": facts,
         "submit_hint": ("python3 scripts/brief.py morning --refresh --post --coach-detail <TEXT> "
-                        "[--state push|easy|rest] [--suggest ACTIVITY MINUTES]"),
+                        "(--sub <TEXT> | --suggest ACTIVITY MINUTES) [--headline <TEXT>] [--state push|easy|rest]"),
     }
     return {"step": "morning_refresh", "result": "awaiting_agent"}, task
 
@@ -3538,7 +3538,7 @@ def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, tr
             "evidence": facts,
             "submit_hint": (
                 "python3 scripts/brief.py morning --post --coach-detail <TEXT> "
-                "[--recovery-score N] [--suggest ACTIVITY MINUTES]"
+                "(--headline <TEXT> | --recovery-score N) (--sub <TEXT> | --suggest ACTIVITY MINUTES)"
             ),
         }
         return {
@@ -3976,6 +3976,15 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                     raise Outcome(EXIT_CONFIG, "error", over)
         if args.coach_detail is not None and (not args.post or args.hold or args.preview or args.text):
             raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires a final morning --post")
+        # The agent writes both face lines itself; the script never fills them from the detail.
+        if args.coach_detail is not None and args.sub is None and args.suggest is None:
+            raise Outcome(EXIT_CONFIG, "error",
+                          "morning --post needs the face's second line: --sub TEXT or --suggest ACTIVITY MINUTES")
+        if (args.coach_detail is not None and not args.refresh and args.headline is None
+                and args.recovery_score is None):
+            raise Outcome(EXIT_CONFIG, "error",
+                          "morning --post needs the face headline: --headline TEXT (today's conclusion) "
+                          "or --recovery-score N")
         if args.coach_plan is not None and not args.coach_detail:
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires --coach-detail")
     if args.command == "activity" and args.coach_plan is not None:

@@ -504,7 +504,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
             # 1. With --plan -> card carries 'plan' and today_plan is attached
             fb1 = FakeBridge()
             code1, out1 = self._run_cli(
-                ["morning", "--post", "--coach-detail", "Run easy today.", "--coach-plan", "35m easy", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
+                ["morning", "--post", "--coach-detail", "Run easy today.", "--sub", "Easy 35min", "--headline", "RUN EASY", "--coach-plan", "35m easy", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
                 env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture)},
                 bridge_factory=lambda: fb1,
             )
@@ -517,7 +517,7 @@ class CoachCliIntegrationTests(unittest.TestCase):
             # 2. Without --plan (and GARMIN_COACH_PLAN pointing to non-existent file) -> recovery-only card, no 'plan'
             fb2 = FakeBridge()
             code2, out2 = self._run_cli(
-                ["morning", "--post", "--coach-detail", "Walk after lunch.", "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
+                ["morning", "--post", "--coach-detail", "Walk after lunch.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
                 env_overrides={
                     "GARMIN_BRIEF_FIXTURE": str(fixture),
                     "GARMIN_COACH_PLAN": str(pathlib.Path(tmp) / "missing.json"),
