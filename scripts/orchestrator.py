@@ -1,849 +1,525 @@
-"""Card flows and the scheduled entry point: what to publish for each slot and when."""
+"""What runs when: the steps for each slot, the host-job entry point and the first cards after pairing.
+
+A step reads Bridge and Garmin, publishes what needs no agent words (bedtime card, record-only
+workouts, check-ins) and hands out a task for the rest. Steps return protocol.Step values; a step
+that ends without doing anything carries a Stop (not ready yet, or nothing to do).
+"""
 from __future__ import annotations
 
-import argparse
-from contextlib import closing
+import dataclasses
 import datetime as dt
 import hashlib
 import hmac
-import json
-import os
-import pathlib
-import sqlite3
-import sys
+
 import coach
+import errors
+import evidence as ev
 import services
-from errors import EXIT_CONFIG, EXIT_DONE, EXIT_LATER, EXIT_NETWORK, Outcome
-from state import state_dir
+import state
+import limits
+from bridge_client import make_bridge, slot_card, slot_checked_in
+from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
+from errors import done, later
 from garmin_client import make_garmin
-from evidence import SLEEP_WAIT_HOUR, activity, bedtime, bedtime_anchor, bedtime_schedule, fetch_morning_activities, hhmm, hrv_lag_history, load_optional_plan, morning, morning_window_closed, optional_journal_signals, parse_hhmm, parse_now, raise_anchor, read_today_load, recheck_times, sleep_arrived, sleep_cutoff, sleep_history, timezone, usual_wake_at, usual_wearer
-from cards import bridge_limits, build_activity_card, build_bedtime_card, build_morning_card, extract_ver, fit_plan_to_watch, morning_recovery_data, morning_wait_limits, resolve_card_lang, sync_response_bytes
-from bridge_client import _extract_slot_card, bridge_slot_done, make_bridge
-from state import read_json, write_private
-from evidence import withhold_partial_readings
+from protocol import Step, action, new_task, run_result
+
+ACTIVITY_CARD_HOURS = 3
+NIGHT_ACTION_MINUTES = 30
+CARD_CONTRACT = 2
+_WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
+_BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
 
-def end_morning_window(bridge, target_date):
-    """From just before the cutoff a usual wearer gets no morning card; end the day quietly."""
-    bridge.check_in("morning", target_date, "quiet", "sleep_missing")
-    raise Outcome(EXIT_DONE, "sleep_missing",
-                  f"the morning card window closed at {SLEEP_WAIT_HOUR}:00 local; no morning card for {target_date}",
-                  {"date": target_date,
-                   "bridge": {"action": "checkin", "slot": "morning", "result": "quiet", "reason": "sleep_missing"}})
+@dataclasses.dataclass
+class Options:
+    """The choices a run carries; stored with each task so submit runs follow-ups the same way."""
 
-def wait_for_sleep(bridge, status_data, garmin, tz, now, history, host_jobs=None):
-    """Publish nothing for a usual wearer whose sleep is missing before the cutoff; report the wait.
+    channel: str = "watch"
+    tz: str = None
+    services: tuple = _WATCH_SERVICES
+    trigger: str = None
+    wake: str = None
+    buffer: int = _BUFFER_MIN
+    lead: int = _LEAD_MIN
+    plan: str = None
+    lang: str = None
+    key_file: str = None
+    bridge_url: str = None
+    token_file: str = None
 
-    `host_jobs` is the host's own job listing (see `services status --jobs`). The earliest enabled
-    scheduled watch morning run before the cutoff goes to Bridge as `host_next_run_at`, so Bridge
-    knows someone picks the wait up without a wake. Without a listing nothing is sent."""
-    today = now.date()
-    target_date = today.isoformat()
-    until = sleep_cutoff(today, tz)
-    now_ts = int(now.timestamp())
-    max_rechecks, max_ahead = morning_wait_limits()
-    anchor = raise_anchor(status_data, target_date)
-    if anchor is None:
-        anchor = usual_wake_at(history["nights"], tz, today)
-    lags = hrv_lag_history(garmin, tz, today, history["nights"]) if anchor is not None else []
-    recheck = recheck_times(now_ts, until, anchor, lags, max_rechecks)
-    details = {"date": target_date,
-               "until_local": dt.datetime.fromtimestamp(until, tz).isoformat(),
-               "recheck_local": [hhmm(dt.datetime.fromtimestamp(t, tz)) for t in recheck]}
-    if until - now_ts <= max_ahead:
-        host_next = services.next_host_morning_run(host_jobs, now_ts, until)
-        bridge.check_in("morning", target_date, "awaiting_sleep", until=until, recheck_at=recheck,
-                        host_next_run_at=host_next)
-        details["bridge"] = {"action": "checkin", "slot": "morning", "result": "awaiting_sleep",
-                             "until": until, "recheck_at": recheck}
-        if host_next is not None:
-            details["bridge"]["host_next_run_at"] = host_next
-    else:
-        # Only before 01:00 on a day whose clocks fall back: the cutoff is over 18 h away, beyond what
-        # Bridge accepts. The first wrist raise or a later run reports the wait.
-        details["bridge"] = {"action": "none", "slot": "morning"}
-    raise Outcome(EXIT_LATER, "awaiting_sleep",
-                  f"last night's sleep is not in Garmin yet; no morning card until it is, at the latest "
-                  f"{SLEEP_WAIT_HOUR}:00. Wrist Bridge or the next scheduled run starts the next check.",
-                  details)
+    def to_dict(self):
+        return {k: list(v) if isinstance(v, tuple) else v for k, v in dataclasses.asdict(self).items()}
 
-def local_activity(args, garmin, tz, now):
-    """Keep local activity receipts separate from the morning and bedtime markers."""
-    plan = load_optional_plan(args)
-    root = state_dir()
-    path = root / "activities.sqlite3"
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-    os.close(fd)
-    today = now.date().isoformat()
-    with closing(sqlite3.connect(path, timeout=60)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS receipts (day TEXT, id TEXT, PRIMARY KEY(day, id))")
-        db.execute("DELETE FROM receipts WHERE day <> ?", (today,))
-        delivered = {r[0] for r in db.execute("SELECT id FROM receipts WHERE day = ?", (today,))}
-        facts = activity(garmin, tz, now, delivered, latest=args.force, requested_id=args.activity_id)
-        if plan is not None:
-            session = coach.find_activity_session(plan, facts)
-            if session is not None:
-                facts["planned_session"] = session
-        if args.preview:
-            facts["status"] = "preview"
-        else:
-            db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?)", (today, str(facts["activity"]["id"])))
-    facts["today_load"] = read_today_load(garmin, now.date())
+    @classmethod
+    def from_dict(cls, data):
+        fields = {f.name for f in dataclasses.fields(cls)}
+        values = {k: v for k, v in (data or {}).items() if k in fields}
+        if "services" in values:
+            values["services"] = tuple(values["services"])
+        return cls(**values)
+
+
+class Context:
+    """One run: its options, the local time, and Garmin and Bridge clients made on first use."""
+
+    def __init__(self, options, now=None, *, garmin_factory=None, bridge_factory=None, tz=None):
+        self.options = options
+        self.tz = tz or ev.timezone(options.tz)
+        self.now = ev.parse_now(now, self.tz)
+        self._garmin_factory, self._bridge_factory = garmin_factory, bridge_factory
+        self._garmin = self._bridge = None
+
+    @property
+    def today(self):
+        return self.now.date().isoformat()
+
+    @property
+    def now_ts(self):
+        return int(self.now.timestamp())
+
+    @property
+    def garmin(self):
+        if self._garmin is None:
+            self._garmin = make_garmin(self.options.key_file, self._garmin_factory)
+        return self._garmin
+
+    @property
+    def bridge(self):
+        if self._bridge is None:
+            self._bridge = make_bridge(self.options.bridge_url, self.options.token_file, self._bridge_factory)
+        return self._bridge
+
+    def plan(self):
+        return ev.load_plan(self.options.plan)
+
+    def local(self, ts):
+        return dt.datetime.fromtimestamp(ts, self.tz).isoformat(timespec="minutes")
+
+    def task(self, kind, for_date, evidence, **snapshot):
+        return new_task(kind, for_date=for_date, evidence=evidence, options=self.options.to_dict(),
+                        snapshot=snapshot)
+
+
+def watch_status(ctx):
+    """Bridge status, refusing a Bridge that does not speak the current card contract."""
+    status = ctx.bridge.status()
+    if status.get("card_contract") != CARD_CONTRACT:
+        raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report card contract {CARD_CONTRACT}")
+    return status
+
+
+def visible_card(card):
+    return {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
+
+
+def journal_evidence(ctx, facts):
+    signals = ev.optional_journal_signals(ctx.now.date())
+    if signals is not None:
+        facts["journal_signals"] = signals
     return facts
 
-def run_channel(args, saved=None):
-    """Channel of a `run`: --channel, else the saved setup, else watch."""
-    if saved is None:
-        try:
-            saved = services.load_preference(state_dir() / "services.json")
-        except (OSError, ValueError):
-            saved = None
-    return getattr(args, "channel", None) or (saved or {}).get("channel") or "watch"
 
-def withdraw_card(bridge, slot, target_date, *, hold=False):
-    """Confirm the Bridge cleared the requested dated slot before reporting a withdrawal."""
-    receipt = bridge.clear_card(slot, target_date, hold=hold)
-    if (not isinstance(receipt, dict) or receipt.get("cleared") is not True
-            or receipt.get("slot") != slot or receipt.get("for_date") != target_date
-            or receipt.get("result") != "quiet"):
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm this dated withdrawal")
+# ---------- publishing ----------
 
-def publish_daily_card(bridge, status, slot, card, force, *, quiet=False):
-    """Bind this recommendation to the slot the agent observed before its Garmin read.
+def _ours(live, payload):
+    return live is not None and all(live.get(k) == payload.get(k) for k in ("for_date", "headline", "sub", "detail"))
 
-    quiet: replace today's morning card for the long-press only; the watch face does not pop it up."""
-    revision = (status.get("slot_revisions") or {}).get(slot)
-    if type(revision) is not int or revision < 0:
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm the current slot revision")
-    payload = dict(card, expected_slot_ver=revision)
-    if force or quiet:
-        payload["replace"] = True
-    if quiet:
-        payload["quiet"] = True
-        # Bridge refuses a quiet card when today has no morning card to replace.
-        def rejected(detail):
-            if "[field=quiet]" in detail:
-                return Outcome(EXIT_DONE, "no_morning_card",
-                               f"Wrist Bridge has no morning card to refresh for {card['for_date']}")
-            return Outcome(EXIT_CONFIG, "error", "Wrist Bridge rejected the refreshed card (HTTP 422)"
-                           + (f": {detail}" if detail else ""))
-        result = bridge.put_card(slot, payload, status_outcomes={422: rejected})
-    else:
-        result = bridge.put_card(slot, payload)
-    if isinstance(result, dict):
-        if result.get("disposition") in ("superseded", "held"):
-            raise Outcome(EXIT_DONE, result["disposition"], "Wrist Bridge retained its newer slot decision")
+
+def publish(bridge, slot, payload):
+    """PUT a card and return ("published", ver), (<disposition>, None) or (Stop, None).
+
+    A write sent more than once may have landed on an attempt whose answer was lost; when the last
+    answer says superseded or duplicate, the status tells whether the live card is this one."""
+    result = bridge.put_card(slot, payload)
+    disposition = result.get("disposition")
+    if result.get("duplicate") is True or disposition == "superseded":
+        if getattr(bridge, "last_attempts", 1) > 1:
+            live = bridge.status()["cards"].get(slot)
+            if _ours(live, payload):
+                return "published", live["ver"]
         if result.get("duplicate") is True:
-            raise Outcome(EXIT_DONE, "already_sent", "Wrist Bridge already has this daily card")
-    if type(extract_ver(result)) is not int or extract_ver(result) < 1:
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm the daily card")
-    return result
+            return done("already_sent", f"Wrist Bridge already has this {slot} card"), None
+        return done("superseded", "Wrist Bridge kept a newer decision for this slot"), None
+    if disposition is not None:
+        return disposition, None
+    return "published", result["ver"]
 
-def report_awaiting_activity(bridge, for_date):
-    """Tell Wrist Bridge that Garmin has no new completed activity yet; the run then ends, never waits.
 
-    Bridge rechecks on a long press and once on its own, and the watch shows the sync hint. An older
-    Bridge that does not know the result rejects it: log that and keep the exit-10 outcome."""
-    report = {"action": "checkin", "slot": "day", "result": "awaiting_activity"}
-    try:
-        bridge.check_in("day", for_date, "awaiting_activity")
-    except Outcome as err:
-        print(f"Wrist Bridge did not accept awaiting_activity: {err.reason}", file=sys.stderr)
-        return {"action": "none", "slot": "day", "reason": "awaiting_activity_not_accepted"}
-    return report
+def slot_revision(status, slot):
+    return status["slot_revisions"].get(slot, 0)
 
-REFRESH_NEXT_STEP = (
-    "Rewrite today's advice for the rest of the day per SKILL.md: subtract what today_activities shows is done "
-    "and say what is left for today; steps alone never cancel training. Keep the morning's recovery assessment "
-    "and any hold or rest decision. When the advice changes, publish it with "
-    "morning --refresh --post --coach-detail TEXT plus --sub TEXT or --suggest ACTIVITY MINUTES for what is left "
-    "today (add --state, --recovery-score, --headline or --coach-plan only when they change); it replaces the long-press text without popping up on the watch. "
-    "When nothing changes, end without posting. Scheduled and webhook runs stay silent."
-)
 
-ACTIVITY_REFRESH_NEXT_STEP = (
-    "When remaining_activities is 0, run `python3 scripts/brief.py morning --refresh` so the long-press "
-    "advice reflects the finished workout, and follow its next_step."
-)
+# ---------- morning ----------
 
-def run_refresh(args, tz, now, garmin_factory=None, bridge_factory=None):
-    """Quietly revise today's morning card during the day (read facts, or publish with --post).
+def end_morning_window(ctx, today):
+    """From just before the cutoff a usual wearer gets no morning card; end the day quietly."""
+    ctx.bridge.check_in("morning", today, "quiet", "sleep_missing")
+    return done("sleep_missing", f"the morning card window closed at {ev.SLEEP_WAIT_HOUR}:00 local; "
+                f"no morning card for {today}", date=today)
 
-    Needs today's morning card on Wrist Bridge; the replacement reaches the long-press only."""
-    bridge = make_bridge(args, bridge_factory)
-    status_data = bridge.status() or {}
-    target_date = now.date().isoformat()
-    if args.post and status_data.get("card_contract") != 2:
-        raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge needs the current card contract before --post")
-    if status_data.get("hold_date") == target_date:
-        raise Outcome(EXIT_DONE, "held", f"today ({target_date}) is a hold day; leave the morning card cleared")
-    current = _extract_slot_card(status_data, "morning")
-    if not (current and current.get("for_date") == target_date):
-        raise Outcome(EXIT_DONE, "no_morning_card",
-                      f"no morning card for {target_date} on Wrist Bridge; a refresh only revises today's card")
-    card_lang = resolve_card_lang(args, status_data)
-    plan = load_optional_plan(args)
-    sessions = coach.find_today_sessions(plan, target_date)
-    current_card = {k: current[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan")
-                    if current.get(k) is not None}
-    if args.post:
-        card, plan_fit = build_morning_card(args, card_lang, tz, now, target_date, sessions,
-                                            current=current, quiet=True)
-        resp = publish_daily_card(bridge, status_data, "morning", card, True, quiet=True)
-        return {"kind": "morning_refresh", "status": "published", "date": target_date, "timezone": str(tz),
-                "previous_card": current_card,
-                "bridge": {"action": "set_card", "slot": "morning", "for_date": target_date, "quiet": True,
-                           "state": card["state"], "ver": extract_ver(resp), "card_lang": card_lang, "card": card,
-                           **({"plan_fit": plan_fit} if plan_fit else {})}}
-    garmin = make_garmin(args, garmin_factory)
-    _, _, complete, done_today = fetch_morning_activities(garmin, tz, now)
-    facts = {"kind": "morning_refresh", "status": "awaiting_agent", "date": target_date, "timezone": str(tz),
-             "checked_at": hhmm(now), "current_card": current_card,
-             "today_activities": done_today, "activities_complete": complete,
-             "today_load": read_today_load(garmin, now.date()),
-             "planned_sessions": sessions}
-    j_signals = optional_journal_signals(args, now.date())
-    if j_signals is not None:
-        facts["journal_signals"] = j_signals
-    facts["next_step"] = REFRESH_NEXT_STEP
-    facts["requests"] = garmin.requests
-    facts["bridge"] = {"action": "none", "slot": "morning", "ver": current.get("ver"), "card_lang": card_lang}
-    return facts
 
-def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
-    """Stateless Wrist Bridge mode: pre-check Bridge before Garmin, never read/write sent.json."""
-    bridge = make_bridge(args, bridge_factory)
-    status_data = bridge.status() or {}
-    awaiting_activity_review = args.command == "activity" and not (
-        args.preview or args.withdraw or args.coach_detail or args.record_only)
-    activity_read_only = args.command == "activity" and (args.preview or awaiting_activity_review)
-    read_only = activity_read_only or (
-        args.command == "morning" and not (args.coach_detail or args.hold or args.withdraw))
-    if not read_only and status_data.get("card_contract") != 2:
-        raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge needs the current card contract before --post")
-    if args.command == "morning":
-        slot, target_date = "morning", now.date().isoformat()
-        if args.hold:
-            withdraw_card(bridge, slot, target_date, hold=True)
-            return {"kind": "morning", "status": "held", "date": target_date,
-                    "bridge": {"action": "clear_card", "slot": slot}}
-    elif args.command == "bedtime":
-        if args.wake:
-            parse_hhmm(args.wake, "--wake")
-        slot, target_date = "bedtime", bedtime_anchor(now, post=True).isoformat()
-    else:
-        slot, target_date = "day", now.date().isoformat()
+def wait_for_sleep(ctx, status, history, host_jobs=None):
+    """Report the wait for last night's sleep to Bridge; the Stop carries the planned rechecks.
 
-    if getattr(args, "withdraw", False):
-        withdraw_card(bridge, slot, target_date)
-        return {"kind": args.command, "status": "withdrawn", "date": target_date,
-                "bridge": {"action": "clear_card", "slot": slot}}
-    per_activity = args.command == "activity" and isinstance(status_data.get("activity_receipts"), list)
-    if args.command == "activity" and not activity_read_only and not per_activity:
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not provide per-activity receipts")
-    if not args.force and not per_activity:
-        done, reason = bridge_slot_done(status_data, slot, target_date)
-        if done and args.command == "morning" and not args.coach_detail:
-            current = _extract_slot_card(status_data, slot)
-            if (current and current.get("for_date") == target_date
-                    and (current.get("expires_at") or 0) > now.timestamp()):
-                return {"kind": "morning", "status": "published", "date": target_date,
-                        "bridge": {"action": "read", "slot": slot, "ver": current["ver"],
-                                   "card": {k: current[k] for k in ("headline", "sub", "detail", "plan")
-                                            if current.get(k) is not None}}}
-        if done:
-            raise Outcome(EXIT_DONE, "already_sent", reason)
-    card_lang = resolve_card_lang(args, status_data)
+    host_jobs: the host's job listing (services status --jobs). The earliest enabled scheduled watch
+    morning run before the cutoff goes to Bridge as host_next_run_at, so Bridge knows a run picks
+    the wait up without a wake."""
+    today = ctx.now.date()
+    until = ev.sleep_cutoff(today, ctx.tz)
+    max_rechecks, max_ahead = morning_wait_limits()
+    anchor = ev.raise_anchor(status, today.isoformat())
+    if anchor is None:
+        anchor = ev.usual_wake_at(history["nights"], ctx.tz, today)
+    lags = ev.hrv_lag_history(ctx.garmin, ctx.tz, today, history["nights"]) if anchor is not None else []
+    recheck = ev.recheck_times(ctx.now_ts, until, anchor, lags, max_rechecks)
+    details = {"date": today.isoformat(), "until_local": ctx.local(until),
+               "recheck_local": [ev.hhmm(dt.datetime.fromtimestamp(t, ctx.tz)) for t in recheck]}
+    if until - ctx.now_ts <= max_ahead:
+        host_next = services.next_host_morning_run(host_jobs, ctx.now_ts, until)
+        ctx.bridge.check_in("morning", today.isoformat(), "awaiting_sleep", until=until, recheck_at=recheck,
+                            host_next_run_at=host_next)
+        details["checkin"] = {"result": "awaiting_sleep", "until": until, "recheck_at": recheck,
+                              **({"host_next_run_at": host_next} if host_next is not None else {})}
+    # Otherwise (before 01:00 on a day whose clocks fall back) the cutoff is beyond what Bridge
+    # accepts; the first wrist raise or a later run reports the wait.
+    stop = later("awaiting_sleep", f"last night's sleep is not in Garmin yet; no morning card until it is, "
+                 f"at the latest {ev.SLEEP_WAIT_HOUR}:00", **details)
+    return stop, recheck
 
-    garmin = make_garmin(args, garmin_factory)
 
-    if args.command == "morning":
-        plan = load_optional_plan(args)
+def morning_watch(ctx, *, force=False, host_jobs=None):
+    """Morning card evidence for the agent, after the wait for last night's sleep."""
+    status = watch_status(ctx)
+    today = ctx.today
+    if status.get("hold_date") == today:
+        return Step.stopped("morning", done("held", f"today ({today}) is a hold day; the morning card stays cleared"))
+    current = slot_card(status, "morning", today)
+    if current and not force:
+        return Step.stopped("morning", done("already_published", "today's morning card is on Wrist Bridge"),
+                            ver=current.get("ver"), card=visible_card(current))
+    if not force and slot_checked_in(status, "morning", today):
+        return Step.stopped("morning", done("already_done", f"the morning slot for {today} is closed"))
+    garmin = ctx.garmin
+    history = ev.sleep_history(garmin, ctx.now.date())
+    # A card already published today is revised, not waited on: the cutoff only gates a first card.
+    if current is None and ev.usual_wearer(history["recorded_prev_7"]):
+        if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+            return Step.stopped("morning", end_morning_window(ctx, today))
+        if not ev.sleep_arrived(history["last"]):
+            stop, recheck = wait_for_sleep(ctx, status, history, host_jobs)
+            step = Step.stopped("morning", stop)
+            if ctx.options.trigger == "timer" and recheck:
+                step.retry_at = ctx.local(recheck[0])
+            return step
+    facts = ev.morning(garmin, ctx.tz, ctx.now, history=history)
+    facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
+    journal_evidence(ctx, facts)
+    task = ctx.task("morning_card", today, facts, expected_slot_ver=slot_revision(status, "morning"),
+                    card_lang=card_lang(ctx.options.lang, status), replace=force)
+    return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
+def morning_chat(ctx, *, force=False):
+    """Morning summary evidence for a chat message."""
+    today = ctx.today
+    if not force and state.chat_delivered(today, "morning"):
+        return Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False)
+    facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
+    # Same wait as the watch card: a usual wearer gets no summary without last night's sleep.
+    if facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"]):
+        if not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+            return Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
+        state.record_chat(today, "morning")
+        return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
+                                            f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
+    # Readings withheld below still count as data having arrived.
+    arrived = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
+               facts["resting_hr"]["today"], facts["respiration"]["last_night"], facts["spo2_avg_sleep"],
+               facts["body_battery"]["now"])
+    ev.withhold_partial_readings(facts)
+    if not any(v is not None for v in arrived) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
+        return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
+    journal_evidence(ctx, facts)
+    task = ctx.task("morning_chat", today, facts)
+    return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
+def refresh(ctx):
+    """Evidence for a quiet rewrite of today's morning card for the rest of the day."""
+    status = watch_status(ctx)
+    today = ctx.today
+    if status.get("hold_date") == today:
+        return Step.stopped("morning_refresh", done("held", f"today ({today}) is a hold day"))
+    current = slot_card(status, "morning", today)
+    if current is None:
+        return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
+    garmin = ctx.garmin
+    _, _, complete, done_today = ev.fetch_morning_activities(garmin, ctx.tz, ctx.now)
+    facts = {"kind": "morning_refresh", "date": today, "timezone": str(ctx.tz), "checked_at": ev.hhmm(ctx.now),
+             "current_card": visible_card(current), "today_activities": done_today,
+             "activities_complete": complete, "today_load": ev.read_today_load(garmin, ctx.now.date()),
+             "planned_sessions": coach.find_today_sessions(ctx.plan(), today), "requests": garmin.requests}
+    journal_evidence(ctx, facts)
+    task = ctx.task("morning_refresh", today, facts, expected_slot_ver=slot_revision(status, "morning"),
+                    card_lang=card_lang(ctx.options.lang, status), current=current)
+    return Step([action("morning_refresh", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
+def hold(ctx):
+    """Clear today's training advice for a safety hold."""
+    receipt = ctx.bridge.clear_card("morning", ctx.today, hold=True)
+    return Step([action("morning", "held", for_date=receipt["for_date"])])
+
+
+def withdraw(ctx, slot):
+    for_date = ctx.today if slot != "bedtime" else ev.bedtime_anchor(ctx.now, watch=True).isoformat()
+    receipt = ctx.bridge.clear_card(slot, for_date)
+    return Step([action("activity" if slot == "day" else slot, "withdrawn", for_date=receipt["for_date"])])
+
+
+# ---------- bedtime ----------
+
+def bedtime_watch(ctx, *, force=False):
+    """Publish tonight's bedtime card; it needs no words from the agent."""
+    status = watch_status(ctx)
+    night = ev.bedtime_anchor(ctx.now, watch=True).isoformat()
+    if not force:
+        if slot_card(status, "bedtime", night):
+            return Step.stopped("bedtime", done("already_published", f"the bedtime card for {night} is on Wrist Bridge"))
+        if slot_checked_in(status, "bedtime", night):
+            return Step.stopped("bedtime", done("already_done", f"the bedtime slot for {night} is closed"))
+    if ctx.options.wake:
+        ev.parse_hhmm(ctx.options.wake, "--wake")
+    opts = ctx.options
+    facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True)
+    card = None
+    if not isinstance(facts, errors.Stop):
+        anchor = dt.date.fromisoformat(facts["night_of"])
+        _, in_bed_by, remind_at = ev.bedtime_schedule(anchor, ev.parse_hhmm(facts["wake"], "wake"),
+                                                      facts["need_minutes"], facts["fall_asleep_buffer_minutes"],
+                                                      opts.lead, tz=ctx.tz)
+        card = build_bedtime_card(facts, ctx.tz, ctx.now, in_bed_by, remind_at,
+                                  lang=card_lang(opts.lang, status))
+    stop = facts if isinstance(facts, errors.Stop) else card if isinstance(card, errors.Stop) else None
+    if stop is not None:
+        ctx.bridge.check_in("bedtime", night, "not_synced" if stop.kind == errors.NOT_READY else "quiet", stop.reason)
+        return Step.stopped("bedtime", stop)
+    # 0 opens Bridge's evening window: workout cards wait until the bedtime card shows.
+    payload = dict(card, workout_quiet_min=0, expected_slot_ver=slot_revision(status, "bedtime"),
+                   **({"replace": True} if force else {}))
+    outcome, ver = publish(ctx.bridge, "bedtime", payload)
+    if isinstance(outcome, errors.Stop):
+        return Step.stopped("bedtime", outcome)
+    return Step([action("bedtime", outcome, ver=ver, in_bed_by=facts["in_bed_by"], remind_at=facts["remind_at"],
+                        show_at_local=ctx.local(card["show_at"]), card=card)])
+
+
+def bedtime_chat(ctx, *, force=False):
+    """Tonight's schedule for a chat reminder, once it is due."""
+    opts = ctx.options
+    night = ev.bedtime_anchor(ctx.now).isoformat()
+    if not force and state.chat_delivered(night, "bedtime"):
+        return Step.stopped("bedtime", done("already_sent", f"the bedtime reminder for {night} was delivered"))
+    facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead)
+    if isinstance(facts, errors.Stop):
+        return Step.stopped("bedtime", facts)
+    task = ctx.task("bedtime_chat", facts["night_of"], facts)
+    return Step([action("bedtime", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
+# ---------- workouts ----------
+
+def activity_key(token, for_date, activity_id):
+    """The per-workout delivery key Bridge keeps; derived from the token so it reveals no Garmin ID."""
+    return hmac.new(token.encode(), f"{for_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def card_deadline(end_at, now, tz, night_action=False):
+    """Until when a workout card is worth showing: 3 h after the end (30 min for a night action),
+    and at the latest local midnight unless it is a night action."""
+    if end_at is None:
+        return None
+    deadline = end_at + (NIGHT_ACTION_MINUTES if night_action else ACTIVITY_CARD_HOURS * 60) * 60
+    if not night_action:
+        midnight = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), tzinfo=tz)
+        deadline = min(deadline, int(midnight.timestamp()))
+    return deadline
+
+
+def record_only(ctx, today, item, key):
+    payload = {"state": "payoff", "for_date": today, "record_only": True, "activity_key": key}
+    if item.get("activity_end_at") is not None:
+        payload["activity_end_at"] = item["activity_end_at"]
+    outcome, _ = publish(ctx.bridge, "day", payload)
+    if isinstance(outcome, errors.Stop):
+        return action("activity", outcome.status, activity_id=str(item["id"]), reason=outcome.reason)
+    return action("activity", "recorded", activity_id=str(item["id"]),
+                  disposition=None if outcome == "recorded" else outcome)
+
+
+def activity_context(ctx, status, facts, plan):
+    """What the agent needs besides the workout: today's load and plan, and the other cards."""
+    today = ctx.today
+    facts["today_load"] = ev.read_today_load(ctx.garmin, ctx.now.date())
+    facts["planned_sessions"] = coach.find_today_sessions(plan, today)
+    session = coach.find_activity_session(plan, facts) if plan is not None else None
+    if session is not None:
+        facts["planned_session"] = session
+    morning = slot_card(status, "morning", today, ctx.now_ts) if status else None
+    facts["morning_context"] = visible_card(morning) if morning else None
+    night = slot_card(status, "bedtime", ev.bedtime_anchor(ctx.now, watch=True).isoformat(), ctx.now_ts) if status else None
+    facts["bedtime_context"] = ({k: night[k] for k in ("ver", "headline", "detail") if k in night}
+                                if night and night.get("state") == "bedtime" else None)
+    return morning
+
+
+def activity_watch(ctx, *, activity_id=None, catch_up=False):
+    """Workout cards: older workouts are recorded only; the first recent one goes to the agent.
+
+    A workout that ended over ACTIVITY_CARD_HOURS ago, or has no end time, would get no card from
+    Bridge anyway. catch_up: after pairing or a submit, say nothing to Bridge when no workout is new."""
+    status = watch_status(ctx)
+    today = ctx.today
+    handled = {r["delivery_key"] for r in status["activity_receipts"] if r["for_date"] == today}
+    token = ctx.bridge.token
+
+    def key(activity):
+        return activity_key(token, today, activity)
+
+    facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, handled, key_for_id=key, requested_id=activity_id,
+                        await_new=True)
+    if isinstance(facts, errors.Stop):
+        if catch_up:
+            return Step([])  # a follow-up with no new workout has nothing to report
+        if facts.status == "awaiting_activity":
+            # Bridge rechecks on a long press and once on its own; the watch shows the sync hint.
+            ctx.bridge.check_in("day", today, "awaiting_activity")
+            facts.details["checkin"] = {"result": "awaiting_activity"}
+        return Step.stopped("activity", facts)
+    actions, fresh = [], []
+    for item in facts.pop("pending"):
+        deadline = card_deadline(item["activity_end_at"], ctx.now, ctx.tz)
+        if deadline is None or deadline <= ctx.now_ts:
+            actions.append(record_only(ctx, today, item, key(item["id"])))
+        else:
+            fresh.append(item)
+    if not fresh:
+        return Step(actions)
+    item = fresh[0]
+    facts.update(activity=item, remaining_activities=len(fresh) - 1)
+    plan = ctx.plan()
+    morning = activity_context(ctx, status, facts, plan)
+    lang = card_lang(ctx.options.lang, status)
+    task = ctx.task("activity_card", today, facts, card_lang=lang, plan=plan,
+                    # for_date stays: the planned card names the next session only under today's card.
+                    morning_card=dict(visible_card(morning), for_date=today) if morning else None,
+                    activity_key=key(item["id"]),
+                    default_card=build_activity_card(facts, lang=lang))
+    actions.append(action("activity", "awaiting_agent", activity_id=str(item["id"]), task_id=task["task_id"]))
+    return Step(actions, [task])
+
+
+def activity_chat(ctx, *, activity_id=None):
+    """The next workout this machine has not reviewed in chat yet."""
+    today = ctx.today
+    handled = {i for i in (state.chat_ledger().get(today) or {}).get("activities") or []}
+    facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, handled, requested_id=activity_id)
+    if isinstance(facts, errors.Stop):
+        return Step.stopped("activity", facts)
+    facts.pop("pending")
+    activity_context(ctx, None, facts, ctx.plan())
+    task = ctx.task("activity_chat", today, facts)
+    return Step([action("activity", "awaiting_agent", activity_id=str(facts["activity"]["id"]),
+                        task_id=task["task_id"])], [task])
+
+
+# ---------- flows ----------
+
+def morning_flow(ctx, host_jobs=None):
+    """The morning job: the card (or chat summary), and the bedtime card when the morning is settled."""
+    if ctx.options.channel != "watch":
+        return [morning_chat(ctx)]
+    step = morning_watch(ctx, host_jobs=host_jobs)
+    steps = [step]
+    settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
+    if settled and "bedtime" in ctx.options.services:
+        steps.append(bedtime_watch(ctx))
+    return steps
+
+
+def evening_flow(ctx):
+    """Bedtime first, so a missing workout never skips it, and a failed bedtime never skips the review."""
+    watch = ctx.options.channel == "watch"
+    steps, failure = [], None
+    if "bedtime" in ctx.options.services:
         try:
-            host_jobs = services.read_host_jobs(args.host_jobs) if args.host_jobs else None
-        except (OSError, ValueError) as exc:
-            raise Outcome(EXIT_CONFIG, "error", f"invalid --host-jobs listing: {exc}") from None
-        history = sleep_history(garmin, now.date())
-        # A Bridge without morning_wait in its status cannot hold the wait: publish without sleep.
-        # A card already published today is revised, not waited on: the cutoff only gates a first card.
-        today_card = _extract_slot_card(status_data, slot)
-        has_today_card = bool(today_card and today_card.get("for_date") == target_date)
-        if ("morning_wait" in status_data and not has_today_card
-                and usual_wearer(history["recorded_prev_7"])):
-            if morning_window_closed(now, tz, now.date()):
-                end_morning_window(bridge, target_date)
-            if not sleep_arrived(history["last"]):
-                wait_for_sleep(bridge, status_data, garmin, tz, now, history, host_jobs)
-        facts = morning(garmin, tz, now, {}, force=True, history=history)
-        sessions = coach.find_today_sessions(plan, target_date)
-        facts["planned_sessions"] = sessions
-        j_signals = optional_journal_signals(args, now.date())
-        if j_signals is not None:
-            facts["journal_signals"] = j_signals
-        if args.coach_detail is None:
-            facts["status"] = "awaiting_agent"
-            facts["next_step"] = (
-                "Review today's evidence and private context per SKILL.md. "
-                "Without an accepted session, suggest an option using recorded_days_by_activity "
-                "and available recovery evidence. Omit --coach-plan. "
-                "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
-                "The face needs both lines: --headline TEXT (today's conclusion) or --recovery-score N when "
-                "supported, and --sub TEXT or --suggest ACTIVITY MINUTES. "
-                "Scheduled runs stay silent."
-            )
-            facts["bridge"] = {"action": "none", "slot": slot}
-            return facts
-        card, plan_fit = build_morning_card(args, card_lang, tz, now, target_date, sessions,
-                                            numbers=morning_recovery_data(facts, args.recovery_score))
-        resp = publish_daily_card(bridge, status_data, slot, card, args.force)
-        facts["bridge"] = {
-            "action": "set_card",
-            "slot": "morning",
-            "for_date": target_date,
-            "state": card["state"],
-            "ver": extract_ver(resp),
-            "card_lang": card_lang,
-            "card": card,
-            **({"plan_fit": plan_fit} if plan_fit else {}),
-        }
-        return facts
+            steps.append(bedtime_watch(ctx) if watch else bedtime_chat(ctx))
+        except errors.BriefError as err:
+            failure = err
+            steps.append(Step([action("bedtime", "error", kind=err.kind, reason=err.message)]))
+    if "activity" in ctx.options.services:
+        steps.append(activity_watch(ctx) if watch else activity_chat(ctx))
+    if failure is not None and not any(s.tasks for s in steps):
+        # Nothing is left for the agent: fail with the bedtime error and show every step taken.
+        failure.details["actions_taken"] = [a for s in steps for a in s.actions]
+        raise failure
+    return steps
 
-    if args.command == "bedtime":
-        if not 0 <= args.workout_quiet <= 1440:
-            raise Outcome(EXIT_CONFIG, "error", "--workout-quiet must be between 0 and 1440 minutes")
-        try:
-            facts = bedtime(garmin, tz, now, args.wake, args.buffer, args.lead, {}, force=True, post=True)
-            anchor = dt.date.fromisoformat(facts["night_of"])
-            wake_time = parse_hhmm(facts["wake"], "wake")
-            _, in_bed_by, remind_at = bedtime_schedule(
-                anchor, wake_time, facts["need_minutes"], facts["fall_asleep_buffer_minutes"], args.lead, tz=tz
-            )
-            card = build_bedtime_card(facts, tz, now, in_bed_by, remind_at, lang=card_lang)
-        except Outcome as outcome:
-            if outcome.code == EXIT_LATER:
-                bridge.check_in("bedtime", target_date, "not_synced", outcome.reason)
-            elif outcome.code == EXIT_DONE:
-                bridge.check_in("bedtime", target_date, "quiet", outcome.reason)
-            raise
-        card["workout_quiet_min"] = 0
-        cutoff = dt.datetime.fromtimestamp(card["show_at"], tz)
-        facts["workout_until_local"] = cutoff.isoformat(timespec="minutes")
-        resp = publish_daily_card(bridge, status_data, slot, card, args.force)
-        facts["bridge"] = {
-            "action": "set_card",
-            "slot": "bedtime",
-            "for_date": target_date,
-            "state": card["state"],
-            "ver": extract_ver(resp),
-            "card_lang": card_lang,
-            "card": card,
-        }
-        return facts
 
-    plan = load_optional_plan(args)
-    receipts = (status_data or {}).get("activity_receipts", [])
-    delivered = {r["delivery_key"] for r in receipts if r["for_date"] == target_date}
+def first_cards(ctx):
+    """After pairing: today's workouts (3 h rule), then the morning card before the cutoff,
+    or tonight's bedtime card after it or when last night's sleep never arrived."""
+    steps = [activity_watch(ctx, catch_up=True)]
+    if not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+        morning = morning_watch(ctx)
+        steps.append(morning)
+        if not (morning.stop and morning.stop.status == "sleep_missing"):
+            return steps
+    steps.append(bedtime_watch(ctx))
+    return steps
 
-    def key_for_id(activity_id):
-        return hmac.new(bridge.token.encode(), f"{target_date}:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
-    try:
-        facts = activity(garmin, tz, now, delivered, latest=not per_activity,
-                         key_for_id=key_for_id if per_activity else str, requested_id=args.activity_id,
-                         await_new=per_activity)
-    except Outcome as outcome:
-        if outcome.details.pop("awaiting_activity", False):
-            outcome.details["bridge"] = report_awaiting_activity(bridge, target_date)
-        raise
-    morning_context = _extract_slot_card(status_data, "morning")
-    if morning_context and (morning_context.get("for_date") != target_date
-                            or (morning_context.get("expires_at") or 0) <= now.timestamp()):
-        morning_context = None
-    card = (
-        coach.build_planned_activity_card(facts, plan, lang=card_lang, timezone=tz,
-                                          morning_card=morning_context, coach_plan=args.coach_plan)
-        if plan is not None else None
-    ) or build_activity_card(facts, lang=card_lang)
-    if plan is not None:
-        primary = coach.find_activity_session(plan, facts)
-        if primary is not None:
-            facts["planned_session"] = primary
-    if args.coach_detail is not None:
-        card["detail"] = args.coach_detail.strip()
-    if card.get("plan"):
-        over = coach.reader_limit_error("--coach-plan", card["plan"])
-        if over:
-            raise Outcome(EXIT_CONFIG, "error", f"{over} (the limit counts the label and time)")
-    if activity_read_only:
-        facts["today_load"] = read_today_load(garmin, now.date())
-        facts["planned_sessions"] = coach.find_today_sessions(plan, target_date)
-        facts["morning_context"] = None
-        if morning_context:
-            facts["morning_context"] = {k: morning_context[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan")
-                                        if morning_context.get(k) is not None}
-        night = _extract_slot_card(status_data, "bedtime")
-        facts["bedtime_context"] = None
-        night_of = bedtime_anchor(now, post=True).isoformat()
-        if (night and night.get("for_date") == night_of and night.get("state") == "bedtime"
-                and (night.get("expires_at") or 0) > now.timestamp()):
-            facts["bedtime_context"] = {k: night[k] for k in ("ver", "headline", "detail") if k in night}
-        facts["status"] = "awaiting_agent" if awaiting_activity_review else "preview"
-        facts["bridge"] = {"action": "preview", "per_activity": per_activity, "card_lang": card_lang, "card": card}
-        return facts
-    end_at = facts["activity"]["activity_end_at"]
-    deadline = end_at + (30 if args.night_action else 180) * 60 if end_at is not None else None
-    record_only = args.record_only or deadline is None or deadline <= now.timestamp()
-    payload = {"state": "payoff", "for_date": target_date, "record_only": True} if record_only else dict(card)
-    if end_at is not None:
-        payload["activity_end_at"] = end_at
-    if not record_only:
-        if not args.night_action:
-            midnight = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), tzinfo=tz)
-            deadline = min(deadline, int(midnight.timestamp()))
-        payload.pop("show_in_min", None)
-        payload["show_at"] = int(now.timestamp())
-        payload.pop("expires_in_min", None)
-        payload["expires_at"] = deadline
-        if args.night_action:
-            payload["night_action"] = True
-    plan_fit = None if record_only else fit_plan_to_watch("day", payload)
-    if not record_only:
-        payload_bytes = sync_response_bytes("day", payload)
-        max_bytes = bridge_limits("max_sync_response_bytes")
-        if payload_bytes > max_bytes:
-            raise Outcome(
-                EXIT_CONFIG,
-                "error",
-                f"watch sync payload is {payload_bytes} bytes (max {max_bytes}); shorten --coach-detail",
-            )
-    payload["activity_key"] = key_for_id(facts["activity"]["id"])
-    resp = bridge.put_card("day", payload)
-    if isinstance(resp, dict) and resp.get("duplicate") is True:
-        raise Outcome(EXIT_DONE, "already_sent", "the Bridge already processed this activity")
-    disposition = resp.get("disposition") if isinstance(resp, dict) else None
-    if disposition in ("superseded", "held", "recorded", "expired", "suppressed"):
-        facts["status"] = "record_only"
-        facts["bridge"] = {"action": "record_only", "slot": slot, "disposition": disposition,
-                           "per_activity": per_activity}
-        return facts
-    if record_only or type(extract_ver(resp)) is not int or extract_ver(resp) < 1:
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm this activity disposition")
-    facts["bridge"] = {
-        "action": "set_card",
-        "slot": "day",
-        "for_date": target_date,
-        "state": card["state"],
-        "ver": extract_ver(resp),
-        "per_activity": per_activity,
-        "card_lang": card_lang,
-        "card": {k: v for k, v in payload.items() if k != "activity_key"},
-        **({"plan_fit": plan_fit} if plan_fit else {}),
-    }
-    facts["next_step"] = ACTIVITY_REFRESH_NEXT_STEP
-    return facts
+def after_morning_card(ctx):
+    """Follow-up of a submitted morning card: tonight's bedtime card."""
+    if ctx.options.channel == "watch" and "bedtime" in ctx.options.services:
+        return [bedtime_watch(ctx)]
+    return []
 
-def _resolve_setup_tz(args, saved):
-    if getattr(args, "tz", None) or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
-        return timezone(args)
-    if saved and saved.get("timezone"):
-        return timezone(argparse.Namespace(tz=saved["timezone"]))
-    return timezone(args)
 
-def _build_slot_args(base_args, command, *, tz_name, post, plan=None, wake=None, buffer_min=None,
-                     lead_min=None, preview=False, host_jobs=None):
-    return argparse.Namespace(
-        command=command,
-        tz=tz_name,
-        key_file=getattr(base_args, "key_file", None),
-        now=getattr(base_args, "now", None),
-        bridge_url=getattr(base_args, "bridge_url", None),
-        bridge_token=getattr(base_args, "bridge_token", None),
-        token_file=getattr(base_args, "token_file", None),
-        lang=getattr(base_args, "lang", None),
-        force=False,
-        text=False,
-        post=post,
-        plan=plan,
-        preview=preview,
-        full=False,
-        hold=False,
-        refresh=False,
-        withdraw=False,
-        host_jobs=host_jobs,
-        coach_detail=None,
-        state=None,
-        headline=None,
-        sub=None,
-        recovery_score=None,
-        suggest=None,
-        target_load=None,
-        coach_plan=None,
-        activity_id=None,
-        record_only=False,
-        night_action=False,
-        wake=wake,
-        buffer=services.DEFAULT_BUFFER_MIN if buffer_min is None else buffer_min,
-        lead=services.DEFAULT_LEAD_MIN if lead_min is None else lead_min,
-        workout_quiet=0,
-    )
+def after_activity_card(ctx, published):
+    """Follow-up of a submitted workout: the next workout, else a quiet refresh of today's advice."""
+    if ctx.options.channel != "watch":
+        return [activity_chat(ctx)]
+    nxt = activity_watch(ctx, catch_up=True)
+    if nxt.tasks or not published:
+        return [nxt]
+    if slot_card(ctx.bridge.status(), "morning", ctx.today) is None:
+        return [nxt]
+    return [nxt, refresh(ctx)]
 
-def _read_webhook_reason(args):
-    if getattr(args, "reason", None):
-        return args.reason.strip()
-    payload_arg = getattr(args, "payload", None)
-    if not payload_arg:
-        raise Outcome(EXIT_CONFIG, "error", "pass --reason or --payload <FILE|-> to `run webhook`")
-    try:
-        raw = sys.stdin.read() if payload_arg == "-" else pathlib.Path(payload_arg).read_text(encoding="utf-8")
-        data = json.loads(raw) if raw.strip() else {}
-    except (OSError, json.JSONDecodeError) as exc:
-        raise Outcome(EXIT_CONFIG, "error", f"invalid webhook payload: {exc}") from None
-    if not isinstance(data, dict) or not isinstance(data.get("reason"), str) or not data["reason"].strip():
-        raise Outcome(EXIT_CONFIG, "error", "webhook payload must be a JSON object with a non-empty reason")
-    return data["reason"].strip()
 
-def _run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min, garmin_factory, bridge_factory):
-    sub_args = _build_slot_args(
-        args, "bedtime", tz_name=str(tz), post=(channel == "watch"),
-        wake=wake, buffer_min=buffer_min, lead_min=lead_min,
-    )
-    try:
-        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-                 if channel == "watch"
-                 else run_local(sub_args, tz, now, garmin_factory=garmin_factory))
-    except Outcome as err:
-        if err.code in (EXIT_DONE, EXIT_LATER):
-            return {"step": "bedtime", "result": err.status, "reason": err.reason}
-        raise
-    bridge_info = facts.get("bridge") or {}
-    return {
-        "step": "bedtime",
-        "result": bridge_info.get("action") or facts.get("status", "ready"),
-        **({"ver": bridge_info["ver"]} if bridge_info.get("ver") is not None else {}),
-        **({"in_bed_by": facts["in_bed_by"]} if facts.get("in_bed_by") is not None else {}),
-        **({"remind_at": facts["remind_at"]} if facts.get("remind_at") is not None else {}),
-    }
-
-def _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory):
-    sub_args = _build_slot_args(
-        args, "activity", tz_name=str(tz), post=(channel == "watch"),
-        plan=plan_path, preview=True,
-    )
-    try:
-        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-                 if channel == "watch"
-                 else run_local(sub_args, tz, now, garmin_factory=garmin_factory))
-    except Outcome as err:
-        if err.code in (EXIT_DONE, EXIT_LATER):
-            return {"step": "activity", "result": err.status, "reason": err.reason}, None
-        raise
-    activity_id = (facts.get("activity") or {}).get("id")
-    if channel == "watch":
-        task = {
-            "task_kind": "activity_card",
-            "activity_id": activity_id,
-            "remaining_activities": facts.get("remaining_activities", 0),
-            "evidence": facts,
-            "submit_hint": f"python3 scripts/brief.py activity --post --activity-id {activity_id} --coach-detail <TEXT>",
-            "skip_hint": f"python3 scripts/brief.py activity --post --activity-id {activity_id} --record-only",
-        }
-    else:
-        task = {
-            "task_kind": "activity_chat",
-            "activity_id": activity_id,
-            "remaining_activities": facts.get("remaining_activities", 0),
-            "evidence": facts,
-            "submit_hint": f"python3 scripts/brief.py activity --activity-id {activity_id}",
-        }
-    return {"step": "activity", "result": "awaiting_agent", "activity_id": activity_id}, task
-
-def _run_refresh_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory):
-    """Read the facts for a quiet rewrite of today's morning card (step goal reached)."""
-    if channel != "watch":
-        return {"step": "morning_refresh", "result": "ignored", "reason": "a refresh revises the watch card"}, None
-    sub_args = _build_slot_args(args, "morning", tz_name=str(tz), post=False, plan=plan_path)
-    sub_args.refresh = True
-    try:
-        facts = run_refresh(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-    except Outcome as err:
-        if err.code in (EXIT_DONE, EXIT_LATER):
-            return {"step": "morning_refresh", "result": err.status, "reason": err.reason}, None
-        raise
-    task = {
-        "task_kind": "morning_refresh",
-        "command": "python3 scripts/brief.py morning --refresh",
-        "evidence": facts,
-        "submit_hint": ("python3 scripts/brief.py morning --refresh --post --coach-detail <TEXT> "
-                        "(--sub <TEXT> | --suggest ACTIVITY MINUTES) [--headline <TEXT>] [--state push|easy|rest]"),
-    }
-    return {"step": "morning_refresh", "result": "awaiting_agent"}, task
-
-def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, trigger_tier,
-                      wake, buffer_min, lead_min, plan_path, garmin_factory, bridge_factory):
-    actions = []
-    bedtime_enabled = "bedtime" in enabled
-    sub_args = _build_slot_args(
-        args, "morning", tz_name=str(tz), post=(channel == "watch"),
-        plan=plan_path, host_jobs=getattr(args, "host_jobs", None),
-    )
-    try:
-        facts = (run_post(sub_args, tz, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-                 if channel == "watch"
-                 else run_local(sub_args, tz, now, garmin_factory=garmin_factory))
-    except Outcome as err:
-        if err.code == EXIT_LATER:
-            actions.append({"step": "morning", "result": err.status, "reason": err.reason})
-            retry_at = None
-            recheck = (err.details.get("bridge") or {}).get("recheck_at") or []
-            if trigger_tier == "timer" and recheck:
-                retry_at = dt.datetime.fromtimestamp(recheck[0], tz).isoformat()
-            return {
-                "kind": "run_result",
-                "slot": slot_label,
-                **({"reason": reason} if reason else {}),
-                "status": "done",
-                "actions_taken": actions,
-                "retry_at": retry_at,
-            }
-        if err.code == EXIT_DONE:
-            actions.append({"step": "morning", "result": err.status, "reason": err.reason})
-            if err.status == "sleep_missing" and bedtime_enabled and channel == "watch":
-                actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
-                                                 garmin_factory, bridge_factory))
-            return {
-                "kind": "run_result",
-                "slot": slot_label,
-                **({"reason": reason} if reason else {}),
-                "status": "done",
-                "actions_taken": actions,
-                "retry_at": None,
-            }
-        raise
-
-    if channel == "watch":
-        if facts.get("status") == "published":
-            ver = (facts.get("bridge") or {}).get("ver")
-            actions.append({"step": "morning", "result": "published", **({"ver": ver} if ver is not None else {})})
-            if bedtime_enabled:
-                actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
-                                                 garmin_factory, bridge_factory))
-            return {
-                "kind": "run_result",
-                "slot": slot_label,
-                **({"reason": reason} if reason else {}),
-                "status": "done",
-                "actions_taken": actions,
-                "retry_at": None,
-            }
-        actions.append({"step": "morning", "result": "awaiting_agent"})
-        task = {
-            "task_kind": "morning_card",
-            "evidence": facts,
-            "submit_hint": (
-                "python3 scripts/brief.py morning --post --coach-detail <TEXT> "
-                "(--headline <TEXT> | --recovery-score N) (--sub <TEXT> | --suggest ACTIVITY MINUTES)"
-            ),
-        }
-        return {
-            "kind": "run_result",
-            "slot": slot_label,
-            **({"reason": reason} if reason else {}),
-            "status": "needs_agent",
-            "actions_taken": actions,
-            "tasks": [task],
-            # Repeat this run's choices so the follow-up works on a host without the saved setup.
-            "follow_up": services.run_command("morning", channel, str(tz), wake, buffer_min, lead_min,
-                                              getattr(args, "plan", None), trigger_tier, enabled)
-                         if bedtime_enabled else None,
-            "retry_at": None,
-        }
-
-    # Chat mode
-    if facts.get("status") == "awaiting_data":
-        actions.append({"step": "morning", "result": "awaiting_data"})
-        return {
-            "kind": "run_result",
-            "slot": slot_label,
-            "status": "done",
-            "actions_taken": actions,
-            "retry_at": None,
-        }
-    actions.append({"step": "morning", "result": "ready"})
-    return {
-        "kind": "run_result",
-        "slot": slot_label,
-        "status": "needs_agent",
-        "actions_taken": actions,
-        "tasks": [{"task_kind": "morning_chat", "evidence": facts}],
-        "retry_at": None,
-    }
-
-def run_slot(args, garmin_factory=None, bridge_factory=None):
-    """Single deterministic entrypoint for morning, evening, and webhook runs."""
-    if args.slot == "webhook":
-        reason = _read_webhook_reason(args)
+def run_job(ctx, slot, event=None, host_jobs=None):
+    """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event."""
+    reason = None
+    if slot == "webhook":
+        reason = event["reason"]
         if reason == "ping":
-            return {
-                "kind": "run_result",
-                "slot": "webhook",
-                "reason": "ping",
-                "status": "done",
-                "pong": True,
-                "actions_taken": [{"step": "webhook", "result": "pong"}],
-                "retry_at": None,
-            }
-        if reason not in ("morning_awaiting_sleep", "activity_completed", "step_goal"):
-            return {
-                "kind": "run_result",
-                "slot": "webhook",
-                "reason": reason,
-                "status": "done",
-                "actions_taken": [{"step": "webhook", "result": "ignored"}],
-                "retry_at": None,
-            }
-    else:
-        reason = None
-
-    path = state_dir() / "services.json"
-    try:
-        saved = services.load_preference(path)
-    except ValueError:
-        saved = None
-    tz = _resolve_setup_tz(args, saved)
-    now = parse_now(args.now, tz)
-    channel = run_channel(args, saved)
-    # A job runs with the options its command carries, like --channel and --wake; the saved setup
-    # fills in only what the command leaves out. setup and teardown print the commands to apply.
-    enabled = set(args.services or (saved or {}).get("services") or (
-        services.WATCH_DEFAULT_SERVICES if channel == "watch" else services.CHAT_DEFAULT_SERVICES
-    ))
-    sched = (saved or {}).get("schedule") or {}
-    wake = args.wake or sched.get("wake")
-    buffer_min = args.buffer if args.buffer is not None else sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
-    lead_min = args.lead if args.lead is not None else sched.get("lead_min", services.DEFAULT_LEAD_MIN)
-    plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
-    trigger_tier = args.trigger or (saved or {}).get("trigger_tier")
-    if trigger_tier is None:
-        # Every job `setup` prints passes --trigger; a run with neither it nor a saved setup is not one.
-        raise Outcome(EXIT_CONFIG, "error",
-                      "no trigger tier: run `brief.py setup` and make the host jobs match its required_triggers")
-
-    wanted = "morning" if (args.slot == "morning" or reason in ("morning_awaiting_sleep", "step_goal")) else (
-        "activity" if reason == "activity_completed" else None)
-    if wanted and wanted not in enabled:
+            return run_result("run webhook", [Step([action("webhook", "pong")])], reason=reason, pong=True)
+        if reason not in limits.WEBHOOK_REASONS:
+            return run_result("run webhook", [Step([action("webhook", "ignored")])], reason=reason)
+    wanted = ("morning" if slot == "morning" or reason in ("morning_awaiting_sleep", "step_goal")
+              else "activity" if reason == "activity_completed" else None)
+    if wanted and wanted not in ctx.options.services:
         # A shared job or webhook can outlive a stopped service; do nothing for it.
-        return {
-            "kind": "run_result",
-            "slot": args.slot,
-            **({"reason": reason} if reason else {}),
-            "status": "done",
-            "actions_taken": [{"step": wanted, "result": "disabled"}],
-            "retry_at": None,
-        }
-
-    if args.slot == "morning" or reason == "morning_awaiting_sleep":
-        return _run_morning_flow(
-            args, tz, now, slot_label=args.slot, reason=reason, channel=channel,
-            enabled=enabled, trigger_tier=trigger_tier, wake=wake, buffer_min=buffer_min,
-            lead_min=lead_min, plan_path=plan_path, garmin_factory=garmin_factory,
-            bridge_factory=bridge_factory,
-        )
-
-    if reason == "step_goal":
-        step, task = _run_refresh_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
-        result = {
-            "kind": "run_result",
-            "slot": "webhook",
-            "reason": "step_goal",
-            "status": "needs_agent" if task else "done",
-            "actions_taken": [step],
-            "retry_at": None,
-        }
-        if task:
-            result["tasks"] = [task]
-        return result
-
-    if reason == "activity_completed":
-        step, task = _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
-        result = {
-            "kind": "run_result",
-            "slot": "webhook",
-            "reason": "activity_completed",
-            "status": "needs_agent" if task else "done",
-            "actions_taken": [step],
-            "retry_at": None,
-        }
-        if task:
-            result["tasks"] = [task]
-        return result
-
-    # Evening slot: always run bedtime first so a missing activity never skips the bedtime card,
-    # and a failed bedtime card never skips the activity review.
-    actions = []
-    bedtime_error = None
-    if "bedtime" in enabled:
-        try:
-            actions.append(_run_bedtime_step(args, tz, now, channel, wake, buffer_min, lead_min,
-                                             garmin_factory, bridge_factory))
-        except Outcome as err:
-            bedtime_error = err
-            actions.append({"step": "bedtime", "result": "error", "exit_code": err.code, "reason": err.reason})
-    task = None
-    if "activity" in enabled:
-        step, task = _run_activity_step(args, tz, now, channel, plan_path, garmin_factory, bridge_factory)
-        actions.append(step)
-    if bedtime_error is not None and task is None:
-        # Nothing is left for the agent, so exit with the bedtime failure and show every step taken.
-        raise Outcome(bedtime_error.code, bedtime_error.status, bedtime_error.reason,
-                      details={**bedtime_error.details, "slot": "evening", "actions_taken": actions},
-                      report=bedtime_error.report)
-    result = {
-        "kind": "run_result",
-        "slot": "evening",
-        "status": "needs_agent" if task else "done",
-        "actions_taken": actions,
-        "retry_at": None,
-    }
-    if task:
-        result["tasks"] = [task]
-    return result
-
-
-def run_local(args, tz, now, garmin_factory=None):
-    """Chat mode: read Garmin and keep the once-per-day markers on this machine."""
-    garmin = make_garmin(args, garmin_factory)
-    if args.command == "activity":
-        try:
-            return local_activity(args, garmin, tz, now)
-        except (sqlite3.Error, OSError):
-            raise Outcome(EXIT_CONFIG, "error", "cannot access private activity receipts; check the state directory") from None
-    marker = state_dir() / "sent.json"
-    state = read_json(marker) or {}
-    if args.command == "morning":
-        plan = load_optional_plan(args)
-        facts = morning(garmin, tz, now, state, args.force, withhold=False)
-        facts["planned_sessions"] = coach.find_today_sessions(plan, facts["date"])
-        # Same wait as the watch card: a usual wearer gets no brief without last night's sleep.
-        if facts["overnight_upload_pending"] and usual_wearer(facts["sleep"]["recorded_prev_7"]):
-            if not morning_window_closed(now, tz, now.date()):
-                facts["status"] = "awaiting_data"
-                return withhold_partial_readings(facts)
-            state["morning"] = facts["date"]
-            write_private(marker, state)
-            raise Outcome(EXIT_DONE, "sleep_missing",
-                          f"last night's sleep did not reach Garmin before {SLEEP_WAIT_HOUR}:00; no morning brief today")
-        # Readings withheld below still count as data having arrived, as before.
-        evidence = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
-                    facts["resting_hr"]["today"], facts["respiration"]["last_night"], facts["spo2_avg_sleep"],
-                    facts["body_battery"]["now"])
-        withhold_partial_readings(facts)
-        if not any(value is not None for value in evidence) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
-            facts["status"] = "awaiting_data"
-            return facts
-        state["morning"] = facts["date"]
-    elif args.command == "bedtime":
-        facts = bedtime(garmin, tz, now, args.wake, args.buffer, args.lead, state, args.force)
-        state["bedtime"] = facts["night_of"]
-    write_private(marker, state)
-    return facts
+        steps = [Step([action(wanted, "disabled")])]
+    elif slot == "morning" or reason == "morning_awaiting_sleep":
+        steps = morning_flow(ctx, host_jobs)
+    elif reason == "step_goal":
+        steps = [refresh(ctx) if ctx.options.channel == "watch"
+                 else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
+    elif reason == "activity_completed":
+        steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
+    else:
+        steps = evening_flow(ctx)
+    return run_result(f"run {slot}", steps, reason=reason)

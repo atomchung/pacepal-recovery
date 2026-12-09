@@ -1,7 +1,6 @@
 """Dated evidence from Garmin readings: morning, bedtime, activities and the wait for sleep."""
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 import math
 import os
@@ -9,10 +8,12 @@ import pathlib
 import re
 import statistics
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 import coach
+import errors
 import journal
-from errors import EXIT_CONFIG, EXIT_DONE, EXIT_LATER, Outcome
-from state import read_json, state_dir, write_private
+import state
+from errors import done, later
 from garmin_client import activity_local_date, activity_type_key, fetch_activities_range, nights_list, normalize_activity
 
 
@@ -21,7 +22,7 @@ from garmin_client import activity_local_date, activity_type_key, fetch_activiti
 # The morning window closes WAIT_CUTOFF_MARGIN_SECONDS early, so a run never reports a cutoff that
 # Bridge would reject as already passed. A usual wearer recorded sleep on at least SLEEP_USUAL_NIGHTS
 # of the 7 nights before last night; an empty sleep history counts as none. Everyone else, and
-# everyone on a Bridge without the wait, gets the card without sleep right away.
+# Everyone else gets the card without sleep right away.
 SLEEP_WAIT_HOUR = 18
 
 SLEEP_USUAL_NIGHTS = 4
@@ -71,7 +72,7 @@ def parse_hhmm(text, option):
     try:
         return dt.time.fromisoformat(text)
     except (TypeError, ValueError):
-        raise Outcome(EXIT_CONFIG, "error", f"{option} must be HH:MM") from None
+        raise errors.BriefError(errors.CONFIG, f"{option} must be HH:MM") from None
 
 def parse_now(text, tz):
     if not text:
@@ -80,7 +81,7 @@ def parse_now(text, tz):
     try:
         parsed = dt.datetime.fromisoformat(normalized)
     except (TypeError, ValueError):
-        raise Outcome(EXIT_CONFIG, "error", "--now must be an ISO datetime") from None
+        raise errors.BriefError(errors.CONFIG, "--now must be an ISO datetime") from None
     return parsed.astimezone(tz) if parsed.tzinfo is not None else parsed.replace(tzinfo=tz)
 
 def circular_median_minutes(minutes_list):
@@ -129,7 +130,7 @@ def fetch_morning_activities(garmin, tz, now):
     yesterday = (now.date() - dt.timedelta(days=1)).isoformat()
     try:
         items, complete = fetch_activities_range(garmin, yesterday, today)
-    except Outcome:
+    except errors.BriefError:
         return [], None, False, []
     matched = [normalize_activity(item) for item in items if activity_local_date(item) in (yesterday, None)]
     total_minutes = sum(a["minutes"] for a in matched if a["minutes"] is not None)
@@ -165,7 +166,7 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
         result["yesterday_load"] = sum(loads)
     try:
         items, complete = fetch_activities_range(garmin, result["start"], result["end"])
-    except Outcome:
+    except errors.BriefError:
         return result
     if not complete:
         return result
@@ -187,25 +188,25 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
         result["median_training_day_load"] = statistics.median(totals)
     return result
 
-def load_optional_plan(args):
-    """Load optional plan.json from --plan (strict) or GARMIN_COACH_PLAN (graceful if missing)."""
-    explicit = (getattr(args, "plan", None) or "").strip()
-    env_path = os.environ.get("GARMIN_COACH_PLAN", "").strip()
-    chosen = explicit or env_path
+def load_plan(path=None):
+    """The coach plan from `path` (must exist) or GARMIN_COACH_PLAN (skipped when missing), else None."""
+    explicit = (path or "").strip()
+    chosen = explicit or os.environ.get("GARMIN_COACH_PLAN", "").strip()
     if not chosen:
         return None
     p = pathlib.Path(chosen).expanduser()
     if not p.exists():
         if explicit:
-            raise Outcome(EXIT_CONFIG, "error", f"plan file not found: {p}")
+            raise errors.BriefError(errors.CONFIG, f"plan file not found: {p}")
         return None
     try:
         plan = coach.load_plan_file(p)
     except (OSError, ValueError) as err:
-        raise Outcome(EXIT_CONFIG, "error", f"invalid plan file {p}: {err}") from None
+        raise errors.BriefError(errors.CONFIG, f"invalid plan file {p}: {err}") from None
     validation = coach.validate_plan(plan)
     if not validation["valid"]:
-        raise Outcome(EXIT_CONFIG, "invalid_plan", "; ".join(validation["errors"]))
+        raise errors.BriefError(errors.CONFIG, "invalid plan: " + "; ".join(validation["errors"]),
+                                details={"plan_errors": validation["errors"]})
     return plan
 
 def previous_week(today):
@@ -296,34 +297,13 @@ def read_today_load(garmin, today):
     Degrades to nulls when the read fails, so a review or refresh never fails on it."""
     try:
         return today_load(daily_summary_row(garmin.summary(today.isoformat()), today))
-    except Outcome:
+    except errors.BriefError:
         return today_load({})
 
-def morning_preview(garmin, tz, now):
-    """Summarize currently available readings for a private, on-demand chat preview."""
-    today = now.date()
-    summary, _, history = overnight_readings(garmin, tz, today)
-    last = history["last"]
-    pending = not sleep_arrived(last)
-    slept = last.get("sleepTimeSeconds")
-    heart = {} if pending else dated_reading(garmin.heart_rate(today.isoformat()), today)
-    return {
-        "kind": "morning_preview",
-        "status": "ready",
-        "date": today.isoformat(),
-        "timezone": str(tz),
-        "sleep_minutes": round(slept / 60) if slept else None,
-        "hrv_ms": summary.get("lastNightAvg"),
-        "resting_hr_bpm": heart.get("restingHeartRate"),
-        "overnight_upload_pending": pending,
-    }
-
-def morning(garmin, tz, now, state, force, history=None, withhold=True):
+def morning(garmin, tz, now, history=None, withhold=True):
     """Dated morning evidence. With withhold, readings that are unreliable before last night's upload
     are nulled (see withhold_partial_readings); the caller applies it otherwise."""
     today = now.date()
-    if not force and state.get("morning") == today.isoformat():
-        raise Outcome(EXIT_DONE, "already_sent", f"morning brief for {today} was already printed")
     summary, arrived, history = overnight_readings(garmin, tz, today, history)
     nights, last = history["nights"], history["last"]
     pending = not sleep_arrived(last)
@@ -419,13 +399,13 @@ def night_hrv_lag(garmin, tz, night):
 def hrv_lag_history(garmin, tz, today, nights):
     """HRV arrival delays (minutes after sleep end) over up to WAIT_LAG_NIGHTS recent recorded nights.
 
-    Each night's HRV is read at most once per local date: results are cached in the private state
+    Each night's HRV is read at most once per local date: results are cached in the state cache
     directory when it is writable, and recomputed on every run when it is not."""
     recent = recent_recorded_nights(nights, today, WAIT_LAG_NIGHTS)
     path, known = None, {}
     try:
-        path = state_dir() / "morning-wait.json"
-        cached = read_json(path) or {}
+        path = state.cache_path("hrv-lag.json")
+        cached = state.read_json(path) or {}
         if isinstance(cached, dict) and cached.get("for_date") == today.isoformat() and isinstance(cached.get("hrv_lag_minutes"), dict):
             known = cached["hrv_lag_minutes"]
     except OSError:
@@ -437,7 +417,7 @@ def hrv_lag_history(garmin, tz, today, nights):
     finally:
         if missing and path is not None:
             try:
-                write_private(path, {"for_date": today.isoformat(), "hrv_lag_minutes": known})
+                state.write_private_json(path, {"for_date": today.isoformat(), "hrv_lag_minutes": known})
             except OSError:
                 pass
     return [known[n["calendarDate"]] for n in recent if type(known.get(n["calendarDate"])) is int]
@@ -470,9 +450,9 @@ def recheck_times(now_ts, until, anchor, lags, limit):
         kept.append(when)
     return kept[:limit]
 
-def bedtime_anchor(now, post=False):
-    """The evening date this night starts (06:00+ in --post mode, 12:00+ in local mode)."""
-    cutoff_hour = 6 if post else 12
+def bedtime_anchor(now, watch=False):
+    """The evening date this night starts: from 06:00 for the watch card, from 12:00 in chat."""
+    cutoff_hour = 6 if watch else 12
     return now.date() if now.hour >= cutoff_hour else now.date() - dt.timedelta(days=1)
 
 def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=None):
@@ -489,29 +469,33 @@ def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=None):
     remind_utc = in_bed_utc - dt.timedelta(minutes=lead_min)
     return wake_utc.astimezone(tz), in_bed_utc.astimezone(tz), remind_utc.astimezone(tz)
 
-def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=False):
+def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
+    """Tonight's schedule from Garmin's sleep need, or a Stop when it cannot be sized yet.
+
+    watch: the card is published ahead of the reminder time; in chat the reminder waits until it is due."""
     if not 1 <= lead_min <= 1440:
-        raise Outcome(EXIT_CONFIG, "error", "--lead must be between 1 and 1440 minutes (zero lead leaves no visible window)")
-    anchor = bedtime_anchor(now, post=post)
-    if not force and state.get("bedtime") == anchor.isoformat():
-        raise Outcome(EXIT_DONE, "already_sent", f"bedtime reminder for the night of {anchor} was already printed")
+        raise errors.BriefError(errors.CONFIG, "--lead must be between 1 and 1440 minutes "
+                                "(zero lead leaves no visible window)")
+    if not 0 <= buffer_min <= 240:
+        raise errors.BriefError(errors.CONFIG, "--buffer must be between 0 and 240 minutes")
+    anchor = bedtime_anchor(now, watch=watch)
     start_day = anchor - dt.timedelta(days=13)
     raw = garmin.sleep_nights(start_day.isoformat(), anchor.isoformat())
     nights = nights_list(raw)
     if not nights:
-        raise Outcome(EXIT_LATER, "later", "no recent sleep in Garmin to size tonight's need")
+        return later("not_synced", "no recent sleep in Garmin to size tonight's need")
     latest = max(nights, key=lambda n: n["calendarDate"])
     basis = "last_night"
     if latest["calendarDate"] != anchor.isoformat() or not sleep_arrived(latest):
         # Today's sleep summary is missing. A usual wearer's may still arrive before the morning cutoff;
         # otherwise size tonight from the usual need and wake time, so bedtime never waits on it.
         if usual_wearer(recorded_prev_7(nights, anchor)) and not morning_window_closed(now, tz, anchor):
-            raise Outcome(EXIT_LATER, "later", "today's sleep summary has not reached Garmin yet")
+            return later("not_synced", "today's sleep summary has not reached Garmin yet")
         recorded = sorted((n for n in nights if n.get("sleepTimeSeconds")), key=lambda n: n["calendarDate"], reverse=True)
         latest = next((n for n in recorded if (n.get("nextSleepNeed") or {}).get("baseline")
                        or (n.get("sleepNeed") or {}).get("baseline")), None)
         if latest is None:
-            raise Outcome(EXIT_LATER, "later", "no recorded night in the last 14 days to size tonight's need")
+            return later("not_synced", "no recorded night in the last 14 days to size tonight's need")
         basis = "usual"
         tonight = {"baseline": (latest.get("nextSleepNeed") or {}).get("baseline")
                    or (latest.get("sleepNeed") or {}).get("baseline")}
@@ -521,7 +505,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
     actual_need = tonight.get("actual")
     need = actual_need or baseline_need
     if not need:
-        raise Outcome(EXIT_LATER, "later", "Garmin has no sleep need for tonight yet")
+        return later("not_synced", "Garmin has no sleep need for tonight yet")
     delta_need = (actual_need - baseline_need) if (actual_need is not None and baseline_need is not None) else None
     usual_end = usual_wake_minutes(nights, anchor + dt.timedelta(days=1)) if basis == "usual" else None
     if wake_arg:
@@ -531,11 +515,11 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, state, force, post=
     else:
         end = (latest.get("sleepAlignment") or {}).get("optimalSleepWindowEndMins")
         if end is None:
-            raise Outcome(EXIT_CONFIG, "error", "pass --wake HH:MM; Garmin gave no optimal sleep window")
+            raise errors.BriefError(errors.CONFIG, "pass --wake HH:MM; Garmin gave no optimal sleep window")
         wake_time, wake_source = (dt.datetime.min + dt.timedelta(minutes=end % 1440)).time(), "garmin_optimal_window"
     wake, in_bed_by, remind_at = bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=tz)
-    if not post and now < remind_at:
-        raise Outcome(EXIT_LATER, "later", f"bedtime reminder is due at {hhmm(remind_at)}")
+    if not watch and now < remind_at:
+        return later("not_due", f"bedtime reminder is due at {hhmm(remind_at)}", remind_at=hhmm(remind_at))
     habit_starts = []
     for item in nights:
         day = dt.date.fromisoformat(item["calendarDate"])
@@ -582,12 +566,13 @@ def activity_end_epoch(row, start, now):
         pass
     return None
 
-def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, requested_id=None,
-             await_new=False):
-    """Return one undelivered activity and dated evidence for the rest of today's plan.
+def activity(garmin, tz, now, handled, *, key_for_id=str, requested_id=None, await_new=False):
+    """Today's completed activities not handled yet, oldest first (``pending``), or a Stop.
 
-    await_new: when every activity Garmin has for today was already handled, report that a new one
-    is awaited (exit 10) instead of already_sent (exit 11). The Bridge post path uses it.
+    handled: delivery keys already handled, compared with key_for_id(activity id).
+    await_new: when every activity Garmin has for today was handled, a new one is awaited (exit 10)
+    instead of nothing to do (exit 11); the watch uses it, since a just-saved workout may still be
+    on its way to Garmin.
     """
     today = now.date().isoformat()
     yesterday = (now.date() - dt.timedelta(days=1)).isoformat()
@@ -619,35 +604,33 @@ def activity(garmin, tz, now, delivered, *, latest=False, key_for_id=str, reques
             known_ids.add(identity)
     records.sort(key=lambda record: (record[1]["activity_end_at"] or record[0].timestamp(), str(record[1]["id"])))
     if not records:
-        raise Outcome(EXIT_LATER, "later", "no identified completed activity synced for today yet",
-                      {"awaiting_activity": True})
-    pending = [item for _, item in records if key_for_id(item["id"]) not in delivered]
+        return later("awaiting_activity", "no identified completed activity synced for today yet")
+    pending = [item for _, item in records if key_for_id(item["id"]) not in handled]
     if requested_id is not None:
-        selected = next((item for _, item in records if str(item["id"]) == requested_id), None)
+        selected = next((item for _, item in records if str(item["id"]) == str(requested_id)), None)
         if selected is None:
-            raise Outcome(EXIT_LATER, "later", "the requested activity is not available for this local date")
+            return later("not_synced", "the requested activity is not available for this local date")
         if selected not in pending:
-            raise Outcome(EXIT_DONE, "already_sent", "the requested activity was already processed")
-        pending = [selected] + [item for item in pending if item is not selected]
-    if latest:
-        pending = [pending[0] if requested_id is not None else records[-1][1]]
+            return done("already_sent", "the requested activity was already handled")
+        pending = [selected]
     if not pending and await_new:
-        # Every activity Garmin has for today was handled; a workout the watch just saved may not
-        # have reached Garmin yet. Bridge opens a wait only when this answers its activity wake.
-        raise Outcome(EXIT_LATER, "later", f"no new completed activity synced for {today} yet",
-                      {"awaiting_activity": True})
+        return later("awaiting_activity", f"no new completed activity synced for {today} yet")
     if not pending:
-        raise Outcome(EXIT_DONE, "already_sent", f"all identified activities for {today} were already processed")
+        return done("already_sent", f"all identified activities for {today} were already handled")
     return {"kind": "activity", "status": "ready", "date": today, "timezone": str(tz), "checked_at": hhmm(now),
-            "activity": pending[0], "remaining_activities": len(pending) - 1, "activities_complete": complete,
+            "activity": pending[0], "pending": pending, "remaining_activities": len(pending) - 1,
+            "activities_complete": complete,
             "today_activities": [{k: item[k] for k in ("id", "type", "start_local", "minutes")} for _, item in records],
             "requests": garmin.requests}
 
-def timezone(args):
-    """An IANA name such as Asia/Taipei, or a fixed offset such as +08:00 where tz data is missing."""
-    name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or "").strip()
+
+def timezone(name=None):
+    """An IANA name such as Asia/Taipei, or a fixed offset such as +08:00 where tz data is missing.
+
+    name: --tz; GARMIN_BRIEF_TZ when it is not given."""
+    name = (name or os.environ.get("GARMIN_BRIEF_TZ") or "").strip()
     if not name:
-        raise Outcome(EXIT_CONFIG, "error", "set the user's timezone with --tz or GARMIN_BRIEF_TZ, e.g. Asia/Taipei")
+        raise errors.BriefError(errors.CONFIG, "set the user's timezone with --tz or GARMIN_BRIEF_TZ, e.g. Asia/Taipei")
     offset = re.fullmatch(r"(?:UTC)?([+-])(\d{1,2})(?::?(\d{2}))?", name)
     if offset:
         sign = 1 if offset.group(1) == "+" else -1
@@ -655,46 +638,52 @@ def timezone(args):
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
-        raise Outcome(EXIT_CONFIG, "error", f"unknown timezone {name!r}; use an IANA name or an offset such as +08:00") from None
+        raise errors.BriefError(errors.CONFIG, f"unknown timezone {name!r}; use an IANA name or an offset "
+                                "such as +08:00") from None
 
-def journal_personal_path(args):
-    explicit = (getattr(args, "journal", None) or os.environ.get("GARMIN_BRIEF_JOURNAL", "")).strip()
+
+def timezone_or_utc(name):
+    try:
+        return timezone(name) if (name or os.environ.get("GARMIN_BRIEF_TZ")) else dt.timezone.utc
+    except errors.BriefError:
+        return dt.timezone.utc
+
+
+def journal_personal_path(explicit=None):
+    explicit = (explicit or os.environ.get("GARMIN_BRIEF_JOURNAL", "")).strip()
     return pathlib.Path(explicit).expanduser() if explicit else None
+
 
 def journal_answers_path(journal_path):
     # Keep one history when switching from library defaults to a personal set.
     adjacent = journal.answers_path(journal_path)
     if adjacent and (os.environ.get("GARMIN_BRIEF_JOURNAL_LOG", "").strip() or adjacent.exists()):
         return adjacent
-    return state_dir() / "journal-answers.jsonl"
+    return state.state_dir() / "journal-answers.jsonl"
 
-def load_journal_set(args):
+
+def load_journal_set(explicit=None):
     """The questions to ask: the personal file if set, otherwise the library defaults."""
     library = journal.load_library()
-    path = journal_personal_path(args)
+    path = journal_personal_path(explicit)
     try:
         personal = journal.load_personal(path) if path else journal.default_personal(library)
     except journal.JournalError as err:
-        raise Outcome(EXIT_CONFIG, "invalid_journal", str(err)) from None
-    questions, errors = journal.validate_personal(personal, library)
-    if errors:
-        raise Outcome(EXIT_CONFIG, "invalid_journal", "; ".join(errors))
+        raise errors.BriefError(errors.CONFIG, f"invalid journal: {err}") from None
+    questions, problems = journal.validate_personal(personal, library)
+    if problems:
+        raise errors.BriefError(errors.CONFIG, "invalid journal: " + "; ".join(problems))
     return path, personal, questions
 
-def optional_journal_signals(args, target_date):
-    """Best-effort journal signals for today's brief; returns None if no log exists or invalid."""
+
+def optional_journal_signals(target_date, explicit=None):
+    """Best-effort journal signals for today's brief; None when there is no log or it is invalid."""
     try:
-        path, _, questions = load_journal_set(args)
+        path, _, questions = load_journal_set(explicit)
         log_path = journal_answers_path(path)
         if not log_path.exists():
             return None
-        by_date = journal.read_answers(log_path)
+        by_date = journal.read_answers(log_path, questions)
         return journal.daily_signals(questions, by_date, target_date)
-    except (Outcome, journal.JournalError, OSError, ValueError):
+    except (errors.BriefError, journal.JournalError, OSError, ValueError):
         return None
-
-def timezone_or_utc(name):
-    try:
-        return timezone(argparse.Namespace(tz=name))
-    except Outcome:
-        return dt.timezone.utc
