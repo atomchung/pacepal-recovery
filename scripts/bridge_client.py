@@ -16,9 +16,8 @@ import urllib.request
 import errors
 import http_client
 import state
-from cards import SETUP_HEADLINES
 from garmin_client import CLIENT_VERSION, USER_AGENT
-from limits import MAX_CHECKIN_REASON
+from limits import CHECKIN_REASONS
 
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
 AGENT_HOSTS = ("dot", "grok", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
@@ -197,8 +196,10 @@ class BridgeClient:
 
     def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
         body = {"slot": slot, "for_date": for_date, "result": result}
-        if reason:
-            body["reason"] = str(reason)[:MAX_CHECKIN_REASON]
+        if reason is not None:
+            if reason not in CHECKIN_REASONS:
+                raise ValueError(f"check-in reason {reason!r} is not in limits.json checkin_reasons")
+            body["reason"] = reason
         if until is not None:
             body["until"] = until
         if recheck_at:
@@ -240,5 +241,5 @@ def slot_checked_in(status, slot, for_date, results=("quiet",)):
 
 
 def is_setup_card(card):
-    """The SETUP OK test card. Bridge stores no card kind, so the headline tells it apart."""
-    return bool(card) and card.get("state") == "payoff" and card.get("headline") in SETUP_HEADLINES
+    """The pairing test card, which Bridge stores with kind "setup"."""
+    return bool(card) and card.get("kind") == "setup"

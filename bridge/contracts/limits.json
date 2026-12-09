@@ -1,4 +1,5 @@
 {
+  "contract_version": 3,
   "slots": ["morning", "day", "bedtime"],
   "states": ["rest", "breathe", "bedtime", "easy", "push", "payoff"],
   "tones": ["alert", "caution", "calm", "easy", "good", "payoff", "neutral"],
@@ -29,20 +30,28 @@
     "payoff": "seen"
   },
   "checkin_results": ["quiet", "not_synced", "error", "awaiting_sleep", "awaiting_activity"],
+  "checkin_reasons": [
+    "sleep_missing",
+    "no_recent_sleep",
+    "sleep_not_synced",
+    "sleep_need_missing",
+    "not_due",
+    "beyond_window",
+    "ended",
+    "setup_test",
+    "skipped"
+  ],
   "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise", "step_goal"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
-  "notify_actions": ["ok", "snooze", "dismissed"],
   "text_encoding": "utf-8-bmp-printable",
   "max_lengths": {
     "headline": 18,
     "sub": 26,
     "detail": 120,
     "plan": 72,
-    "notify_title": 20,
-    "notify_sub": 30,
-    "notify_body": 80,
-    "checkin_reason": 120,
-    "app_version": 32
+    "app_version": 32,
+    "webhook_url": 512,
+    "webhook_auth_header": 1024
   },
   "recovery_data": {
     "score": [0, 100],
@@ -57,9 +66,6 @@
     "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
     "code_length": 8,
     "code_ttl_seconds": 900,
-    "claim_grace_seconds": 900,
-    "poll_interval_seconds": 300,
-    "max_codes_per_toggle": 3,
     "secret_min_length": 32,
     "secret_max_length": 256
   },
@@ -77,11 +83,11 @@
     "max_until_ahead_seconds": 64800
   },
   "rate_limits": {
-    "pair_start_per_ip": { "limit": 10, "window_seconds": 600 },
-    "pair_start_global": { "limit": 120, "window_seconds": 600 },
-    "pair_codes_per_watch_hour": { "limit": 6, "window_seconds": 3600 },
-    "pair_poll_per_ip": { "limit": 30, "window_seconds": 600 },
-    "pair_claim_per_ip": { "limit": 10, "window_seconds": 600 },
+    "agent_code_issue_per_ip": { "limit": 10, "window_seconds": 600 },
+    "agent_code_issue_global": { "limit": 120, "window_seconds": 600 },
+    "agent_pairing_status_per_ip": { "limit": 30, "window_seconds": 600 },
+    "watch_code_claim_per_ip": { "limit": 10, "window_seconds": 600 },
+    "pairing_per_ip": { "limit": 60, "window_seconds": 600 },
     "watch_sync_per_credential": { "limit": 30, "window_seconds": 3600 },
     "agent_per_token": { "limit": 60, "window_seconds": 3600 },
     "agent_failure_per_ip": {

@@ -120,7 +120,6 @@ def assert_card_matches_contract(tc: unittest.TestCase, card: dict):
         "decay": "seen",
         "show_at": 1796083200,
         "expires_at": 1796140800,
-        "notify": None,
     }
     if card.get("plan") is not None:
         wire_card["plan"] = card["plan"]

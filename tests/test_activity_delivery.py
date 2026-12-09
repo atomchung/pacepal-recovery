@@ -317,9 +317,8 @@ class ActivityDeliveryTest(support.CliCase):
                 self.assertEqual(task["evidence"]["bedtime_context"], expected)
                 self.assertEqual((self.bridge.put_calls, self.bridge.checkin_calls), ([], []))
 
-    def test_a_bridge_without_the_card_contract_is_refused_before_writing(self):
-        status = self.bridge.status()
-        del status["card_contract"]
+    def test_a_bridge_on_another_contract_version_is_refused_before_writing(self):
+        status = dict(self.bridge.status(), contract_version=2)
         self.bridge.status = lambda: status
         code, out = self.activity("20:00")
         self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))

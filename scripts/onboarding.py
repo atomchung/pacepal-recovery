@@ -15,7 +15,6 @@ import datetime as dt
 import json
 import pathlib
 
-from cards import SETUP_HEADLINES
 
 MARKS_FILE = "onboarding.json"
 STORE_URL = "https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b"
@@ -103,7 +102,7 @@ def _cards(status):
     for card in (cards or {}).values() if isinstance(cards, dict) else ():
         if not isinstance(card, dict) or type(card.get("show_at")) is not int:
             continue
-        kind = "setup" if card.get("headline") in SETUP_HEADLINES else "real"
+        kind = "setup" if card.get("kind") == "setup" else "real"
         fetched = type(synced) is int and synced >= card["show_at"]
         viewed = type(card.get("views")) is int and card["views"] > 0
         out.append({"kind": kind, "show_at": card["show_at"], "ver": card.get("ver"), "fetched": fetched or viewed,

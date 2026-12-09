@@ -36,8 +36,8 @@ class StatusBridge:
         return json.loads(json.dumps(self.payload))
 
 
-def card(headline, show_at, views=0, ver=2):
-    return {"for_date": "2026-12-09", "ver": ver, "headline": headline, "show_at": show_at,
+def card(headline, show_at, views=0, ver=2, kind=None):
+    return {"for_date": "2026-12-09", "ver": ver, "headline": headline, "kind": kind, "show_at": show_at,
             "expires_at": show_at + 3600, "views": views}
 
 
@@ -198,7 +198,7 @@ class OnboardingTest(unittest.TestCase):
     def test_test_card_waits_until_a_sync_after_it_was_written(self):
         self.paired()
         bridge = StatusBridge(last_sync_at=PAIRED_AT + 60,
-                              cards={"day": card("連線成功", PAIRED_AT + 120), "morning": None, "bedtime": None})
+                              cards={"day": card("連線成功", PAIRED_AT + 120, kind="setup"), "morning": None, "bedtime": None})
         result = self.progress(bridge=bridge)
         self.assertEqual(self.stages(result)["install"], "done")
         self.assertEqual((result["current_stage"], result["next_step"], result["next_by"]),
@@ -213,7 +213,7 @@ class OnboardingTest(unittest.TestCase):
     def test_seen_test_card_still_counts_after_it_expires_from_bridge(self):
         self.paired()
         bridge = StatusBridge(last_sync_at=PAIRED_AT + 300,
-                              cards={"day": card("SETUP OK", PAIRED_AT + 120), "morning": None, "bedtime": None})
+                              cards={"day": card("SETUP OK", PAIRED_AT + 120, kind="setup"), "morning": None, "bedtime": None})
         self.progress(bridge=bridge)
         bridge.payload["cards"]["day"] = None
         self.assertEqual(self.stages(self.progress(bridge=bridge))["pair"], "done")

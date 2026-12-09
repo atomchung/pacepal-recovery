@@ -17,7 +17,6 @@ from limits import MAX_CARD_TTL_SECONDS, MAX_DETAIL, MAX_HEADLINE, MAX_SUB
 
 SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
 SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
-SETUP_HEADLINES = ("SETUP OK", "連線成功", "连接成功")
 MORNING_STATES = ("push", "easy", "rest")
 
 
@@ -124,12 +123,13 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
     show_at = int(show_dt.timestamp())
     raw_expires_at = int(expires_dt.timestamp())
     if raw_expires_at <= now_ts:
-        return done("expired", "tonight's bedtime reminder has ended")
+        return done("expired", "tonight's bedtime reminder has ended", checkin_reason="ended")
     if show_at >= raw_expires_at:
         raise errors.BriefError(errors.CONFIG, "bedtime card has zero visible window; increase --lead")
     expires_at = min(raw_expires_at, now_ts + MAX_CARD_TTL_SECONDS)
     if show_at >= expires_at:
-        return later("not_due", "tonight's reminder is beyond the Bridge scheduling window; retry later")
+        return later("not_due", "tonight's reminder is beyond the Bridge scheduling window; retry later",
+                     checkin_reason="beyond_window")
 
     return {
         "for_date": for_date,
@@ -257,6 +257,7 @@ def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
         detail = "Your agent reached Wrist Bridge. Watch cards will update automatically."
     return {
         "for_date": for_date,
+        "kind": "setup",
         "state": "payoff",
         "tone": "good",
         "headline": headline,
@@ -308,27 +309,27 @@ WIRE_MAX_VER = 999999
 
 WIRE_MAX_TIME = 1999999999
 
-def watch_card_kind(slot, state, headline):
+def watch_card_kind(slot, card):
     """The card kind Bridge sends to the watch (mirrors Bridge's validator)."""
-    if state == "payoff" and headline in SETUP_HEADLINES:
+    if card.get("kind") == "setup":
         return "setup"
     if slot == "morning":
         return "today"
-    return "workout" if slot == "day" and state == "payoff" else "other"
+    return "workout" if slot == "day" and card["state"] == "payoff" else "other"
 
 def sync_response_bytes(slot, card, *, quiet=False):
     """Bytes of the largest watch sync response Bridge projects before accepting `card`.
 
     Mirrors Bridge's card validator: the full wire card, and the card without its optional plan
     but with its date and kind, each in an envelope with the largest versions and times."""
-    # Bridge fills `decay` on every card it sends to the watch and may still emit `notify: null`;
-    # both count toward the response size. Bedtime cards, and rest cards on older Bridges, carry
+    # Bridge fills `decay` on every card it sends to the watch, which counts toward the response
+    # size. Bedtime cards, and rest cards on older Bridges, carry
     # the longer "window", and a quiet morning refresh carries "recall", so the projection uses
     # the longer value for those cards and never undercounts.
     decay = "recall" if quiet else ("window" if card["state"] in ("rest", "bedtime") else "seen")
     wire = {"ver": WIRE_MAX_VER, "state": card["state"], "tone": card["tone"], "headline": card["headline"],
             "sub": card["sub"], "detail": card["detail"], "decay": decay,
-            "show_at": card["show_at"], "expires_at": card["expires_at"], "notify": None}
+            "show_at": card["show_at"], "expires_at": card["expires_at"]}
     if card.get("plan") is not None:
         wire["plan"] = card["plan"]
     if card.get("activity_end_at") is not None:
@@ -337,8 +338,8 @@ def sync_response_bytes(slot, card, *, quiet=False):
         wire["na"] = True
     envelope = {"ver": WIRE_MAX_VER, "card": wire, "next_at": max(card["expires_at"], WIRE_MAX_TIME),
                 "agent_seen_at": WIRE_MAX_TIME, "mv": WIRE_MAX_VER, "bv": WIRE_MAX_VER}
-    required = {k: v for k, v in wire.items() if k not in ("plan", "notify")}
-    required.update(for_date=card["for_date"], kind=watch_card_kind(slot, card["state"], card["headline"]))
+    required = {k: v for k, v in wire.items() if k != "plan"}
+    required.update(for_date=card["for_date"], kind=watch_card_kind(slot, card))
 
     def size(payload):
         return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))

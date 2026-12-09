@@ -200,7 +200,6 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(steps["morning"]["result"], "published")
         self.assertEqual((steps["bedtime"]["result"], steps["bedtime"]["in_bed_by"], steps["bedtime"]["remind_at"]),
                          ("published", "22:30", "21:45"))
-        self.assertEqual(self.sent("bedtime")["workout_quiet_min"], 0)
 
     def test_a_fresh_host_keeps_the_tier_and_services_from_the_command(self):
         timer = self.setup_jobs("watch", "timer", "--services", "morning", "journal")["required_triggers"]

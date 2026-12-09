@@ -22,7 +22,7 @@ SECRETS = (ENDPOINT, AUTH, SIGNING, BRIDGE_TOKEN)
 
 def watch_status_reply(**fields):
     """A paired Bridge status as /v1/agent/status returns it."""
-    return {"paired": True, "card_contract": 2, "cards": {"day": None}, "checkins": {},
+    return {"paired": True, "contract_version": 3, "cards": {"day": None}, "checkins": {},
             "slot_revisions": {"morning": 0, "day": 0, "bedtime": 0}, "activity_receipts": [], **fields}
 
 

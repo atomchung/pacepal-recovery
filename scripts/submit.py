@@ -128,7 +128,7 @@ def morning_card(ctx, task, decision, data):
     if decision == "hold":
         return orch.hold(ctx)
     if decision == "skip":
-        ctx.bridge.check_in("morning", today, "quiet", "no card today")
+        ctx.bridge.check_in("morning", today, "quiet", "skipped")
         return Step([action("morning", "skipped")])
     if ctx.today != today:
         return Step.stopped("morning", done("expired", f"the morning card for {today} can no longer be published"))

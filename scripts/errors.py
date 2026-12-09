@@ -99,6 +99,7 @@ class Stop:
     status: str
     reason: str
     details: dict = field(default_factory=dict)
+    checkin_reason: str = None  # the code Wrist Bridge records with a check-in (limits.json checkin_reasons)
 
     def __post_init__(self):
         if self.kind not in STOP_KINDS:
@@ -113,14 +114,14 @@ class Stop:
             "kind": self.kind, "message": self.reason, "retryable": EXITS[self.kind].retryable}}
 
 
-def later(status, reason, **details):
+def later(status, reason, *, checkin_reason=None, **details):
     """Stop: not ready yet (exit 10)."""
-    return Stop(NOT_READY, status, reason, details)
+    return Stop(NOT_READY, status, reason, details, checkin_reason)
 
 
-def done(status, reason, **details):
+def done(status, reason, *, checkin_reason=None, **details):
     """Stop: nothing to do (exit 11)."""
-    return Stop(NOTHING_TO_DO, status, reason, details)
+    return Stop(NOTHING_TO_DO, status, reason, details, checkin_reason)
 
 
 def internal_payload(message):

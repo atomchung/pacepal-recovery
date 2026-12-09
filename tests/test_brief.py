@@ -54,7 +54,7 @@ def http_error(req, code, body=b"{}", headers=None):
 
 
 def valid_status(**extra):
-    return {"paired": True, "card_contract": 2, "cards": {"morning": None, "day": None, "bedtime": None},
+    return {"paired": True, "contract_version": 3, "cards": {"morning": None, "day": None, "bedtime": None},
             "checkins": {"morning": None, "day": None, "bedtime": None},
             "slot_revisions": {"morning": 0, "day": 0, "bedtime": 0}, "activity_receipts": [], **extra}
 
@@ -355,8 +355,9 @@ class BedtimeTest(Case):
                                                     "in_bed_by": "23:20", "remind_at": "22:20",
                                                     "show_at_local": f"{DAY}T22:20+08:00",
                                                     "card": {k: v for k, v in card.items()
-                                                             if k not in ("workout_quiet_min", "expected_slot_ver")}}])
-        self.assertEqual((card["for_date"], card["state"], card["workout_quiet_min"]), (DAY, "bedtime", 0))
+                                                             if k != "expected_slot_ver"}}])
+        self.assertEqual((card["for_date"], card["state"]), (DAY, "bedtime"))
+        self.assertNotIn("workout_quiet_min", card)
         self.assertEqual(card["show_at"], int(dt.datetime(2026, 1, 10, 22, 20, tzinfo=tz).timestamp()))
         self.assertEqual(card["expires_at"] - card["show_at"], 3600)
         self.assertNotIn("notify", card)
@@ -385,7 +386,6 @@ class BedtimeTest(Case):
         result = self.ok("bedtime", "--channel", "watch", *flags, "--now", f"{DAY}T19:00")
         action = result["actions_taken"][0]
         self.assertEqual((action["in_bed_by"], action["remind_at"]), ("01:50", "00:35"))
-        self.assertEqual(self.sent("bedtime")["workout_quiet_min"], 0)
 
     def test_bedtime_before_six_has_ended_and_tones_follow_the_need(self):
         code, out = self.call("bedtime", "--channel", "watch", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-11T01:00")
@@ -624,11 +624,12 @@ class MorningCardTest(Case):
     def test_a_long_chinese_plan_is_shortened_to_the_largest_size_bridge_accepts(self):
         limit = load_limits()["max_sync_response_bytes"]
         card = self.zh_card(plan=self.ZH_PLAN)
-        self.assertEqual(cards.sync_response_bytes("morning", card), 870)
+        self.assertEqual(cards.sync_response_bytes("morning", card), 856)
         self.assertEqual(cards.fit_plan_to_watch("morning", card), "shortened")
-        self.assertEqual(card["plan"], self.ZH_PLAN[:57] + "…")
+        kept = len(card["plan"]) - 1
+        self.assertEqual(card["plan"], self.ZH_PLAN[:kept] + "…")
         self.assertLessEqual(cards.sync_response_bytes("morning", card), limit)
-        self.assertGreater(cards.sync_response_bytes("morning", dict(card, plan=self.ZH_PLAN[:58] + "…")), limit)
+        self.assertGreater(cards.sync_response_bytes("morning", dict(card, plan=self.ZH_PLAN[:kept + 1] + "…")), limit)
         for unchanged in (self.zh_card(), self.zh_card(detail=self.ZH_DETAIL[:40], plan=self.ZH_PLAN),
                           self.zh_card(headline="RECOVERY 80/100", detail="Keep today easy.", plan="Also planned: run")):
             with self.subTest(card=unchanged.get("plan")):

@@ -34,7 +34,6 @@ ROWS = {
     "`sub`": LIMITS["max_lengths"]["sub"],
     "`plan`（選填）": LIMITS["max_lengths"]["plan"],
     "`detail`": LIMITS["max_lengths"]["detail"],
-    "`checkin.reason`": LIMITS["max_lengths"]["checkin_reason"],
     "整包同步回應 JSON": LIMITS["max_sync_response_bytes"],
 }
 

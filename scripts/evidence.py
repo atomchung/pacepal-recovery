@@ -483,19 +483,20 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
     raw = garmin.sleep_nights(start_day.isoformat(), anchor.isoformat())
     nights = nights_list(raw)
     if not nights:
-        return later("not_synced", "no recent sleep in Garmin to size tonight's need")
+        return later("not_synced", "no recent sleep in Garmin to size tonight's need", checkin_reason="no_recent_sleep")
     latest = max(nights, key=lambda n: n["calendarDate"])
     basis = "last_night"
     if latest["calendarDate"] != anchor.isoformat() or not sleep_arrived(latest):
         # Today's sleep summary is missing. A usual wearer's may still arrive before the morning cutoff;
         # otherwise size tonight from the usual need and wake time, so bedtime never waits on it.
         if usual_wearer(recorded_prev_7(nights, anchor)) and not morning_window_closed(now, tz, anchor):
-            return later("not_synced", "today's sleep summary has not reached Garmin yet")
+            return later("not_synced", "today's sleep summary has not reached Garmin yet", checkin_reason="sleep_not_synced")
         recorded = sorted((n for n in nights if n.get("sleepTimeSeconds")), key=lambda n: n["calendarDate"], reverse=True)
         latest = next((n for n in recorded if (n.get("nextSleepNeed") or {}).get("baseline")
                        or (n.get("sleepNeed") or {}).get("baseline")), None)
         if latest is None:
-            return later("not_synced", "no recorded night in the last 14 days to size tonight's need")
+            return later("not_synced", "no recorded night in the last 14 days to size tonight's need",
+                         checkin_reason="no_recent_sleep")
         basis = "usual"
         tonight = {"baseline": (latest.get("nextSleepNeed") or {}).get("baseline")
                    or (latest.get("sleepNeed") or {}).get("baseline")}
@@ -505,7 +506,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
     actual_need = tonight.get("actual")
     need = actual_need or baseline_need
     if not need:
-        return later("not_synced", "Garmin has no sleep need for tonight yet")
+        return later("not_synced", "Garmin has no sleep need for tonight yet", checkin_reason="sleep_need_missing")
     delta_need = (actual_need - baseline_need) if (actual_need is not None and baseline_need is not None) else None
     usual_end = usual_wake_minutes(nights, anchor + dt.timedelta(days=1)) if basis == "usual" else None
     if wake_arg:
@@ -519,7 +520,8 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
         wake_time, wake_source = (dt.datetime.min + dt.timedelta(minutes=end % 1440)).time(), "garmin_optimal_window"
     wake, in_bed_by, remind_at = bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=tz)
     if not watch and now < remind_at:
-        return later("not_due", f"bedtime reminder is due at {hhmm(remind_at)}", remind_at=hhmm(remind_at))
+        return later("not_due", f"bedtime reminder is due at {hhmm(remind_at)}", remind_at=hhmm(remind_at),
+                     checkin_reason="not_due")
     habit_starts = []
     for item in nights:
         day = dt.date.fromisoformat(item["calendarDate"])

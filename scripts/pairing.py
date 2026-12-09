@@ -74,7 +74,7 @@ def send_setup_card(bridge, now, lang=None):
         raise errors.BriefError(errors.TRANSIENT, "Wrist Bridge did not confirm the setup card")
     # A real workout card later today must not be skipped because of this test card.
     if not day_done:
-        bridge.check_in("day", today, "not_synced", "setup test card")
+        bridge.check_in("day", today, "not_synced", "setup_test")
     return status, {"last_sync_at": status.get("last_sync_at"), "watch_lang": status.get("watch_lang"),
                     "card_lang": lang, "test_card_ver": result["ver"], "test_card_headline": card["headline"],
                     "test_card_expires_in_min": card["expires_in_min"], "expected_watch_sync_within_min": wait_min}

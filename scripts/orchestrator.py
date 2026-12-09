@@ -25,7 +25,6 @@ from protocol import Step, action, new_task, run_result
 
 ACTIVITY_CARD_HOURS = 3
 NIGHT_ACTION_MINUTES = 30
-CARD_CONTRACT = 2
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -101,10 +100,10 @@ class Context:
 
 
 def watch_status(ctx):
-    """Bridge status, refusing a Bridge that does not speak the current card contract."""
+    """Bridge status, refusing a Bridge that does not speak this checkout's contract version."""
     status = ctx.bridge.status()
-    if status.get("card_contract") != CARD_CONTRACT:
-        raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report card contract {CARD_CONTRACT}")
+    if status.get("contract_version") != limits.CONTRACT_VERSION:
+        raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report contract version {limits.CONTRACT_VERSION}")
     return status
 
 
@@ -314,10 +313,10 @@ def bedtime_watch(ctx, *, force=False):
                                   lang=card_lang(opts.lang, status))
     stop = facts if isinstance(facts, errors.Stop) else card if isinstance(card, errors.Stop) else None
     if stop is not None:
-        ctx.bridge.check_in("bedtime", night, "not_synced" if stop.kind == errors.NOT_READY else "quiet", stop.reason)
+        ctx.bridge.check_in("bedtime", night, "not_synced" if stop.kind == errors.NOT_READY else "quiet",
+                            stop.checkin_reason)
         return Step.stopped("bedtime", stop)
-    # 0 opens Bridge's evening window: workout cards wait until the bedtime card shows.
-    payload = dict(card, workout_quiet_min=0, expected_slot_ver=slot_revision(status, "bedtime"),
+    payload = dict(card, expected_slot_ver=slot_revision(status, "bedtime"),
                    **({"replace": True} if force else {}))
     outcome, ver = publish(ctx.bridge, "bedtime", payload)
     if isinstance(outcome, errors.Stop):

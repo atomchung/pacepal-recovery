@@ -198,7 +198,7 @@ class CardPayloadTest(support.CliCase):
         self.assertEqual((out["status"], out["actions_taken"][0]["result"]), ("done", "published"))
         self.assertEqual(len(bridge.put_calls), 1)
         slot, card = bridge.put_calls[0]
-        self.assertEqual((slot, card["state"], card["workout_quiet_min"]), ("bedtime", "bedtime", 0))
+        self.assertEqual((slot, card["state"]), ("bedtime", "bedtime"))
         self.check_puts(bridge)
 
     def test_workout_review_is_a_payoff_card_in_every_language(self):
