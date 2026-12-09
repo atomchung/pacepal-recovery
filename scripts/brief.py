@@ -1236,8 +1236,8 @@ def bridge_config(args):
             "error",
             f"no Wrist Bridge token in WRIST_BRIDGE_TOKEN or {bridge_token_file(args)}. "
             "If you stored the token in your host's private credential storage, make it available as "
-            "WRIST_BRIDGE_TOKEN for this run. If it is lost, ask the user to turn Agent Mode off and on and run "
-            "`brief.py pair --code <8-CHAR-CODE>` with the new code",
+            "WRIST_BRIDGE_TOKEN for this run. If a pairing is in progress, run `brief.py pair --wait`; if the "
+            "token is lost, run `brief.py pair` for a new code for the user to type into PacePal settings",
             report="token_missing",
         )
     return url, token
@@ -1300,6 +1300,219 @@ def report_failure(args, kind, *, opener=urllib.request.urlopen):
         return True
     except Exception:
         return False
+
+
+PAIR_WAIT_DEFAULT_SECONDS = 90
+PAIR_POLL_SECONDS = 30
+PAIR_STAGES = ("code_issued", "watch_claimed", "watch_synced", "test_card_seen")
+
+
+def pending_token_file(args):
+    """Token issued with a pairing code; it moves to the token file once a watch claims the code."""
+    tf = bridge_token_file(args)
+    return tf.with_name(tf.name + ".pending")
+
+
+def setup_card_file(args):
+    """Version of the SETUP OK card sent for the current pairing, to tell when the watch shows it."""
+    tf = bridge_token_file(args)
+    return tf.with_name(tf.name + ".setup-card")
+
+
+def _read_private(path):
+    try:
+        return pathlib.Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _bridge_json(url, method, *, token=None, opener=urllib.request.urlopen, user_agent=None, what=""):
+    """One unauthenticated-or-Bearer call for pairing; maps HTTP errors to Outcomes."""
+    headers = {"Accept": "application/json", "User-Agent": user_agent or bridge_user_agent()}
+    data = None
+    if method == "POST":
+        data = b"{}"
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    for attempt in range(BRIDGE_MAX_RETRIES + 1):
+        try:
+            with opener(req, timeout=BRIDGE_TIMEOUT_SECONDS) as resp:
+                parsed = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError
+            return parsed
+        except urllib.error.HTTPError as err:
+            err.close()
+            if err.code == 401:
+                raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge no longer knows this pairing code: "
+                              "run `brief.py pair` for a new code") from None
+            if err.code == 429:
+                raise Outcome(EXIT_RATE, "error", f"Wrist Bridge rate limit while {what}; retry in a minute") from None
+            if 500 <= err.code < 600 and attempt < BRIDGE_MAX_RETRIES:
+                time.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
+                continue
+            raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned HTTP {err.code} while {what}") from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt < BRIDGE_MAX_RETRIES:
+                time.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
+                continue
+            raise Outcome(EXIT_NETWORK, "error", f"network error while {what}") from None
+        except ValueError:
+            raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned invalid JSON while {what}") from None
+
+
+PAIR_CODE_NEXT_STEP = (
+    "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
+    "(Garmin Connect has no settings button for Beta apps) → the watch → My Watch Faces → PacePal → Settings; "
+    "turn on Agent Mode, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
+    "current watch face. The code works once and expires in {minutes} minutes. Then run "
+    "`brief.py pair --wait` and tell the user each stage it reports."
+)
+PAIR_CODE_PENDING_NEXT_STEP = (
+    "A code from an earlier `pair` is still waiting for the watch; it was not replaced, because the user may "
+    "already have typed it in. Run `brief.py pair --wait`. Run `brief.py pair --new` only if the user never "
+    "saved that code or no longer has it."
+)
+PAIR_STAGE_NEXT_STEP = {
+    "code_issued": "The watch has not claimed the code yet. Check the user saved the code in PacePal settings and "
+                   "that PacePal is the current face; the watch connects within about 5 minutes. Run "
+                   "`brief.py pair --wait` again.",
+    "expired": "The code expired before the watch claimed it. Run `brief.py pair` for a new code.",
+    "watch_claimed": "The watch accepted the code. Pairing is not done until the watch syncs: ask the user to keep "
+                     "the phone near the watch, then run `brief.py pair --wait` again.",
+    "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their own phone now "
+                    "read Paired, hold the center of the PacePal face and tell you when {headline} appears; then "
+                    "run `brief.py pair --wait` to confirm. Send no health data before they confirm.",
+    "test_card_seen": "The watch has shown {headline}. Setup can continue.",
+}
+
+
+def _pair_stage(args, url, opener, bridge_factory, user_agent):
+    """Read the pairing stage, promote the token once claimed and send the setup card once."""
+    pending = pending_token_file(args)
+    token = _read_private(pending)
+    from_env = False
+    if not token and not _read_private(bridge_token_file(args)):
+        # A host that keeps no files stored the token from `pair --print-token` in its Secrets.
+        token = os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
+        from_env = bool(token)
+    result = {}
+    if from_env:
+        try:
+            progress = _bridge_json(url + "/v1/agent/pairing", "GET", token=token, opener=opener,
+                                    user_agent=user_agent, what="checking the pairing")
+        except Outcome as err:
+            if err.code != EXIT_CONFIG:
+                raise
+            progress = {}  # Bridge has dropped the code row: the pairing is older than the code.
+        if progress.get("stage") in ("code_issued", "expired"):
+            if progress["stage"] == "code_issued":
+                result["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
+            return progress["stage"], result
+    elif token:
+        progress = _bridge_json(url + "/v1/agent/pairing", "GET", token=token, opener=opener,
+                                user_agent=user_agent, what="checking the pairing")
+        stage = progress.get("stage")
+        if stage not in ("code_issued", "expired", "watch_claimed", "watch_synced"):
+            raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge returned an unknown pairing stage")
+        if stage in ("code_issued", "expired"):
+            if stage == "expired":
+                pending.unlink(missing_ok=True)
+            else:
+                result["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
+            return stage, result
+        saved = write_private_text(bridge_token_file(args), token)
+        pending.unlink(missing_ok=True)
+        setup_card_file(args).unlink(missing_ok=True)
+        result.update({"token_file": str(saved), "token_persistence": PAIR_PERSISTENCE_NOTE})
+    else:
+        token = _read_private(bridge_token_file(args))
+        if not token:
+            raise Outcome(EXIT_CONFIG, "error", "no pairing in progress: run `brief.py pair` for a code")
+    if from_env:
+        result["token_persistence"] = PAIR_PERSISTENCE_NOTE
+    bridge = bridge_factory() if bridge_factory is not None else BridgeClient(url, token)
+    status = paired_watch_status(bridge)
+    stage = "watch_synced" if status.get("last_sync_at") is not None else "watch_claimed"
+    result.update({"last_sync_at": status.get("last_sync_at"), "watch_lang": status.get("watch_lang"),
+                   "app_version": status.get("app_version")})
+    card = setup_card_file(args)
+    ver = _read_private(card)
+    if not ver.isdigit():
+        try:
+            tz = pair_timezone(args)
+            setup = send_setup_card(bridge, parse_now(getattr(args, "now", None), tz), args)
+        except Outcome as err:
+            result.update({"setup_card": "failed", "setup_card_error": err.reason})
+            return stage, result
+        write_private_text(card, str(setup["test_card_ver"]))
+        for key in ("bridge_status", "paired", "watch_delivery_note"):
+            setup.pop(key, None)
+        result.update({"setup_card": "sent", **setup})
+        return stage, result
+    day = ((status.get("cards") or {}).get("day") or {})
+    result["test_card_ver"] = int(ver)
+    if day.get("ver") == int(ver) and type(day.get("views")) is int and day["views"] > 0:
+        stage = "test_card_seen"
+    result["test_card_headline"] = setup_card_headline(resolve_card_lang(args, status))
+    return stage, result
+
+
+def run_pair(args, *, opener=urllib.request.urlopen, bridge_factory=None, sleep=time.sleep, clock=time.monotonic):
+    """`pair` asks Wrist Bridge for a code; `pair --wait` follows the watch until the next stage."""
+    url = bridge_url_only(args)
+    user_agent = bridge_user_agent(args)
+    if getattr(args, "host", None):
+        write_private_text(DEFAULT_AGENT_HOST_FILE, args.host)
+    first = None
+    if args.wait is None and not getattr(args, "new", False) and _read_private(pending_token_file(args)):
+        # A code from an earlier `pair` may already be typed into the watch: follow it, do not replace it.
+        try:
+            stage, details = _pair_stage(args, url, opener, bridge_factory, user_agent)
+        except Outcome as err:
+            if err.code != EXIT_CONFIG:
+                raise
+            stage, details = "expired", {}
+            pending_token_file(args).unlink(missing_ok=True)
+        if stage == "code_issued":
+            return {"kind": "pair", "status": "code_pending", "stage": stage, "paired": False, "bridge_url": url,
+                    **details, "next_step": PAIR_CODE_PENDING_NEXT_STEP}
+        if stage != "expired":
+            args.wait, first = 0, (stage, details)
+    if args.wait is None:
+        issued = _bridge_json(url + "/v1/agent/pairings", "POST", opener=opener, user_agent=user_agent,
+                              what="requesting a pairing code")
+        code, token = str(issued.get("code") or ""), str(issued.get("token") or "")
+        if not re.fullmatch(r"[A-Z0-9]{8}", code) or not token:
+            raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge returned no usable pairing code")
+        write_private_text(pending_token_file(args), token)
+        minutes = max(1, int(issued.get("expires_in") or 900) // 60)
+        result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
+                  "expires_in_min": minutes, "paired": False, "bridge_url": url,
+                  "next_step": PAIR_CODE_NEXT_STEP.format(code=code, minutes=minutes)}
+        if getattr(args, "print_token", False):
+            result.update(token=token, token_persistence=PAIR_PERSISTENCE_NOTE)
+        if getattr(args, "host", None):
+            result["agent_host"] = args.host
+        return result
+    deadline = clock() + max(0, min(int(args.wait), 900))
+    stage, details = first or _pair_stage(args, url, opener, bridge_factory, user_agent)
+    start = stage
+    while stage == start and stage not in ("expired", "test_card_seen") and clock() + PAIR_POLL_SECONDS <= deadline:
+        sleep(PAIR_POLL_SECONDS)
+        stage, more = _pair_stage(args, url, opener, bridge_factory, user_agent)
+        details.update(more)
+    if stage != "code_issued":
+        details.pop("expires_in_min", None)
+    headline = details.get("test_card_headline") or setup_card_headline(getattr(args, "lang", None) or "en")
+    result = {"kind": "pair", "status": stage, "stage": stage, "bridge_url": url, **details,
+              "paired": stage in ("watch_synced", "test_card_seen"),
+              "next_step": PAIR_STAGE_NEXT_STEP[stage].format(headline=headline)}
+    if details.get("setup_card") == "failed":
+        result["next_step"] += " The SETUP OK card was not sent: run `brief.py pair --wait` again to retry it."
+    return result
 
 
 def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, timeout=BRIDGE_TIMEOUT_SECONDS,
@@ -1677,6 +1890,11 @@ def build_activity_card(facts, *, lang="en"):
     }
 
 
+def setup_card_headline(lang):
+    """Headline of the SETUP OK card in this language."""
+    return build_check_test_card("2000-01-01", lang=lang)["headline"]
+
+
 def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
     lang = coach.normalize_lang(lang)
     if lang == "zht":
@@ -1912,8 +2130,17 @@ def parse_args(argv):
                                         help="obsolete; accepted for compatibility and ignored")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
 
-    pair_cmd = sub.add_parser("pair")
-    pair_cmd.add_argument("--code", required=True, help="8-character pairing code shown on PacePal")
+    pair_cmd = sub.add_parser("pair", help="get a pairing code for the user to type into PacePal settings, "
+                              "then follow the watch with --wait")
+    pair_mode = pair_cmd.add_mutually_exclusive_group()
+    pair_mode.add_argument("--wait", type=int, nargs="?", const=PAIR_WAIT_DEFAULT_SECONDS, metavar="SECONDS",
+                           help="check the pairing in progress; keep checking up to SECONDS "
+                                f"(default {PAIR_WAIT_DEFAULT_SECONDS}) until it moves to the next stage")
+    pair_mode.add_argument("--code", help="older PacePal faces only: the 8-character code the watch shows")
+    pair_mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch and get a new one")
+    pair_cmd.add_argument("--print-token", action="store_true",
+                          help="also return the token, for a host that keeps no files between runs to store in its "
+                               "Secrets as WRIST_BRIDGE_TOKEN (never show it in chat)")
     pair_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
     pair_cmd.add_argument("--token-file", help=f"where to save the claimed token (mode 600; default {DEFAULT_BRIDGE_TOKEN_FILE})")
     pair_cmd.add_argument("--tz", help="IANA timezone of the user for the setup card's sync estimate (or GARMIN_BRIEF_TZ; default UTC)")
@@ -3392,11 +3619,15 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None,
         }
+    if args.command == "pair" and not args.code:
+        return run_pair(args, opener=opener or urllib.request.urlopen, bridge_factory=bridge_factory)
     if args.command == "pair":
         url = bridge_url_only(args)
         token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen,
                                    user_agent=bridge_user_agent(args))
         saved_path = write_private_text(bridge_token_file(args), token)
+        setup_card_file(args).unlink(missing_ok=True)
+        pending_token_file(args).unlink(missing_ok=True)
         result = {
             "kind": "pair",
             "status": "paired",
