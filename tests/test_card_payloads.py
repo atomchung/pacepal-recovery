@@ -1,6 +1,6 @@
 """Cards the assistant sends to Wrist Bridge: no `decay`, no `notify`, the right state per command.
 
-Exit rules belong to Bridge (docs/card-strategy.md in garmin-recovery-brief); the assistant only picks
+Exit rules belong to Bridge (docs/card-strategy.md in garmin-watch-face-bridge); the assistant only picks
 `state` and `tone`. Synthetic Garmin data and an in-memory Bridge; no network."""
 import contextlib
 import io
