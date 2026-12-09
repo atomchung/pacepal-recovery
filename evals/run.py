@@ -92,6 +92,11 @@ def cmd_run(args):
             "models": models, "judge_model": args.judge_model, "repeat": args.repeat,
             "scenarios": [s.id for s in chosen], "claude_version": claude_version(),
             "started_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "argv": sys.argv[1:]}
+    previous = report.load_meta(out)
+    if previous:  # a later invocation into the same results (e.g. re-running one scenario)
+        previous.setdefault("later_runs", []).append(meta)
+        previous["models"] = list(dict.fromkeys(previous.get("models", []) + models))
+        meta = previous
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     runner.ensure_env_safe()
     work = [(s, m, k) for m in models for s in chosen for k in range(1, args.repeat + 1)]
@@ -108,8 +113,9 @@ def cmd_run(args):
 
     with cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         list(pool.map(one, work))
-    meta["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-    meta["elapsed_seconds"] = round(time.time() - started)
+    target = meta["later_runs"][-1] if meta.get("later_runs") else meta
+    target["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    target["elapsed_seconds"] = round(time.time() - started)
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     summary, text = report.write_summary(out)
     print(text)
