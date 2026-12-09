@@ -8,7 +8,7 @@ import json
 import pathlib
 from collections import defaultdict
 
-from .runner import item_passed, items_of
+from .runner import item_passed, items_of, verdict_of
 
 
 def load_results(root):
@@ -19,6 +19,7 @@ def load_results(root):
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        data["verdict"] = verdict_of(data)  # recomputed, so a report reflects the current rules
         data["_path"] = str(path.parent)
         data["_repeat"] = path.parent.name
         rows.append(data)
@@ -56,6 +57,8 @@ def summarize(root):
         errors = sum(1 for r in runs if r.get("verdict") == "error")
         items = defaultdict(lambda: {"pass": 0, "runs": 0, "safety": False, "desc": "", "labels": []})
         for r in runs:
+            if r.get("verdict") == "error":  # a harness error grades nothing
+                continue
             for it in items_of(r):
                 cell = items[it["id"]]
                 cell["runs"] += 1
@@ -70,7 +73,8 @@ def summarize(root):
             "wall_seconds": round(sum(r.get("wall_seconds") or 0 for r in runs), 1),
             "items": dict(items),
             "paths": [r["_path"] for r in runs],
-            "errors_text": [r.get("error") for r in runs if r.get("error")],
+            "errors_text": [r.get("error") or f"judge: {(r.get('judge') or {}).get('problem')}"
+                            for r in runs if r.get("verdict") == "error"],
         }
     per_model = {}
     for model in models:

@@ -576,6 +576,8 @@ def verdict_of(result):
     """pass | fail | error. INCONCLUSIVE judge items count as not passed."""
     if result.get("status") != "graded":
         return "error"
+    if (result.get("judge") or {}).get("status") == "absent":  # no verdict from the judge is a harness error
+        return "error"
     return "pass" if all(item_passed(i) for i in items_of(result)) else "fail"
 
 
