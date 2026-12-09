@@ -1,7 +1,134 @@
-# Setup steps
+# Setup, services and status
 
-Guide for the `next` step of `pair` and `pair --wait`: tell the user `next.say` in their language,
-then run `next.command` when `next.run` says so (`now`, or `after_user_confirms`). At
-`test_card_seen`, `first_cards` is a run_result whose tasks follow their own guides.
+Read this for a new user, a change to their services, a request to stop, or a question about what
+is running.
 
-`onboarding` lists the remaining setup stages; the setup procedure is in [SKILL.md](../SKILL.md).
+## What the host needs
+
+PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
+Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say which one before you
+ask for any key. A plain chat window without Python or Secrets cannot read Garmin automatically.
+
+Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
+`python3 scripts/brief.py update` in an existing checkout. Then check that
+`python3 scripts/brief.py --help` runs.
+
+## Progress
+
+Run `onboarding --channel watch|chat` before your first setup reply and after each step:
+
+- Add `--once` when the user wants a single reading.
+- Add `--jobs FILE` when you can list the host's jobs.
+
+It returns the stages in order. Each stage is `done`, `current`, `unconfirmed` or `todo`. Only the
+current stage lists its steps.
+
+Show the user where they are and what happens next, in their own words and language:
+
+- `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
+- `next_by: user`: end the reply with that one request.
+- `next_by: watch`: say when to look. Meanwhile, do the steps listed in `while_waiting`.
+
+Mark a stage done only when `onboarding` says `done`. Neither your memory nor the user's word counts
+as proof. When the user says the face is installed, run `onboarding --user-reports face_installed`.
+
+Keep a private setup note in the workspace with the next unfinished step and the host job IDs. Keep
+credentials, codes and health readings out of it.
+
+## Connect Garmin
+
+1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
+2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
+   They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
+   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A pasted key is exposed and has to be replaced.
+3. Run `check`. The key works when it returns `key_verified: true`.
+
+Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
+watch is pairing. A user who wanted one reading is done here.
+
+## Pair the watch
+
+The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
+
+1. **Get a code.** Run `pair --host KIND`. KIND names this assistant: `dot`, `grok`, `claude`,
+   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. The result's `next.say` tells the
+   user where to type the 8-character code.
+2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
+   minutes. Each result's `next` gives what to tell the user and the command to run next, either now
+   or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
+   then. When the user lost the code, or it expired, run `pair --new`.
+3. **Publish the first cards.** At `test_card_seen` the result carries `first_cards`. Handle its
+   tasks as in SKILL.md: they are today's first real card, or tonight's bedtime card when the
+   morning has passed. Write no onboarding text on cards.
+
+**Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
+`~/.config/garmin/wrist-bridge-token`. A host that starts each run on a fresh machine loses that
+file. On such a host, get the code with `pair --host KIND --print-token` and store the returned
+`token` in Secrets as `WRIST_BRIDGE_TOKEN` in the same turn. `pair --wait` and every later run then
+read it from there.
+
+The service counts as working only after the first scheduled run reaches Wrist Bridge:
+`watch-status --receipts` shows that day's card. If that run exits with `auth` or `config` about the
+token, the storage did not survive, and the watch has to be paired again.
+
+## Daily service
+
+For ongoing use, create the jobs as part of setup, without asking whether the user wants a
+schedule. Ask one question: their usual wake time. A request for a single reading creates no jobs.
+PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
+
+1. **Pick the trigger tier this host supports.** Choose the highest one:
+   - `webhook`: an HTTPS request starts a job, such as a Grok Routine with a webhook. Watch path
+     only.
+   - `timer`: a run can schedule one more run of itself.
+   - `cron`: jobs run only at fixed daily times.
+   - `none`: the host cannot run jobs on its own.
+2. **Save the setup.** Run
+   `setup --channel watch|chat --trigger TIER --tz TZ --wake HH:MM --host KIND`. Without `--wake`,
+   `setup` uses the median wake time from Garmin. It prints `required_triggers`.
+3. **Create one host job per entry, with its `command` exactly as printed.**
+   - A `schedule` entry runs daily at `time_local`.
+   - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
+     its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
+     chat. Then run its `register_command`. The job pipes the request body to `command` on stdin.
+4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (see Status
+   below). Setup is complete when `gaps` is empty.
+
+Tell the user:
+
+- what you created and each next run in their local time;
+- the wake time used;
+- how to change or stop it;
+- that they can ask any time, for example "how is my recovery today".
+
+If the host cannot create jobs, say that nothing arrives on its own, and give them a sentence to
+send each morning.
+
+## Change or stop
+
+- **Change services or the wake time:** run `setup` again with the full `--services` list. Then
+  make the host jobs match the new `required_triggers`.
+- **Stop one service:** run `teardown --service NAME`.
+  1. Delete the host jobs for each slot in `host_slots_to_remove`.
+  2. Give the remaining jobs the commands from the returned `required_triggers`.
+- **Switch to chat only but keep the watch paired:** run `teardown --all --keep-pairing`.
+- **Stop PacePal:** run `teardown --all`, then delete every PacePal host job, and the token in
+  Secrets if one is there.
+
+## Status
+
+For "what is enabled", read the host's PacePal jobs (Grok: Routines; Dot: Scheduled and Activity).
+Pass them to `services status --jobs FILE` as a JSON array. Each row carries the job's real values:
+
+```json
+[{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
+  "enabled": true, "next_run": "2030-01-02T07:15:00+08:00"}]
+```
+
+- The evening job gives one row for each enabled service among `bedtime` and `activity`.
+- The webhook job gives one row for each enabled service among `morning` and `activity`, with
+  `trigger: "webhook"` and no `next_run`.
+- When the host cannot list its jobs, omit `--jobs`; the result then reports them as unknown.
+
+Report the enabled services, the next deliveries in local time, and every entry in `gaps`. For the
+watch, `watch-status --receipts` adds card versions, views and the last sync.
