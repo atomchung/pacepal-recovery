@@ -465,6 +465,37 @@ class RunEntrypointTest(unittest.TestCase):
         self.assertEqual(full["pairing"], "already_removed")
         self.assertFalse(any(f.exists() for f in files))
 
+    def test_teardown_all_unpairs_every_local_token(self):
+        # Secrets hold a stale token, the file the current one, and a claimed code still sits in .pending.
+        os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_stale"
+        token = self.root / "wrist-bridge-token"
+        token.write_text("wb_agt_current\n")
+        token.with_name(token.name + ".pending").write_text("wb_agt_claimed\n")
+        sent = []
+
+        class Client:
+            def __init__(self, url, tok):
+                self.tok = tok
+
+            def unpair(self):
+                sent.append(self.tok)
+                if self.tok == "wb_agt_stale":
+                    raise brief.Outcome(brief.EXIT_REFUSED, "error", "Wrist Bridge refused token (HTTP 401)")
+                return {"unpaired": True}
+
+        with patch.object(brief, "BridgeClient", Client):
+            full = brief.remove_pairing(brief.parse_args(["teardown", "--all"]))
+        self.assertEqual(sent, ["wb_agt_stale", "wb_agt_current", "wb_agt_claimed"])
+        self.assertEqual(full["pairing"], "removed")
+        self.assertFalse(token.exists())
+
+    def test_teardown_all_keeps_tokens_when_the_bridge_url_is_invalid(self):
+        files = self._pairing_files()
+        os.environ["WRIST_BRIDGE_URL"] = "not a url"
+        full = self._call(["teardown", "--all"], bridge=FakeBridge())
+        self.assertEqual(full["pairing"], "remove_failed")
+        self.assertTrue(all(f.exists() for f in files))
+
     def test_teardown_all_keep_pairing_leaves_the_watch_paired(self):
         files = self._pairing_files()
         bridge = FakeBridge()

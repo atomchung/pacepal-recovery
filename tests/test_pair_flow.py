@@ -87,6 +87,7 @@ class PairFlowTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("WRIST_BRIDGE_TOKEN", None)
+        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
 
     def tearDown(self):
         self.tmp.cleanup()

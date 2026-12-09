@@ -3764,19 +3764,32 @@ def run_teardown(args, bridge_factory=None):
 
 
 def remove_pairing(args, bridge_factory=None):
-    """Unpair on Bridge and delete this machine's pairing and setup progress; the Garmin key stays."""
-    try:
-        make_bridge(args, bridge_factory).unpair()
-        pairing = "removed"
-    except Outcome as err:
-        if err.code == EXIT_CONFIG:
-            pairing = "no_token"
-        elif err.code == EXIT_REFUSED:
-            pairing = "already_removed"
-        else:
-            # Keep the local token so a later `teardown --all` can retry the unpair.
-            return {"pairing": "remove_failed", "local_files_removed": [],
-                    "pairing_error": err.reason}
+    """Unpair on Bridge and delete this machine's pairing and setup progress; the Garmin key stays.
+
+    Every local token is tried: the Secrets token, the token file and a pending token the watch
+    may already have claimed can belong to different pairings.
+    """
+    tokens = []
+    for token in (os.environ.get("WRIST_BRIDGE_TOKEN", "").strip(), _read_private(bridge_token_file(args)),
+                  _read_private(pending_token_file(args))):
+        if token and token not in tokens:
+            tokens.append(token)
+    pairing = "no_token"
+    if tokens:
+        try:
+            url = bridge_url_only(args)
+        except Outcome as err:
+            return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.reason}
+        pairing = "already_removed"
+        for token in tokens:
+            client = bridge_factory() if bridge_factory is not None else BridgeClient(url, token)
+            try:
+                client.unpair()
+                pairing = "removed"
+            except Outcome as err:
+                if err.code != EXIT_REFUSED:
+                    # Keep the local tokens so a later `teardown --all` can retry the unpair.
+                    return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.reason}
     removed = []
     for path in (bridge_token_file(args), pending_token_file(args), setup_card_file(args),
                  state_dir() / onboarding.MARKS_FILE):
