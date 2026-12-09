@@ -32,8 +32,8 @@ Show the user where they are and what happens next, in their own words and langu
 Mark a stage done only when `onboarding` says `done`. Neither your memory nor the user's word counts
 as proof. When the user says the face is installed, run `onboarding --user-reports face_installed`.
 
-Keep a private setup note in the workspace with the next unfinished step and the host job IDs. Keep
-credentials, codes and health readings out of it.
+After each step, update a private setup note in the workspace with the next unfinished step and the
+host job IDs. Keep credentials, codes and health readings out of it.
 
 ## Connect Garmin
 

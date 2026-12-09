@@ -8,7 +8,7 @@ description: Set up or resume personal Garmin recovery summaries in chat or on t
 PacePal turns one person's own Garmin data into a daily recovery recommendation, delivered in
 their private chat or on the PacePal watch face through Wrist Bridge. `scripts/brief.py` reads
 Garmin, keeps the schedule and state, and publishes. You judge the evidence and write the words,
-in the user's language.
+in the user's language and script (Traditional or Simplified Chinese as they write).
 
 ## How work arrives
 

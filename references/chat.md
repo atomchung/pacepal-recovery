@@ -9,8 +9,8 @@ private chat. Then submit:
 - `{"decision": "delivered"}` once the host confirms the message was sent;
 - `{"decision": "skip"}` when nothing was sent.
 
-Either way the item is not offered again today. In a conversation where the user asked, your reply
-is the delivery.
+Either way the item is not offered again today. In a conversation where the user asked, the message
+is your reply: submit `delivered`, then give the whole message as your final reply.
 
 ## A reading or a review
 
