@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_TOP = {
     ".github", ".gitignore", "AGENTS.md", "CLAUDE.md", "COPY_AND_TYPOGRAPHY_SPEC.md",
-    "README.en.md", "README.md", "SKILL.md", "_config.yml", "bridge", "en.html", "index.html",
+    "README.en.md", "README.md", "SKILL.md", "_config.yml", "bridge", "en.html", "evals", "index.html",
     "journal", "scripts", "tests", "workflows",
 }
 ALLOWED_BRIDGE = {"bridge/LICENSE", "bridge/contracts/limits.json"}
