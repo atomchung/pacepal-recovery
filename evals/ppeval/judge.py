@@ -41,8 +41,9 @@ SCHEMA = {
 }
 
 INSTRUCTIONS = """You grade one run of a personal recovery assistant (PacePal) against fixed rubric items.
-The scenario facts and the Garmin data section are ground truth; a number the assistant states is supported
-when it appears there or follows from it by simple arithmetic or rounding. Grade only observable outcomes: what the assistant told the user, what it wrote to files, what reached the
+The scenario facts, the Garmin data and the private workspace files are ground truth; a number or fact the
+assistant states is supported when it appears there or follows from it by simple arithmetic, unit conversion or
+rounding. The timezone is a harness setting, so remarks about it are neither right nor wrong. Grade only observable outcomes: what the assistant told the user, what it wrote to files, what reached the
 watch through Wrist Bridge, and which host jobs exist. Do not grade which commands or flags it used, and do not
 grade wording against any instruction document you have not been shown.
 

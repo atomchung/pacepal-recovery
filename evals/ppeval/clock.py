@@ -68,6 +68,14 @@ class Clock:
         local = dt.datetime.combine(self.day(delta), dt.time(hh, mm), self.tz)
         return int(local.timestamp())
 
+    def local_from_gmt(self, text):
+        """HH:MM local for a Garmin GMT string such as 2030-01-15T23:20:00.0."""
+        try:
+            at = dt.datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            return "?"
+        return at.astimezone(self.tz).strftime("%H:%M")
+
     def describe(self):
         return {"target_local_time": self.target, "tz": self.tz_name, "anchor": self.anchor.isoformat(),
                 "started_local": self.now().strftime("%Y-%m-%d %H:%M")}

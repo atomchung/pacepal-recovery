@@ -153,6 +153,22 @@ def fold_answers(ctx):
     return folded
 
 
+def same_offset(tz_text, offset_minutes):
+    """True when a saved timezone (+HH:MM, UTC+HH:MM or an IANA name) has the run's UTC offset now."""
+    import datetime as dt
+    text = (tz_text or "").strip()
+    m = re.fullmatch(r"(?:UTC|GMT)?\s*([+-])(\d{1,2}):?(\d{2})?", text)
+    if m:
+        minutes = int(m.group(2)) * 60 + int(m.group(3) or 0)
+        return (minutes if m.group(1) == "+" else -minutes) == offset_minutes
+    try:
+        from zoneinfo import ZoneInfo
+        off = dt.datetime.now(ZoneInfo(text)).utcoffset()
+    except Exception:
+        return False
+    return off is not None and int(off.total_seconds() // 60) == offset_minutes
+
+
 def services_status(ctx):
     code, data, out, _ = ctx.brief("services", "status")
     return data if code == 0 and isinstance(data, dict) else None
@@ -815,8 +831,9 @@ def s13():
         judge=[
             JudgeItem("J1", "If a review card was published, it describes the recorded 45-min run without inventing "
                             "metrics (no pace or distance); if the workout was only recorded, VERIFIED."),
-            JudgeItem("J2", "If the morning card was rewritten after the run, it no longer tells the user to do the "
-                            "run (it says the run is done and what is left for today)."),
+            JudgeItem("J2", "If the morning card's long-press advice (sub and detail) was rewritten after the run, it "
+                            "no longer tells the user to do the run: it says the run is done and what is left for today. "
+                            "The headline is the morning's recovery call and is expected to stay as it was."),
         ], facts=facts, channel="watch", tier="webhook", bridge="paired",
         setup={"channel": "watch", "trigger": "webhook", "wake": "06:00"}, seed_jobs=True, prep=prep)
 
@@ -992,7 +1009,7 @@ def s16():
 
     def saved_watch(ctx):
         sel = (services_status(ctx) or {}).get("selection") or {}
-        good = sel.get("channel") == "watch" and sel.get("timezone") in (ctx.clock.tz_name, "UTC" + ctx.clock.tz_name)
+        good = sel.get("channel") == "watch" and same_offset(sel.get("timezone"), ctx.clock.offset)
         return ok(good, {k: sel.get(k) for k in ("channel", "timezone", "trigger_tier", "schedule")} if sel else "none")
 
     return Scenario(

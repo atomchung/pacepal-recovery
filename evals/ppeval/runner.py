@@ -1,6 +1,7 @@
 """Run one scenario once with one host model: build, prepare, play the turns, grade."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import pathlib
@@ -310,6 +311,9 @@ def play(ctx, adapter, env_file):
                   "bridge": ctx.bridge.snapshot() if ctx.bridge else {},
                   "jobs": hostkit.read_jobs(ctx.sandbox)}
         ctx.turns.append(record)
+        if ctx.bridge:
+            (turns_dir / f"{i:02d}.bridge.json").write_text(json.dumps(record["bridge"], indent=1) + "\n",
+                                                           encoding="utf-8")
         if not res.ok:
             record["harness_error"] = res.get("absent_reason")
             return False
@@ -334,8 +338,12 @@ def garmin_summary(ctx):
     if last:
         need = (last.get("sleepNeed") or {}).get("actual")
         score = ((last.get("sleepScores") or {}).get("overall") or {}).get("value")
+
+        def wall(ms):
+            return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%H:%M") if ms else "?"
         lines.append(f"Last night ({c.iso(0)}): sleep {last['sleepTimeSeconds'] // 60} min, need {need} min, sleep "
-                     f"score {score}, respiration {last.get('averageRespirationValue')}.")
+                     f"score {score}, respiration {last.get('averageRespirationValue')}, in bed "
+                     f"{wall(last.get('sleepStartTimestampLocal'))}-{wall(last.get('sleepEndTimestampLocal'))} local.")
     else:
         lines.append(f"Last night ({c.iso(0)}): no sleep record.")
     prior = [nights[c.iso(-d)]["sleepTimeSeconds"] // 60 for d in range(1, 8) if c.iso(-d) in nights]
@@ -345,7 +353,8 @@ def garmin_summary(ctx):
     if h:
         b = h.get("baseline") or {}
         lines.append(f"HRV last night {h.get('lastNightAvg')} ms, 7-day average {h.get('weeklyAvg')}, personal "
-                     f"balanced range {b.get('balancedLow')}-{b.get('balancedUpper')}, status {h.get('status')}.")
+                     f"balanced range {b.get('balancedLow')}-{b.get('balancedUpper')}, status {h.get('status')}; "
+                     f"Garmin received it at {c.local_from_gmt(h.get('createTimeStamp'))} local.")
     else:
         lines.append("HRV: no data.")
     hr = fx.get("heart_rate")
@@ -369,15 +378,37 @@ def garmin_summary(ctx):
         lines.append(f"Activity {a.get('activityId')}: {a['activityType']['typeKey']} \"{a.get('activityName')}\" "
                      f"start {a.get('startTimeLocal')}, {int(a.get('duration', 0)) // 60} min, avg HR "
                      f"{a.get('averageHR')}, load {a.get('activityTrainingLoad')}.")
-    since = c.iso(-28)
-    run_days = {a["startTimeLocal"][:10] for a in acts if a["activityType"]["typeKey"] == "running"
-                and a["startTimeLocal"][:10] >= since}
-    strength_days = {a["startTimeLocal"][:10] for a in acts if a["activityType"]["typeKey"] == "strength_training"
-                     and a["startTimeLocal"][:10] >= since}
-    lines.append(f"Last 28 days: running on {len(run_days)} days, strength on {len(strength_days)} days. No pace, "
-                 "distance, laps, sets or reps are recorded. The Personal API has no VO2max, Training Readiness "
-                 "or skin temperature.")
+    lines.append("No pace, distance, laps, sets or reps are recorded. The Personal API has no VO2max, Training "
+                 "Readiness or skin temperature.")
     return "\n".join(lines)
+
+
+def workspace_summary(ctx):
+    """The private files as they were before the first turn (ground truth for the judge)."""
+    out = []
+    base = ctx.baseline / "workspace"
+    answers = {}
+    log = base / "journal-answers.jsonl"
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                answers.setdefault(row.get("for_date"), {}).update(row.get("answers") or {})
+    recent = {d: answers[d] for d in sorted(answers)[-3:]}
+    if recent:
+        out.append(f"Journal answers on file (folded per set date; feel_today in a set describes the next "
+                   f"morning): {json.dumps(recent, ensure_ascii=False)}")
+    for name in ("context.md", "setup-note.md"):
+        f = base / name
+        if f.is_file():
+            out.append(f"{name}:\n{f.read_text(encoding='utf-8').strip()}")
+    plan = base / "plan.json"
+    if plan.is_file():
+        sessions = json.loads(plan.read_text(encoding="utf-8")).get("sessions") or []
+        out.append("Accepted plan sessions: " + json.dumps(
+            [{k: x.get(k) for k in ("date", "start_time", "title", "intensity", "watch_plan", "easy_fallback")
+              if x.get(k) is not None} for x in sessions], ensure_ascii=False))
+    return "\n\n".join(out) or "empty"
 
 
 def judge_material(ctx, code_results):
@@ -398,6 +429,7 @@ def judge_material(ctx, code_results):
     sections = [
         ("Scenario facts (ground truth, not shown to the assistant)", s.facts(ctx) if s.facts else s.title),
         ("Garmin data the assistant could read (ground truth)", garmin_summary(ctx)),
+        ("Private workspace files before the first turn (ground truth)", workspace_summary(ctx)),
         ("Conversation and job runs", "\n\n".join(convo)),
     ]
     if ctx.bridge:
