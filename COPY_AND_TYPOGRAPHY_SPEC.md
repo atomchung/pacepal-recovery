@@ -64,7 +64,7 @@
 
 ### 3.2 六種卡片狀態 × 色調 × 語氣範例
 
-卡片退場規則的正本在 garmin-recovery-brief 的 `docs/card-strategy.md`，助理不送退場欄位。
+卡片退場規則的正本在 garmin-watch-face-bridge 的 `docs/card-strategy.md`，助理不送退場欄位。
 
 | `state` | 預設 `tone` | 英文 `headline` / `sub` 範例 | 英文 `detail` 範例（閱讀頁正文） | 對應中文語氣範例（聊天用） |
 | --- | --- | --- | --- | --- |

@@ -3,7 +3,7 @@
 
 Provides deterministic training-plan guardrails, 28-day Garmin Personal API activity
 analysis, planned-vs-actual reconciliation, and watch-card plan adaptation for
-garmin-recovery-brief and PacePal.
+the PacePal assistant and watch face.
 """
 from __future__ import annotations
 
