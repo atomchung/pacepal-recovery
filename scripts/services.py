@@ -54,6 +54,8 @@ def preference(data):
     if data.get("trigger_tier") not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {data.get('trigger_tier')!r}; run `brief.py setup` again")
     result = {key: data[key] for key in ("channel", "timezone", "services", "trigger_tier")}
+    if isinstance(data.get("host"), str) and data["host"]:
+        result["host"] = data["host"]
     if "schedule" in data and data["schedule"] is not None:
         sched = data["schedule"]
         if not isinstance(sched, dict):
@@ -109,10 +111,11 @@ def cron_morning_checkpoints(wake):
 
 
 def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
-                trigger_tier=None, enabled_services=None):
-    """The `brief.py run` command of a host job. It carries every choice, so a job never depends on
-    files kept between runs; `run webhook` reads Bridge's event JSON on stdin."""
-    parts = ["python3 scripts/brief.py run", slot, "--channel", channel]
+                trigger_tier=None, enabled_services=None, host=None):
+    """The shell command of a host job: update the checkout, then `brief.py run`. It carries every
+    choice, so a job never depends on files kept between runs; `run webhook` reads Bridge's event
+    JSON on stdin, which `update` leaves unread."""
+    parts = ["python3 scripts/brief.py update && python3 scripts/brief.py run", slot, "--channel", channel]
     if trigger_tier:
         parts += ["--trigger", trigger_tier]
     if enabled_services:
@@ -127,11 +130,13 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--lead", str(lead_min)]
     if plan:
         parts += ["--plan", shlex.quote(str(plan))]
+    if host:
+        parts += ["--host", host]
     return " ".join(parts)
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,
-                       timezone=None, buffer_min=None, lead_min=None, plan=None):
+                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None):
     """Build the minimal declarative trigger list for a given host capability tier."""
     if trigger_tier not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {trigger_tier!r}")
@@ -140,7 +145,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
     enabled = set(enabled_services)
 
     def command(slot):
-        return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services)
+        return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services,
+                           host)
     triggers = []
     if "morning" in enabled:
         if channel == "watch" and trigger_tier == "cron":

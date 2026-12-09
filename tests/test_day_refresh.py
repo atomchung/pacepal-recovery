@@ -340,7 +340,8 @@ class DayRefreshTest(support.CliCase):
                                            evening_at="21:00", timezone=TZ)
         webhook = next(j for j in jobs if j["id"] == "pacepal-webhook")
         self.assertEqual(webhook["events"], ["morning_awaiting_sleep", "step_goal", "activity_completed", "ping"])
-        self.assertTrue(webhook["command"].startswith("python3 scripts/brief.py run webhook --channel watch"))
+        self.assertTrue(webhook["command"].startswith(
+            "python3 scripts/brief.py update && python3 scripts/brief.py run webhook --channel watch"))
         self.assertNotIn("--payload", webhook["command"])
         jobs = services.build_trigger_plan("watch", ["activity"], "webhook", wake="07:00",
                                            evening_at="21:00", timezone=TZ)

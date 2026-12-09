@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -21,6 +22,7 @@ import pairing
 import services
 import state
 import submit
+import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, report_failure
 from commands import (check, configure_wake, run_coach, run_journal, run_onboarding, run_setup, run_teardown,
                       watch_status)
@@ -83,6 +85,8 @@ def parse_args(argv):
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
     setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
+    setup.add_argument("--host", choices=AGENT_HOSTS,
+                       help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")
     _garmin_options(setup)
 
     run = sub.add_parser("run", help="a host job: the command `setup` printed for it")
@@ -98,8 +102,11 @@ def parse_args(argv):
     run.add_argument("--host-jobs", metavar="FILE",
                      help="the host's job listing (as for `services status --jobs`, or -); while the morning card "
                           "waits for sleep, the next scheduled morning run is reported to Wrist Bridge")
+    run.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this job")
     _garmin_options(run)
     _bridge_options(run)
+
+    sub.add_parser("update", help="fast-forward this checkout to the published main; host jobs run it first")
 
     sub_cmd = sub.add_parser("submit", help="hand back the agent's answer to a task as JSON on stdin")
     sub_cmd.add_argument("--task", required=True, help="the task_id from the run result")
@@ -294,7 +301,11 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     args.stdin = stdin or sys.stdin
     if command == "setup":
         return run_setup(args, garmin_factory=garmin_factory)
+    if command == "update":
+        return update.run()
     if command == "run":
+        if args.host:
+            os.environ["PACEPAL_AGENT_HOST"] = args.host
         host_jobs = None
         if args.slot == "webhook" and args.host_jobs == "-":
             raise errors.BriefError(errors.CONFIG, "run webhook reads the event on stdin: give --host-jobs a file")

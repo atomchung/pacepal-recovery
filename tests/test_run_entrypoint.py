@@ -38,8 +38,17 @@ def garmin(slept=True, wake="07:00", acts=None):
                               acts=acts)
 
 
+UPDATE = "python3 scripts/brief.py update && "
+
+
+def run_args(command):
+    """The `brief.py run` arguments of a job command, which first updates the checkout."""
+    assert command.startswith(UPDATE), command
+    return shlex.split(command[len(UPDATE):])[2:]
+
+
 def job_argv(job, now):
-    return shlex.split(job["command"])[2:] + ["--now", now]
+    return run_args(job["command"]) + ["--now", now]
 
 
 class TeardownBridge(support.FakeBridge):
@@ -92,9 +101,9 @@ class RunEntrypointTest(support.CliCase):
         # Each job command carries every choice, so a host that starts each run fresh needs no saved file.
         carried = f"--channel watch --trigger webhook --services morning bedtime activity journal --tz {TZ} --wake 07:15"
         self.assertEqual([t["command"] for t in res["required_triggers"]], [
-            f"python3 scripts/brief.py run morning {carried}",
-            f"python3 scripts/brief.py run evening {carried}",
-            f"python3 scripts/brief.py run webhook {carried}",
+            f"{UPDATE}python3 scripts/brief.py run morning {carried}",
+            f"{UPDATE}python3 scripts/brief.py run evening {carried}",
+            f"{UPDATE}python3 scripts/brief.py run webhook {carried}",
         ])
         webhook = res["required_triggers"][-1]
         self.assertIn("stdin", webhook)
@@ -153,7 +162,7 @@ class RunEntrypointTest(support.CliCase):
         for argv in (["--plan", plan], []):
             jobs = self.setup_jobs("watch", "webhook", *argv)["required_triggers"]
             for job in jobs:
-                self.assertEqual(cli.parse_args(shlex.split(job["command"])[2:]).plan, plan)
+                self.assertEqual(cli.parse_args(run_args(job["command"])).plan, plan)
 
     # --- run: the job's own arguments, never a saved file ---
 

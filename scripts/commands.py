@@ -13,7 +13,7 @@ import journal
 import onboarding
 import services
 import state
-from bridge_client import bridge_url, make_bridge, pairing_progress
+from bridge_client import agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
 from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
                       timezone_or_utc, usual_wake_at)
@@ -479,11 +479,12 @@ def run_setup(args, garmin_factory=None):
     enabled = list(dict.fromkeys(args.services or (
         services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES)))
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
+    host = agent_host(args.host)
     config = {"schema_version": services.SCHEMA_VERSION, "channel": args.channel, "timezone": str(tz),
               "services": enabled, "trigger_tier": args.trigger,
               "schedule": {"wake": wake, "wake_source": wake_source, "buffer_min": buffer_min,
                            "lead_min": lead_min, "evening_at": evening_at},
-              **({"plan_path": plan_path} if plan_path else {})}
+              **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {})}
     local_fs_ok = True
     try:
         state.write_private_json(services_path(), config)
@@ -491,7 +492,7 @@ def run_setup(args, garmin_factory=None):
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
-                                           plan=plan_path)
+                                           plan=plan_path, host=host)
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
     return {"kind": "setup_plan", "status": "ok",
             "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
@@ -521,7 +522,7 @@ def run_teardown(args, bridge_factory=None):
                 wake=sched.get("wake", services.DEFAULT_WAKE),
                 evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
                 timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
-                lead_min=sched.get("lead_min"), plan=updated.get("plan_path"))
+                lead_min=sched.get("lead_min"), plan=updated.get("plan_path"), host=updated.get("host"))
         else:
             services_path().unlink(missing_ok=True)
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
