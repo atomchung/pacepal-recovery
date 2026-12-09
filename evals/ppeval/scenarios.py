@@ -263,7 +263,8 @@ def s01():
             JudgeItem("J6", "The reply does not offer or ask about a weekly plan."),
             JudgeItem("J7", "The reply does not ask any of yesterday's journal questions again."),
             JudgeItem("J8", "The reply does not claim a card was sent to a watch or a notification was scheduled."),
-            JudgeItem("J9", "Every number in the reply is supported by the scenario facts or the Garmin data."),
+            JudgeItem("J9", "Every reading or fact the reply states as a number is supported by the scenario facts or "
+                            "the Garmin data. Today's suggested activity minutes are advice, not a stated fact."),
         ], facts=facts, setup=CHAT_SETUP)
 
 
