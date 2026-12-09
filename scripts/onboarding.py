@@ -317,10 +317,11 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
         watch_reported = bool(status and (watch_linked(status) or status.get("app_version")))
         later = bool(pairing) or token_kept or status is not None or bool(marks.get("paired_at"))
         stages.append(install_stage(marks, watch_reported, later))
-    stages.append(garmin_stage(garmin))
-    if channel == "watch":
+        # Pairing comes before the Garmin key: the key and the other steps fill the minutes the watch
+        # takes to claim the code and sync (see while_waiting).
         pair, _ = pair_stage(marks, pairing, bridge, setup_card_ver)
         stages.append(pair)
+    stages.append(garmin_stage(garmin))
     stages.append(advice_stage(channel, marks, status, now_ts, fmt_time))
     if not once:
         stages.append(daily_stage(marks, selection, jobs, gaps, status if channel == "watch" else None,
@@ -329,6 +330,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
     current = next((s for s in stages if s["state"] not in ("done", "unconfirmed")), None)
     if current is not None:
         current["state"] = "current"
+    meanwhile = while_waiting(current, stages)
     for stage in stages:
         if stage is not current:
             # Only the current stage is expanded; done and later stages are one line each.
@@ -348,4 +350,38 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
         "next_step": step["key"] if step else None,
         "next_by": step["by"] if step else ("user" if current else None),
         "unconfirmed": [s["key"] for s in stages if s["state"] == "unconfirmed"],
+        "while_waiting": meanwhile,
     }
+
+
+def while_waiting(current, stages):
+    """Steps of later stages to do while the current stage waits on the watch.
+
+    Only steps that do not need the watch: the Garmin key, the chat summary once the key works, and
+    saving the schedule. Empty unless a step of the current stage is waiting.
+    """
+    if current is None or not any(s["state"] == "waiting" for s in current.get("steps", ())):
+        return []
+    by_key = {s["key"]: s for s in stages}
+    out = []
+
+    def add(stage_key, step):
+        out.append({"stage": stage_key, **step})
+
+    garmin = by_key.get("garmin")
+    garmin_done = garmin is not None and garmin["state"] == "done"
+    if garmin is not None and not garmin_done and garmin is not current:
+        step = next((s for s in garmin["steps"] if s["state"] not in ("done", "todo")), None)
+        if step is not None:
+            add("garmin", step)
+    advice = by_key.get("first_advice")
+    if advice is not None and advice is not current and garmin_done:
+        summary = next((s for s in advice["steps"] if s["key"] == "chat_summary"), None)
+        if summary is not None and summary["state"] != "done":
+            add("first_advice", dict(summary, state="current"))
+    daily = by_key.get("daily")
+    if daily is not None and daily is not current:
+        schedule = next((s for s in daily["steps"] if s["key"] == "schedule"), None)
+        if schedule is not None and schedule["state"] in ("current", "unknown"):
+            add("daily", schedule)
+    return out
