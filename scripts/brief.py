@@ -762,6 +762,35 @@ def bridge_limits(*path):
     return value
 
 
+def recovery_data(score=None, hrv_ms=None, rhr_bpm=None, sleep_min=None):
+    """The morning card's `recovery_data`: the Recovery data page numbers within the Bridge contract.
+
+    Values are rounded to whole numbers; missing or out-of-range values are left out. Returns None
+    when nothing is left, so the card carries no numbers."""
+    try:
+        ranges = json.loads(LIMITS_PATH.read_text(encoding="utf-8"))["recovery_data"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # an older contract copy: the Bridge would not know the field either
+    values = {"score": score, "hrv_ms": hrv_ms, "rhr_bpm": rhr_bpm, "sleep_min": sleep_min}
+    data = {}
+    for key, (low, high) in ranges.items():
+        value = values.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        value = int(round(value))
+        if low <= value <= high:
+            data[key] = value
+    return data or None
+
+
+def morning_recovery_data(facts, score):
+    """Recovery data numbers from the morning evidence: the agent's score, last night's HRV,
+    today's resting HR and minutes slept."""
+    return recovery_data(score=score, hrv_ms=(facts.get("hrv") or {}).get("last_night"),
+                         rhr_bpm=(facts.get("resting_hr") or {}).get("today"),
+                         sleep_min=(facts.get("sleep") or {}).get("minutes"))
+
+
 def morning_wait_limits():
     """(max recheck times, max seconds from now to the cutoff) from the Wrist Bridge contract."""
     return (bridge_limits("morning_wait", "max_rechecks"),
@@ -2080,11 +2109,14 @@ def report_awaiting_activity(bridge, for_date):
     return report
 
 
-def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, current=None, quiet=False):
+def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, current=None, quiet=False,
+                       numbers=None):
     """The final morning card from the agent's options, fitted to the watch sync size.
 
     current: today's morning card being refreshed; without --state, --recovery-score or --headline
-    its pose, tone and headline carry over. Returns (card, plan_fit)."""
+    its pose, tone and headline carry over, and its Recovery data numbers carry over with a new
+    --recovery-score replacing the score. numbers: the Recovery data numbers of a new card
+    (see morning_recovery_data). Returns (card, plan_fit)."""
     if current is not None and args.state is None and args.recovery_score is None and current.get("state") in (
             "push", "easy", "rest"):
         state, tone = current["state"], current.get("tone") or resolve_morning_card_style(current["state"], None)[1]
@@ -2113,6 +2145,14 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
         if not sessions:
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires an accepted session for this date")
         card["plan"] = args.coach_plan.strip()
+    if current is not None:
+        kept = dict(current.get("recovery_data") or {})
+        if args.recovery_score is not None:
+            kept["score"] = args.recovery_score
+        numbers = recovery_data(**{k: kept.get(k) for k in ("score", "hrv_ms", "rhr_bpm", "sleep_min")})
+    if numbers:
+        # Bridge drops these before the plan when the watch sync would not fit, so they are not sized here.
+        card["recovery_data"] = numbers
     plan_fit = fit_plan_to_watch("morning", card, quiet=quiet)
     payload_bytes = sync_response_bytes("morning", card, quiet=quiet)
     max_bytes = bridge_limits("max_sync_response_bytes")
@@ -2266,7 +2306,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
             )
             facts["bridge"] = {"action": "none", "slot": slot}
             return facts
-        card, plan_fit = build_morning_card(args, card_lang, tz, now, target_date, sessions)
+        card, plan_fit = build_morning_card(args, card_lang, tz, now, target_date, sessions,
+                                            numbers=morning_recovery_data(facts, args.recovery_score))
         resp = publish_daily_card(bridge, status_data, slot, card, args.force)
         facts["bridge"] = {
             "action": "set_card",

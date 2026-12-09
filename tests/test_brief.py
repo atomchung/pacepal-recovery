@@ -930,6 +930,26 @@ class CloudAndMetricsTest(unittest.TestCase):
                                  ("morning", exp_state, exp_tone, exp_head, exp_sub))
                 assert_card_valid(self, slot, card)
 
+    def test_morning_post_sends_the_recovery_data_numbers(self):
+        bridge = FakeBridge()
+        code, _ = self.call("morning", "--post", "--coach-detail", "HRV 70 ms, sleep 6h. Keep today easy.",
+                            "--recovery-score", "54", "--tz", TZ, "--now", "2026-01-10T09:00",
+                            garmin=FullFakeGarmin(), bridge=bridge)
+        self.assertEqual(code, brief.EXIT_OK)
+        slot, card = bridge.put_calls[0]
+        self.assertEqual(card["recovery_data"], {"score": 54, "hrv_ms": 70, "rhr_bpm": 50, "sleep_min": 360})
+        assert_card_valid(self, slot, card)
+        # Without a score or a reading, only the numbers the evidence has are sent.
+        bridge = FakeBridge()
+        self.call("morning", "--post", "--coach-detail", "Keep today easy.", "--tz", TZ,
+                  "--now", "2026-01-10T09:00", garmin=FullFakeGarmin(hrv={}), bridge=bridge)
+        self.assertEqual(bridge.put_calls[0][1]["recovery_data"], {"rhr_bpm": 50, "sleep_min": 360})
+
+    def test_recovery_data_keeps_whole_numbers_within_the_contract(self):
+        self.assertEqual(brief.recovery_data(score=100, hrv_ms=47.6, rhr_bpm=19, sleep_min=None),
+                         {"score": 100, "hrv_ms": 48})
+        self.assertIsNone(brief.recovery_data(score=True, hrv_ms="48", sleep_min=1441))
+
     def test_missing_tonight_need_cannot_reuse_last_nights_target(self):
         nights = [night("2026-01-10", 440, need=450)]
         del nights[0]["nextSleepNeed"]

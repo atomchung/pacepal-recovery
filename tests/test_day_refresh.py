@@ -193,6 +193,19 @@ class DayRefreshTest(unittest.TestCase):
             self.refresh("15:00", "--post", "--coach-detail", "x" * 81, bridge=RefreshBridge(cards={"morning": morning_card()}))
         self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
 
+    def test_refresh_post_keeps_the_mornings_numbers_and_takes_a_new_score(self):
+        numbers = {"score": 72, "hrv_ms": 61, "rhr_bpm": 52, "sleep_min": 455}
+        bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
+        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", bridge=bridge)
+        self.assertEqual(bridge.put_calls[0][1]["recovery_data"], numbers)
+        bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
+        self.refresh("12:00", "--post", "--coach-detail", "Legs heavy; rest.", "--recovery-score", "40",
+                     bridge=bridge)
+        self.assertEqual(bridge.put_calls[0][1]["recovery_data"], dict(numbers, score=40))
+        bridge = RefreshBridge(cards={"morning": morning_card()})
+        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", bridge=bridge)
+        self.assertNotIn("recovery_data", bridge.put_calls[0][1])
+
     def test_refresh_post_sizes_the_card_with_the_recall_decay(self):
         card = fixtures.CloudAndMetricsTest.zh_card(fixtures.CloudAndMetricsTest, plan="今日另排：輕鬆跑三十分鐘")
         self.assertEqual(brief.sync_response_bytes("morning", card, quiet=True),
