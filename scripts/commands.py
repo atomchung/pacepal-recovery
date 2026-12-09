@@ -516,13 +516,7 @@ def run_teardown(args, bridge_factory=None):
             updated = dict(saved, services=plan["remaining_services"], schema_version=services.SCHEMA_VERSION)
             state.write_private_json(services_path(), updated)
             # Kept jobs need the shorter --services list in their commands.
-            sched = updated.get("schedule") or {}
-            triggers = services.build_trigger_plan(
-                updated["channel"], updated["services"], updated["trigger_tier"],
-                wake=sched.get("wake", services.DEFAULT_WAKE),
-                evening_at=sched.get("evening_at", services.DEFAULT_EVENING_AT),
-                timezone=updated.get("timezone"), buffer_min=sched.get("buffer_min"),
-                lead_min=sched.get("lead_min"), plan=updated.get("plan_path"), host=updated.get("host"))
+            triggers = services.plan_for(services.preference(updated))
         else:
             services_path().unlink(missing_ok=True)
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"

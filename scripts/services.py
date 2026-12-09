@@ -158,6 +158,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "trigger": "schedule",
                     "time_local": hhmm,
                     "command": command("morning"),
+                    "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
+                               "Garmin posts the card, the later ones that day find nothing to do",
                 })
         else:
             entry = {
@@ -167,9 +169,11 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "trigger": "schedule",
                 "time_local": wake,
                 "command": command("morning"),
+                "purpose": "the morning reading in chat" if channel == "chat" else "the morning card",
             }
             if channel == "watch" and trigger_tier == "timer":
                 entry["dynamic_retry"] = True
+                entry["purpose"] = "the morning card; schedules its own retry while last night's sleep is missing"
             triggers.append(entry)
     if "bedtime" in enabled or "activity" in enabled:
         triggers.append({
@@ -179,6 +183,9 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
             "trigger": "schedule",
             "time_local": evening_at,
             "command": command("evening"),
+            "purpose": " and ".join(name for svc, name in (("bedtime", "the bedtime card"),
+                                                           ("activity", "reviews of workouts no event covered"))
+                                    if svc in enabled),
         })
     if channel == "watch" and trigger_tier == "webhook" and (enabled & set(WEBHOOK_SERVICES)):
         triggers.append({
@@ -192,6 +199,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
             "command": command("webhook"),
             "stdin": "the webhook request body (Bridge's event JSON)",
             "register_command": "python3 scripts/brief.py wake register",
+            "purpose": "runs when Wrist Bridge wakes the assistant: sleep arrived, a workout ended, the step goal",
         })
     return triggers
 
@@ -256,6 +264,26 @@ def host_job(row):
     return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
 
 
+def plan_for(selected):
+    """The host jobs a saved setup calls for: the `required_triggers` that `setup` printed."""
+    sched = selected.get("schedule") or {}
+    return build_trigger_plan(selected["channel"], selected["services"], selected["trigger_tier"],
+                              wake=sched.get("wake", DEFAULT_WAKE),
+                              evening_at=sched.get("evening_at", DEFAULT_EVENING_AT),
+                              timezone=selected.get("timezone"), buffer_min=sched.get("buffer_min"),
+                              lead_min=sched.get("lead_min"), plan=selected.get("plan_path"),
+                              host=selected.get("host"))
+
+
+def job_check(expected, jobs):
+    """Compare the host's job rows with the jobs the saved setup expects, by id."""
+    rows = {job["id"]: job for job in jobs}
+    wanted = [t["id"] for t in expected]
+    return {"missing": [i for i in wanted if i not in rows],
+            "disabled": [i for i in wanted if i in rows and not rows[i]["enabled"]],
+            "unexpected": [i for i in rows if i not in wanted]}
+
+
 def service_gaps(selected, jobs):
     """Known gaps between the selection and the host jobs; None when the jobs were not listed.
 
@@ -305,4 +333,11 @@ def run(args, path):
     jobs = None
     if args.jobs:
         jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
-    return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+    result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+    if selected is not None:
+        expected = plan_for(selected)
+        result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "events", "purpose")
+                                    if key in t} for t in expected]
+        if jobs is not None:
+            result["job_check"] = job_check(expected, jobs)
+    return result

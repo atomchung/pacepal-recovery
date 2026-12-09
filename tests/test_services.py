@@ -94,6 +94,23 @@ class ServiceTest(support.CliCase):
         (self.root / "services.json").unlink()
         self.assertEqual(self.services("status", jobs=[hourly])["gaps"], [])
 
+    def test_status_compares_host_jobs_with_the_jobs_the_setup_expects(self):
+        self.setup_services("watch", "morning", "bedtime", trigger="cron")
+        expected = self.services("status")["expected_jobs"]
+        ids = [job["id"] for job in expected]
+        self.assertEqual(ids[-1], "pacepal-evening")
+        self.assertGreater(len(ids), 3)  # several fixed morning checks on a cron host
+        self.assertTrue(all(job["purpose"] for job in expected))
+        row = {"service": "morning", "channel": "watch", "trigger": "schedule", "enabled": True,
+               "next_run": "2030-01-02T07:15:00+08:00"}
+        rows = [dict(row, id=i) for i in ids[:-1]]
+        rows += [dict(row, id="pacepal-evening", service="bedtime", enabled=False), dict(row, id="old-job")]
+        self.assertEqual(self.services("status", jobs=rows)["job_check"],
+                         {"missing": [], "disabled": ["pacepal-evening"], "unexpected": ["old-job"]})
+        self.assertEqual(self.services("status", jobs=rows[1:2])["job_check"]["missing"],
+                         [i for i in ids if i != ids[1]])
+        self.assertNotIn("job_check", self.services("status"))
+
     def test_watch_evidence_hides_card_copy(self):
         status = {"cards": {"day": {"ver": 3, "for_date": "2030-01-02", "views": 0, "detail": "private"}},
                   "activity_receipts": [{"for_date": "2030-01-02", "delivery_key": k} for k in ("a", "b")]}

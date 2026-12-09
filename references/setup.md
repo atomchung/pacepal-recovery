@@ -74,7 +74,9 @@ token, the storage did not survive, and the watch has to be paired again.
 ## Daily service
 
 For ongoing use, create the jobs as part of setup, without asking whether the user wants a
-schedule. Ask one question: their usual wake time. A request for a single reading creates no jobs.
+schedule and without waiting for their wake time: when they have not given one, `setup` uses the
+median wake time from Garmin. Tell them the time used and run `setup` again if they want another.
+A request for a single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
 
 1. **Pick the trigger tier this host supports.** Choose the highest one:
@@ -84,8 +86,8 @@ PacePal never asks questions or sends reminders on its own, so create no journal
    - `cron`: jobs run only at fixed daily times.
    - `none`: the host cannot run jobs on its own.
 2. **Save the setup.** Run
-   `setup --channel watch|chat --trigger TIER --tz TZ --wake HH:MM --host KIND`. Without `--wake`,
-   `setup` uses the median wake time from Garmin. It prints `required_triggers`.
+   `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
+   the user gave a time. It prints `required_triggers`.
 3. **Create one host job per entry, with its `command` exactly as printed.**
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
@@ -130,5 +132,7 @@ Pass them to `services status --jobs FILE` as a JSON array. Each row carries the
   `trigger: "webhook"` and no `next_run`.
 - When the host cannot list its jobs, omit `--jobs`; the result then reports them as unknown.
 
-Report the enabled services, the next deliveries in local time, and every entry in `gaps`. For the
-watch, `watch-status --receipts` adds card versions, views and the last sync.
+`expected_jobs` lists the jobs the saved setup calls for, each with its `purpose`, and `job_check`
+names the ones missing, disabled or unexpected. Report the enabled services, the next deliveries in
+local time, every entry in `gaps` and `job_check`, and offer to fix those. For the watch,
+`watch-status --receipts` adds card versions, views and the last sync.
