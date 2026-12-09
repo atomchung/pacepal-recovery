@@ -98,7 +98,9 @@ timezone from a fixed table of real IANA zones without daylight saving time, one
 offset from -11 to +14 (for example `Asia/Tokyo`), each checked with `zoneinfo` at run time. It takes
 the zone whose local time is closest to the target, so the run happens within 30 minutes of it, and
 builds every fixture date from that zone's real local day. The user, the setup note and the host
-framing name the zone the way a real user would, never a raw offset. Each scenario also declares the
+framing name the zone the way a real user would, never a raw offset. The host machine's clock (`TZ`
+for the claude process and every shell command) runs in the same zone, so `date` and the date
+Claude Code shows are the user's local ones and the developer's own timezone never reaches the run. Each scenario also declares the
 local-time window its expected behaviour holds in (for example after the 07:15 morning job and
 before the 08:30 one); targets sit far enough from cutoffs such as the 17:55 morning switch that the
 30-minute tolerance cannot change the expected branch, and a test checks this.

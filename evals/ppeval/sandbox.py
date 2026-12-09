@@ -131,6 +131,8 @@ def env_for(sandbox, clock, *, bridge_url, tz=True, journal=True, plan=False, ex
         "GARMIN_BRIEF_STATE_DIR": None, "PACEPAL_AGENT_HOST": None, "PACEPAL_WAKE_URL": None,
         "PACEPAL_WAKE_AUTHORIZATION": None, "PACEPAL_WAKE_SIGNING_SECRET_FILE": None,
         "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+        # The host machine's clock runs in the user's zone, never the developer's.
+        "TZ": clock.zone,
     }
     env["GARMIN_BRIEF_TZ"] = clock.tz_name if tz else None
     if journal:

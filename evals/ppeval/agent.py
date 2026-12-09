@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import time
 
@@ -54,7 +55,21 @@ def _clean_env(env_file):
         zdot = pathlib.Path(env_file).parent / "zdotdir"
         zdot.mkdir(exist_ok=True)
         env["ZDOTDIR"] = str(zdot)
+        host_tz = _exported(env_file, "TZ")
+        if host_tz:  # the date Claude Code shows is the host machine's local date
+            env["TZ"] = host_tz
     return env
+
+
+def _exported(env_file, name):
+    """The value `export NAME=...` sets in the host env file, or None."""
+    try:
+        for line in pathlib.Path(env_file).read_text(encoding="utf-8").splitlines():
+            if line.startswith(f"export {name}="):
+                return shlex.split(line[len(f"export {name}="):])[0]
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 def parse_envelope(stdout):

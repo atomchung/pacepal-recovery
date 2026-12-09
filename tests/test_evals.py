@@ -26,6 +26,13 @@ class ScenarioBuildTests(unittest.TestCase):
             runner.prepare(ctx, offline=True)
             cls.built[s.id] = ctx
 
+    def test_host_clock_runs_in_the_user_zone(self):
+        from ppeval import agent as agentmod
+        ctx = self.built[scenarios.ALL[0].id]
+        env_file = ctx.sandbox / "host" / "env.sh"
+        self.assertIn(f"export TZ={ctx.clock.zone}", env_file.read_text(encoding="utf-8"))
+        self.assertEqual(agentmod._clean_env(env_file)["TZ"], ctx.clock.zone)
+
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
