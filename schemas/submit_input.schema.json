@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/submit_input.schema.json",
+  "title": "The agent's answer to a task: one JSON object on stdin of brief.py submit --task <task_id>",
+  "description": "Length limits come from bridge/contracts/limits.json and the one-page reader rule; submit checks them and names the field it refuses. The task's input.decisions lists which fields each decision takes.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "enum": [
+        "publish",
+        "hold",
+        "skip",
+        "record_only",
+        "delivered"
+      ],
+      "description": "Defaults to publish for card tasks and delivered for chat tasks."
+    },
+    "detail": {
+      "type": "string",
+      "description": "The recommendation shown on the watch's reader page."
+    },
+    "headline": {
+      "type": "string",
+      "description": "Face line 1: today's conclusion."
+    },
+    "recovery_score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "sub": {
+      "type": "string",
+      "description": "Face line 2."
+    },
+    "suggest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "activity",
+        "minutes"
+      ],
+      "description": "Face line 2 as a suggestion; the minutes unit is added in the card language.",
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "string",
+          "pattern": "^\\d{1,3}(-\\d{1,3})?$"
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "push",
+        "easy",
+        "rest"
+      ]
+    },
+    "plan": {
+      "type": "string",
+      "description": "Today's accepted plan line; only with a planned session."
+    },
+    "night_action": {
+      "type": "boolean"
+    }
+  }
+}

@@ -1,0 +1,258 @@
+"""`brief.py submit --task ID`: apply the agent's answer to a task, then run what follows it.
+
+The answer is one JSON object on stdin (schemas/submit_input.schema.json). Every length limit
+comes from the Bridge contract (limits.py); face and reader page limits from coach.py. The card is
+built from the evidence stored with the task, so Garmin is not read again for it. Follow-ups run
+here: the bedtime card after the morning card, the next workout after a workout card, and a quiet
+refresh of today's advice after the last workout card. A chat task is recorded as delivered only
+on submit, after the agent sent the message.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import coach
+import errors
+import jsonschema_lite
+import orchestrator as orch
+import state
+from cards import (MORNING_STATES, SUGGEST_MINUTES, build_morning_card, check_sync_size, default_morning_headline,
+                   fit_plan_to_watch, morning_recovery_data, resolve_morning_card_style, suggestion_sub)
+from errors import done
+from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
+from protocol import TASK_KINDS, Step, action, run_result
+
+
+def invalid(field, message):
+    return errors.BriefError(errors.CONFIG, message, field=field, details={"field": field})
+
+
+def parse_input(raw, kind):
+    """The submitted JSON object, checked against the schema and the task kind's decisions."""
+    try:
+        data = json.loads(raw) if raw.strip() else None
+    except ValueError as err:
+        raise errors.BriefError(errors.CONFIG, f"submit input is not JSON: {err}") from None
+    try:
+        jsonschema_lite.validate(data, "submit_input")
+    except ValueError as err:
+        raise errors.BriefError(errors.CONFIG, f"submit input does not match schemas/submit_input.schema.json: {err}") from None
+    _, decisions, default = TASK_KINDS[kind]
+    decision = data.get("decision", default)
+    if decision not in decisions:
+        raise invalid("decision", f"a {kind} task accepts decision {', '.join(decisions)}")
+    allowed = set()
+    if decision == "publish":
+        allowed = ({"detail", "plan", "night_action"} if kind == "activity_card"
+                   else {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"})
+    extra = sorted(set(data) - allowed - {"decision"})
+    if extra:
+        raise invalid(extra[0], f"{', '.join(extra)} not used with decision {decision} on a {kind} task")
+    return decision, data
+
+
+def watch_text(data, field, limit, *, face=False, reader=False):
+    """A stripped text field within the limit, or None when absent."""
+    if field not in data:
+        return None
+    text = data[field].strip()
+    if not text or len(text) > limit or not coach.is_printable_watch_text(text):
+        raise invalid(field, f"{field} needs 1-{limit} printable BMP characters")
+    problem = (coach.face_line_error(field, text, limit) if face else None) or (
+        coach.reader_limit_error(field, text) if reader else None)
+    if problem:
+        raise invalid(field, problem)
+    return text
+
+
+def second_line(data, lang):
+    """sub, or the suggestion with the unit in the card language."""
+    sub = watch_text(data, "sub", MAX_SUB, face=True)
+    suggest = data.get("suggest")
+    if sub is not None and suggest is not None:
+        raise invalid("suggest", "give either sub or suggest for the face's second line")
+    if suggest is None:
+        if sub is None:
+            raise invalid("sub", "the face needs its second line: sub or suggest")
+        return sub
+    activity, minutes = suggest["activity"].strip(), suggest["minutes"].strip()
+    span = SUGGEST_MINUTES.fullmatch(minutes)
+    if not span or not 1 <= int(span[1]) <= int(span[2] or span[1]) <= 600:
+        raise invalid("suggest", "suggest.minutes must be N or LOW-HIGH between 1 and 600")
+    if not activity or not coach.is_printable_watch_text(activity):
+        raise invalid("suggest", "suggest.activity needs printable BMP characters")
+    text = suggestion_sub(activity, minutes, lang)
+    problem = coach.face_line_error("suggest", text, MAX_SUB)
+    if problem:
+        raise invalid("suggest", problem)
+    return text
+
+
+def morning_input(data, lang, sessions, current=None):
+    """The validated morning card fields; current: today's card when this is a refresh."""
+    detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
+    if detail is None:
+        raise invalid("detail", "publish needs detail")
+    sub = second_line(data, lang)
+    headline = watch_text(data, "headline", MAX_HEADLINE, face=True)
+    plan = watch_text(data, "plan", MAX_PLAN, reader=True)
+    if plan is not None and not sessions:
+        raise invalid("plan", "plan needs an accepted session for this date")
+    score, pose = data.get("recovery_score"), data.get("state")
+    band = resolve_morning_card_style(None, score)[0] if score is not None else None
+    if pose is not None and band is not None and pose != band and headline is None:
+        raise invalid("headline", f"state {pose} differs from the recovery_score pose {band}; write the headline")
+    if current is not None and current.get("state") in MORNING_STATES and pose is None and score is None:
+        state_, tone = current["state"], current.get("tone") or resolve_morning_card_style(current["state"], None)[1]
+    else:
+        state_, tone = resolve_morning_card_style(pose, score)
+    if headline is None:
+        if current is not None:
+            if state_ != current.get("state"):
+                raise invalid("headline", "the pose changes; write the headline that goes with it")
+            kept = str(current.get("headline") or "").strip()
+            headline = (default_morning_headline(state_, lang, score) if score is not None
+                        else kept if kept and kept.upper() not in coach.EMPTY_HEADLINES
+                        else default_morning_headline(state_, lang, None))
+        elif score is not None:
+            headline = default_morning_headline(state_, lang, score)
+        else:
+            raise invalid("headline", "publish needs headline (today's conclusion) or recovery_score")
+    return {"detail": detail, "sub": sub, "headline": headline, "state": state_, "tone": tone,
+            "recovery_score": score, **({"plan": plan} if plan else {})}
+
+
+def morning_card(ctx, task, decision, data):
+    snap, today = task["snapshot"], task["for_date"]
+    if decision == "hold":
+        return orch.hold(ctx)
+    if decision == "skip":
+        ctx.bridge.check_in("morning", today, "quiet", "no card today")
+        return Step([action("morning", "skipped")])
+    if ctx.today != today:
+        return Step.stopped("morning", done("expired", f"the morning card for {today} can no longer be published"))
+    lang = snap["card_lang"]
+    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"))
+    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today,
+                                        numbers=morning_recovery_data(task["evidence"], fields["recovery_score"]))
+    payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
+    outcome, ver = orch.publish(ctx.bridge, "morning", payload)
+    if isinstance(outcome, errors.Stop):
+        return Step.stopped("morning", outcome)
+    return Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
+
+
+def morning_refresh(ctx, task, decision, data):
+    snap, today = task["snapshot"], task["for_date"]
+    if decision == "skip":
+        return Step([action("morning_refresh", "unchanged")])
+    if ctx.today != today:
+        return Step.stopped("morning_refresh", done("expired", f"the morning card for {today} has ended"))
+    lang, current = snap["card_lang"], snap["current"]
+    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"), current=current)
+    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, current=current, quiet=True)
+    payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], replace=True, quiet=True)
+    try:
+        outcome, ver = orch.publish(ctx.bridge, "morning", payload)
+    except errors.BriefError as err:
+        # Bridge refuses a quiet card when today has no morning card to replace.
+        if err.field == "quiet":
+            return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
+        raise
+    if isinstance(outcome, errors.Stop):
+        return Step.stopped("morning_refresh", outcome)
+    return Step([action("morning_refresh", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
+
+
+def activity_card(ctx, task, decision, data):
+    snap, facts, today = task["snapshot"], task["evidence"], task["for_date"]
+    item = facts["activity"]
+    if decision == "record_only":
+        return Step([orch.record_only(ctx, today, item, snap["activity_key"])])
+    detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
+    if detail is None:
+        raise invalid("detail", "publish needs detail")
+    plan_text = watch_text(data, "plan", MAX_PLAN, reader=True)
+    night = data.get("night_action", False)
+    if ctx.today != today:
+        return Step.stopped("activity", done("expired", f"workouts of {today} can no longer get a card"),
+                            activity_id=str(item["id"]))
+    deadline = orch.card_deadline(item["activity_end_at"], ctx.now, ctx.tz, night)
+    if deadline is None or deadline <= ctx.now_ts:
+        # Past the card window by now: record the workout as Bridge would.
+        return Step([orch.record_only(ctx, today, item, snap["activity_key"])])
+    card = None
+    if snap.get("plan") is not None:
+        card = coach.build_planned_activity_card(facts, snap["plan"], lang=snap["card_lang"], timezone=ctx.tz,
+                                                 morning_card=snap.get("morning_card"), coach_plan=plan_text)
+    if card is None and plan_text is not None:
+        raise invalid("plan", "plan goes on the card only when the coach plan has a next session today")
+    card = dict(card or snap["default_card"], detail=detail)
+    if card.get("plan"):
+        problem = coach.reader_limit_error("plan", card["plan"])
+        if problem:
+            raise invalid("plan", f"{problem} (the limit counts the label and time)")
+    for key in ("show_in_min", "expires_in_min"):
+        card.pop(key, None)
+    card.update(show_at=ctx.now_ts, expires_at=deadline)
+    if item["activity_end_at"] is not None:
+        card["activity_end_at"] = item["activity_end_at"]
+    if night:
+        card["night_action"] = True
+    plan_fit = fit_plan_to_watch("day", card)
+    check_sync_size("day", card)
+    outcome, ver = orch.publish(ctx.bridge, "day", dict(card, activity_key=snap["activity_key"]))
+    if isinstance(outcome, errors.Stop):
+        return Step.stopped("activity", outcome, activity_id=str(item["id"]))
+    if outcome != "published":
+        return Step([action("activity", "recorded", activity_id=str(item["id"]), disposition=outcome)])
+    return Step([action("activity", "published", activity_id=str(item["id"]), ver=ver, plan_fit=plan_fit,
+                        card=card)])
+
+
+def chat(ctx, task, decision):
+    kind, facts = task["kind"], task["evidence"]
+    if kind == "morning_chat":
+        state.record_chat(task["for_date"], "morning")
+    elif kind == "bedtime_chat":
+        state.record_chat(task["for_date"], "bedtime")
+    else:
+        state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
+    step = kind.split("_")[0]
+    return Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
+                                          if kind == "activity_chat" else {}))])
+
+
+def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
+    """Apply one submitted answer; returns the run_result, or a Stop when there is nothing to do."""
+    task = state.load_task(task_id)
+    if task is None:
+        raise errors.BriefError(errors.CONFIG, f"no task {task_id} on this machine; tasks live in the state "
+                                "directory of the run that handed them out, for two days. Run the command again "
+                                "for a new task", details={"task_id": task_id})
+    if task["status"] != "open":
+        return done("already_submitted", f"task {task_id} was already submitted", task_id=task_id,
+                    previous=task.get("result"))
+    decision, data = parse_input(raw, task["kind"])
+    options = orch.Options.from_dict(task["options"])
+    ctx = orch.Context(options, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    kind = task["kind"]
+    if kind == "morning_card":
+        primary = morning_card(ctx, task, decision, data)
+    elif kind == "morning_refresh":
+        primary = morning_refresh(ctx, task, decision, data)
+    elif kind == "activity_card":
+        primary = activity_card(ctx, task, decision, data)
+    else:
+        primary = chat(ctx, task, decision)
+    state.save_task(dict(task, status="submitted", result=primary.actions))
+    followups = []
+    if kind == "morning_card":
+        followups = orch.after_morning_card(ctx)
+    elif kind in ("activity_card", "activity_chat"):
+        followups = orch.after_activity_card(ctx, primary.actions[-1]["result"] == "published")
+    result = run_result("submit", [primary, *followups], task_id=task_id)
+    if primary.stop is not None and not result["tasks"]:
+        return dataclasses.replace(primary.stop, details={**primary.stop.details, "run_result": result})
+    return result

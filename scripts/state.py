@@ -1,20 +1,31 @@
-"""Private local state: the state directory, private files and setup progress marks."""
+"""Private local state: the state directory, private files, credentials on disk and setup marks.
+
+Layout under the state directory (GARMIN_BRIEF_STATE_DIR, default ~/.local/state/garmin-recovery-brief):
+  cache/     values brief.py can recompute or fetch again (Garmin token, HRV arrival delays)
+  tasks/     tasks handed to the agent and the evidence each was built from
+  chat.json  what this machine already delivered in chat, by date
+  services.json, onboarding.json  the saved setup and setup progress marks
+Credentials live in ~/.config/garmin (or the paths the user names).
+"""
 from __future__ import annotations
 
 import json
 import os
 import pathlib
+import re
+import secrets
 import tempfile
+import time
+
 import onboarding
 
-
-DEFAULT_KEY_FILE = pathlib.Path.home() / ".config/garmin/connect-personal-api-key"
-
-DEFAULT_BRIDGE_TOKEN_FILE = pathlib.Path.home() / ".config/garmin/wrist-bridge-token"
-
+CONFIG_DIR = pathlib.Path.home() / ".config/garmin"
+DEFAULT_KEY_FILE = CONFIG_DIR / "connect-personal-api-key"
+DEFAULT_BRIDGE_TOKEN_FILE = CONFIG_DIR / "wrist-bridge-token"
 # Which assistant runs this copy. Sent to Wrist Bridge only as "(agent=<kind>)" so
 # the maintainer can tell which hosts lose their token; Bridge keeps fixed kinds only.
-DEFAULT_AGENT_HOST_FILE = pathlib.Path.home() / ".config/garmin/agent-host"
+DEFAULT_AGENT_HOST_FILE = CONFIG_DIR / "agent-host"
+
 
 def state_dir():
     root = pathlib.Path(os.environ.get("GARMIN_BRIEF_STATE_DIR")
@@ -22,20 +33,24 @@ def state_dir():
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
 
+
+def cache_path(name):
+    """A file in the cache directory; deleting the directory only costs a fresh fetch."""
+    directory = state_dir() / "cache"
+    directory.mkdir(exist_ok=True, mode=0o700)
+    return directory / name
+
+
 def read_json(path):
+    """The JSON in a file, or None when it is missing or unreadable."""
     try:
         return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
         return None
 
-def write_private(path, data):
-    write_private_text(path, json.dumps(data))
-
-def bridge_token_file(args):
-    raw = (getattr(args, "token_file", None) or os.environ.get("WRIST_BRIDGE_TOKEN_FILE") or "").strip()
-    return pathlib.Path(raw).expanduser() if raw else DEFAULT_BRIDGE_TOKEN_FILE
 
 def write_private_text(path, text):
+    """Write text atomically with mode 600, creating private parent directories."""
     p = pathlib.Path(path).expanduser()
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp_name = tempfile.mkstemp(dir=p.parent)
@@ -48,21 +63,35 @@ def write_private_text(path, text):
         tmp.unlink(missing_ok=True)
     return p
 
-def pending_token_file(args):
-    """Token issued with a pairing code; it moves to the token file once a watch claims the code."""
-    tf = bridge_token_file(args)
-    return tf.with_name(tf.name + ".pending")
 
-def setup_card_file(args):
-    """Version of the SETUP OK card sent for the current pairing, to tell when the watch shows it."""
-    tf = bridge_token_file(args)
-    return tf.with_name(tf.name + ".setup-card")
+def write_private_json(path, data):
+    return write_private_text(path, json.dumps(data, ensure_ascii=False))
 
-def _read_private(path):
+
+def read_private_text(path):
     try:
-        return pathlib.Path(path).read_text(encoding="utf-8").strip()
+        return pathlib.Path(path).expanduser().read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def bridge_token_file(explicit=None):
+    """The Wrist Bridge token file: --token-file, WRIST_BRIDGE_TOKEN_FILE, else the default."""
+    raw = (explicit or os.environ.get("WRIST_BRIDGE_TOKEN_FILE") or "").strip()
+    return pathlib.Path(raw).expanduser() if raw else DEFAULT_BRIDGE_TOKEN_FILE
+
+
+def pending_token_file(explicit=None):
+    """Token issued with a pairing code; it moves to the token file once a watch claims the code."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".pending")
+
+
+def setup_card_file(explicit=None):
+    """Version of the SETUP OK card sent for the current pairing, to tell when the watch shows it."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".setup-card")
+
 
 def mark_onboarding(*, reset=(), **marks):
     """Record setup evidence for `onboarding`; a state directory that cannot be written is ignored."""
@@ -70,4 +99,80 @@ def mark_onboarding(*, reset=(), **marks):
         directory = state_dir()
     except OSError:
         return None
-    return onboarding.record(directory, write_private, reset=reset, **marks)
+    return onboarding.record(directory, write_private_json, reset=reset, **marks)
+
+
+# ---------- tasks handed to the agent ----------
+
+TASK_SCHEMA_VERSION = 1
+TASK_KEEP_SECONDS = 2 * 86400
+TASK_ID = re.compile(r"[a-z_]+-\d{4}-\d{2}-\d{2}-[0-9a-f]{6}")
+
+
+def tasks_dir():
+    directory = state_dir() / "tasks"
+    directory.mkdir(exist_ok=True, mode=0o700)
+    return directory
+
+
+def new_task_id(kind, for_date):
+    return f"{kind}-{for_date}-{secrets.token_hex(3)}"
+
+
+def save_task(record):
+    """Store a task record and drop task files older than TASK_KEEP_SECONDS."""
+    directory = tasks_dir()
+    cutoff = time.time() - TASK_KEEP_SECONDS
+    for old in directory.glob("*.json"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+    write_private_json(directory / f"{record['task_id']}.json", dict(record, schema_version=TASK_SCHEMA_VERSION))
+    return record
+
+
+def load_task(task_id):
+    """The stored task record, or None when no such task exists on this machine."""
+    if not TASK_ID.fullmatch(task_id or ""):
+        return None
+    record = read_json(tasks_dir() / f"{task_id}.json")
+    if not isinstance(record, dict) or record.get("schema_version") != TASK_SCHEMA_VERSION:
+        return None
+    return record
+
+
+# ---------- what this machine already delivered in chat ----------
+
+CHAT_LEDGER = "chat.json"
+CHAT_LEDGER_VERSION = 1
+CHAT_KEEP_DAYS = 3
+
+
+def chat_ledger():
+    data = read_json(state_dir() / CHAT_LEDGER)
+    if not isinstance(data, dict) or data.get("schema_version") != CHAT_LEDGER_VERSION:
+        return {}
+    days = data.get("days")
+    return days if isinstance(days, dict) else {}
+
+
+def chat_delivered(day, slot, item=None):
+    """True when this machine already delivered the chat slot (or this activity) for the day."""
+    entry = chat_ledger().get(day) or {}
+    if item is None:
+        return entry.get(slot) is True
+    return str(item) in (entry.get(slot) or [])
+
+
+def record_chat(day, slot, item=None):
+    days = chat_ledger()
+    entry = days.setdefault(day, {})
+    if item is None:
+        entry[slot] = True
+    else:
+        entry[slot] = sorted(set(entry.get(slot) or []) | {str(item)})
+    keep = sorted(days)[-CHAT_KEEP_DAYS:]
+    write_private_json(state_dir() / CHAT_LEDGER,
+                       {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
