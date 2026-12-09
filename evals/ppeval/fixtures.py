@@ -47,11 +47,19 @@ def history_nights(c, last_night=None, include_last=True):
     return rows
 
 
+def arrival(c):
+    """When last night's data reached Garmin: 07:20 local, or 10 minutes ago if that is earlier."""
+    now = c.now()
+    usual = c.at(0, 7, 20)
+    at = min(usual, now - dt.timedelta(minutes=10))
+    return at.hour, at.minute
+
+
 def hrv(c, last, status="BALANCED", weekly=72, low=62, high=82):
     return {"hrvSummary": {
         "calendarDate": c.iso(0), "lastNightAvg": last, "weeklyAvg": weekly,
         "baseline": {"balancedLow": low, "balancedUpper": high}, "status": status,
-        "createTimeStamp": c.gmt_text(0, 7, 20),
+        "createTimeStamp": c.gmt_text(0, *arrival(c)),
     }}
 
 
@@ -161,7 +169,7 @@ class Journal:
         """Exactly the row `journal record` appends for this personal set."""
         return {
             "for_date": self.c.iso(for_delta),
-            "recorded_at": f"{self.c.iso(recorded_delta)}T{hhmm}:00{self.c.tz_name}",
+            "recorded_at": self.c.at(recorded_delta, *(int(x) for x in hhmm.split(":"))).isoformat(),
             "set_digest": self.mod.set_digest(self.questions, include_period=True),
             "answers": answers,
             "update": True,

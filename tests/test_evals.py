@@ -120,8 +120,36 @@ class TextCheckTests(unittest.TestCase):
     def test_clock_render(self):
         c = clockmod.Clock("08:10")
         now = c.now()
-        self.assertLessEqual(abs(now.hour * 60 + now.minute - (8 * 60 + 10)), 8)
+        self.assertLessEqual(abs(now.hour * 60 + now.minute - (8 * 60 + 10)), 30)
         self.assertIn(c.iso(-7), clockmod.render("ended {{A-7}}", c))
+        self.assertEqual(clockmod.render("時區：{{TZ}}", c), f"時區：{c.zone}")
+        self.assertIn("/", c.zone)
+
+    def test_zone_table_is_real_and_complete(self):
+        self.assertEqual([h for h, _ in clockmod.ZONES], list(range(-11, 15)))
+        for year in (2026, 2027, 2030):
+            for hours, name in clockmod.ZONES:
+                self.assertIsNone(clockmod.zone_problem(hours, name, year))
+        self.assertIsNotNone(clockmod.zone_problem(-5, "America/New_York", 2026))  # has DST
+
+    def test_zone_choice_keeps_every_scenario_in_its_window(self):
+        import datetime as dt
+        start = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
+        for s in scenarios.ALL:
+            lo, hi = (clockmod.hhmm_minutes(t) for t in s.keep_between)
+            target = clockmod.hhmm_minutes(s.local_time)
+            self.assertTrue(lo <= target - s.tolerance_min and target + s.tolerance_min <= hi,
+                            f"{s.id}: {s.local_time}±{s.tolerance_min} leaves {s.keep_between}")
+            self.assertTrue(s.window_reason, s.id)
+            for step in range(0, 24 * 60, 7):  # every 7 minutes of a day, UTC
+                now = start + dt.timedelta(minutes=step)
+                c = clockmod.Clock(s.local_time, now, s.tolerance_min)
+                local = c.now()
+                self.assertEqual(local.utcoffset(), dt.timedelta(minutes=c.offset))
+                minute = local.hour * 60 + local.minute
+                self.assertLessEqual(abs(minute - target), s.tolerance_min, f"{s.id} at {now}: {c.zone}")
+                self.assertTrue(lo <= minute <= hi, f"{s.id} at {now}: {local:%H:%M} in {c.zone}")
+                self.assertEqual(c.anchor, local.date())
 
 
 class FakeJudge:

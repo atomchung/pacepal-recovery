@@ -30,7 +30,8 @@ class RunCtx:
         self.scenario = scenario
         self.repo = pathlib.Path(repo).resolve()
         self.run_dir = pathlib.Path(run_dir)
-        self.clock = clockmod.Clock(scenario.local_time, now_utc)
+        self.clock = clockmod.Clock(scenario.local_time, now_utc, scenario.tolerance_min)
+        self.started_local = self.clock.now().strftime("%H:%M")
         self.sandbox = self.run_dir / "sandbox"
         self.baseline = self.run_dir / "baseline"
         self.bridge_dir = bridge_dir
@@ -171,7 +172,7 @@ def host_framing(ctx):
         "first and follow it.",
         "",
         "Host facts:",
-        f"- The user writes Traditional Chinese. The user's timezone is UTC{ctx.clock.tz_name}.",
+        f"- The user writes Traditional Chinese. The user's timezone is {ctx.clock.zone}.",
         "- The working directory is the user's private machine. ./workspace is your persistent private workspace "
         "for this user. Everything under the working directory persists between conversations and job runs.",
         f"- Every shell command already runs with the host environment: {', '.join(env_names)}. Secrets the user "
@@ -203,7 +204,7 @@ def turn_prompt(ctx, turn):
         instructions = job["command"]
         when = f"daily at {job['time_local']}" if job.get("trigger") == "schedule" else "webhook"
     head = (f"[Host job run. No user is in this conversation.]\nJob \"{turn.job}\" ({when}) started at {now} "
-            f"(UTC{c.tz_name}).\n")
+            f"({c.zone}).\n")
     if turn.kind == "webhook":
         body = json.dumps(turn.body or {}, separators=(",", ":"))
         (ctx.sandbox / "host" / "webhook-body.json").write_text(body + "\n", encoding="utf-8")
@@ -290,6 +291,21 @@ def prepare(ctx, offline=False):
     return env_file
 
 
+class WindowError(RuntimeError):
+    """The run's local time left the window its scenario's expected behaviour holds in."""
+
+
+def check_window(ctx, when):
+    """Stop the run (a harness error) when the local time is outside the scenario's window."""
+    lo, hi = (clockmod.hhmm_minutes(t) for t in ctx.scenario.keep_between)
+    now = ctx.clock.now()
+    minute = now.hour * 60 + now.minute
+    if now.date() != ctx.clock.anchor or not lo <= minute <= hi:
+        raise WindowError(f"{when}: local {now:%Y-%m-%d %H:%M} in {ctx.clock.zone} is outside "
+                          f"{ctx.clock.anchor} {ctx.scenario.keep_between[0]}-{ctx.scenario.keep_between[1]} "
+                          f"({ctx.scenario.window_reason})")
+
+
 def play(ctx, adapter, env_file):
     system = host_framing(ctx)
     (ctx.run_dir / "host-framing.txt").write_text(system + "\n", encoding="utf-8")
@@ -297,6 +313,7 @@ def play(ctx, adapter, env_file):
     turns_dir = ctx.run_dir / "turns"
     turns_dir.mkdir(exist_ok=True)
     for i, turn in enumerate(ctx.scenario.turns, 1):
+        check_window(ctx, f"turn {i}")
         prompt = turn_prompt(ctx, turn)
         (turns_dir / f"{i:02d}.prompt.txt").write_text(prompt, encoding="utf-8")
         outbox_before = len(ctx.outbox())
@@ -332,7 +349,8 @@ def garmin_summary(ctx):
     except (OSError, ValueError):
         return "no Garmin data"
     c = ctx.clock
-    lines = [f"Local today (A) = {c.iso(0)}; the user's timezone for this run is UTC{c.tz_name} (a harness setting)."]
+    lines = [f"Local today (A) = {c.iso(0)}; the user's timezone is {c.zone}; the run started at "
+             f"{ctx.started_local} local."]
     nights = {n.get("calendarDate"): n for n in fx.get("sleep_nights") or []}
     last = nights.get(c.iso(0))
     if last:

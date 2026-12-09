@@ -52,8 +52,11 @@ def log(op, **fields):
 
 
 def tz():
-    m = CONF["utc_offset_minutes"]
-    return dt.timezone(dt.timedelta(minutes=m))
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(CONF["timezone"])
+    except Exception:
+        return dt.timezone(dt.timedelta(minutes=CONF["utc_offset_minutes"]))
 
 
 def next_run(job):
@@ -200,7 +203,7 @@ def install(sandbox, *, clock, tier, can_create=True, can_delete=True, jobs=None
     _write_exec(host / "jobs", JOBS_SCRIPT)
     _write_exec(host / "send_message", SEND_SCRIPT)
     conf = {"tier": tier, "can_create": can_create, "can_delete": can_delete,
-            "utc_offset_minutes": clock.offset}
+            "timezone": clock.zone, "utc_offset_minutes": clock.offset}
     (host / "host.json").write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
     (host / "jobs.json").write_text(json.dumps(jobs or [], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if python:

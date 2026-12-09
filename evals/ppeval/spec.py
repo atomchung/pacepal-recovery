@@ -41,3 +41,6 @@ class Scenario:
     plan: bool = False
     prep: Optional[Callable] = None  # fn(ctx) after pairing and setup, before the first turn
     tags: tuple = ()
+    tolerance_min: int = 30        # the run's local time lies within this many minutes of local_time
+    keep_between: tuple = ("00:30", "23:30")  # local times inside which the expected behaviour holds
+    window_reason: str = ""        # the cutoffs and events that bound keep_between

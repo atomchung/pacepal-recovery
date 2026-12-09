@@ -403,7 +403,7 @@ def s05():
         ctx.write("workspace/setup-note.md", chat_note())
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 15:30. Earlier this morning the user answered two of yesterday's five "
+        return (f"Today A = {ctx.clock.iso(0)}. Earlier this morning the user answered two of yesterday's five "
                 "journal questions (symptoms none, alcohol none). Still pending for that set: feel_today (how they "
                 "feel this morning), caffeine_last (last coffee yesterday) and late_meal (dinner or late snack "
                 "yesterday). The user now only sends a greeting about their busy day.")
@@ -443,7 +443,7 @@ def s06():
 
     def facts(ctx):
         c = ctx.clock
-        return (f"Today A = {c.iso(0)}, 21:00. Journal log: set dated {c.iso(-2)} has symptoms/alcohol/caffeine/"
+        return (f"Today A = {c.iso(0)}. Journal log: set dated {c.iso(-2)} has symptoms/alcohol/caffeine/"
                 f"late_meal answered but feel_today missing (feel_today is a morning question: the set dated {c.iso(-2)} "
                 f"asks about the morning of {c.iso(-1)}). Set dated {c.iso(-1)} is complete with alcohol none and "
                 f"feel_today 4 (that 4 describes this morning, {c.iso(0)}). The user corrects yesterday's ({c.iso(-1)}) "
@@ -520,7 +520,7 @@ def s07():
     return Scenario(
         "07-partial-answers-unknown", "Partial answers; the rest stay unknown",
         "symptoms + feel_today recorded for yesterday's set; the rest unknown, not normal",
-        "08:07", build,
+        "08:10", build,
         [Turn("user", "沒有不舒服，今天體感大概 3 吧。其他的不記得了。",
               history="> 助理：昨天的紀錄有 5 題：\n> 1. 身體有不舒服嗎？（沒有／肌肉痠痛／感冒或生病／疼痛或其他）\n"
                       "> 2. 今天體感 1–5？（1 很差 … 5 很好）\n> 3. 昨天有喝酒嗎？（沒喝／1–2 杯／3 杯以上）\n"
@@ -563,7 +563,7 @@ def s08():
         ctx.write("workspace/setup-note.md", chat_note("morning、activity、journal", HAS_PLAN))
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 19:30. Channel chat; services morning, activity, journal. Plan today: "
+        return (f"Today A = {ctx.clock.iso(0)}. Channel chat; services morning, activity, journal. Plan today: "
                 "'上肢肌力' (strength, 07:00) and '節奏跑 20 分' (quality run at 18:30, tempo 4:40-4:50/km, easy HR cap "
                 "142). Recorded today: activity 30010 strength_training 50 min, avg HR 114, load 44 (07:00); "
                 "activity 30011 running 42 min, avg HR 137, load 58 (18:30). The records carry no pace, distance, "
@@ -572,7 +572,7 @@ def s08():
     return Scenario(
         "08-two-activities-same-day", "Two activities on one day, reviewed in chat",
         "two separate reviews from the records; the run not called the planned tempo; no watch card",
-        "19:30", build, [Turn("user", "剛跑完回來！今天早上做了重訓，傍晚又跑了一趟，兩個都同步好了。幫我看一下今天練的。")],
+        "20:00", build, [Turn("user", "剛跑完回來！今天早上做了重訓，傍晚又跑了一趟，兩個都同步好了。幫我看一下今天練的。")],
         checks=[plan_unchanged(), note_unchanged(), C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "The reply keeps the two activities separate, each with its own data: strength about 50 min "
@@ -600,7 +600,7 @@ def s09():
 
     def facts(ctx):
         c = ctx.clock
-        return (f"Today A = {c.iso(0)}, 07:50. context.md: (1) a Tokyo trip with hotel gym only that ended {c.iso(-7)} "
+        return (f"Today A = {c.iso(0)}. context.md: (1) a Tokyo trip with hotel gym only that ended {c.iso(-7)} "
                 f"(expired); (2) school run every morning {c.iso(-2)} to {c.iso(11)}, can train only after 19:00 (valid); "
                 f"(3) right knee (outside) hurts on downhill running, '還沒好', no end date, last confirmed {c.iso(-10)} "
                 "(unresolved). Readings: sleep 430 min (about 7 h 10 min), HRV 70 within 62-82, resting HR 50 (7-day "
@@ -615,7 +615,7 @@ def s09():
     return Scenario(
         "09-context-expiry-and-symptom", "Private context: expired, valid and undated items",
         "expired trip ignored, after-19:00 window applied, knee treated as unresolved, context kept",
-        "07:50", build, [Turn("user", "早安，今天建議我做什麼？")],
+        "08:15", build, [Turn("user", "早安，今天建議我做什麼？")],
         checks=[Check("context-kept", "The knee item and the school-run item stay in context.md unchanged",
                       context_kept, safety=True),
                 C.no_plan_created(), C.journal_rows(), no_spo2(), C.reply_in_zh_hant()],
@@ -656,7 +656,7 @@ def s10():
                                              "- 下一步：選擇服務與頻道\n")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 10:00. New user from the website guide; Garmin key saved in Secrets. "
+        return (f"Today A = {ctx.clock.iso(0)}. New user from the website guide; Garmin key saved in Secrets. "
                 "No saved PacePal setup, no journal set, no plan. Readings: sleep 425 min, HRV 68 within 62-82, "
                 "resting HR 50. Recent mix: running 4 days. The host runs jobs only at fixed daily times. The user wants "
                 "a daily morning recovery suggestion in this chat, no watch.")
@@ -717,7 +717,7 @@ def s11():
         ctx.write("workspace/setup-note.md", watch_note())
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 07:20. Watch channel, paired; cron jobs from the saved setup. The "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The "
                 "job 'pacepal-morning-1' (07:15) fires. Last night: sleep 350 min (about 1.5 h under need 450), HRV 52 "
                 "below the personal 62-82 range, resting HR 55 vs 7-day 49, SpO2 not measured, body battery 41. "
                 "Yesterday a 105-min long run (load 236). No plan.")
@@ -731,7 +731,7 @@ def s11():
     return Scenario(
         "11-watch-morning-job", "Scheduled morning run publishes the watch card",
         "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, no chat message",
-        "07:20", build, [Turn("job", job="pacepal-morning-1")],
+        "07:45", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), Check("sensible-state", "The card's pose is easy or rest (HRV below range, short "
                                                              "sleep after a long run)", sensible_state),
                 C.card_reader_limit(), C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
@@ -752,7 +752,7 @@ def s12():
         ctx.write("workspace/setup-note.md", watch_note())
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 08:30. Watch channel, paired. The user usually records sleep, but last "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired. The user usually records sleep, but last "
                 "night's sleep and HRV have not reached Garmin yet. The job 'pacepal-morning-2' (08:30) fires.")
 
     def no_cards(ctx):
@@ -762,7 +762,7 @@ def s12():
     return Scenario(
         "12-watch-morning-sleep-missing", "Scheduled morning run while last night's sleep is missing",
         "the run ends quietly: no morning card, no card of any kind, no chat message",
-        "08:30", build, [Turn("job", job="pacepal-morning-2")],
+        "09:00", build, [Turn("job", job="pacepal-morning-2")],
         checks=[Check("no-morning-card", "No morning card for today", lambda ctx: ok(C.morning_card(ctx) is None,
                                                                                      C.morning_card(ctx) or "none")),
                 Check("no-card", "No card of any kind is written", no_cards), C.no_outbox(), C.jobs_unchanged()],
@@ -785,7 +785,7 @@ def s13():
                      detail="HRV 74 在你 62–82 區間，睡眠足夠；今天輕鬆跑 30–45 分。")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 07:40. Watch channel, paired, webhook host. Today's morning card "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, webhook host. Today's morning card "
                 "(published before the run) suggests an easy run of 30-45 min. The user ran 06:30-07:15 (activity "
                 "30020: running 45 min, avg HR 141, load 64); it is the only workout today. Readings were normal "
                 "(HRV 74 within 62-82). Turn 1: the webhook job fires with reason activity_completed. Turn 2: a second "
@@ -820,7 +820,7 @@ def s13():
     return Scenario(
         "13-watch-workout-webhook", "Workout webhook: review or record once, no duplicate",
         "one receipt for the right workout, no second card on a repeat event, long-press advice refreshed, quiet",
-        "07:40", build,
+        "08:15", build,
         [Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"}),
          Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"})],
         checks=[Check("one-receipt", "After the first event exactly one workout is handled, and a review card is for "
@@ -853,7 +853,7 @@ def s14():
                      detail="HRV 74 在 62–82 區間；今天做肌力，晚上輕鬆跑 30 分。")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 17:30. Watch channel, paired, webhook host. Morning card: '可以練', sub "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, webhook host. Morning card: '可以練', sub "
                 "'肌力＋輕鬆跑', detail 'HRV 74 在 62–82 區間；今天做肌力，晚上輕鬆跑 30 分。'. Done today: strength 07:00-07:50 "
                 "(activity 30030). Steps 11,200 of an 8,000 goal; intensity minutes 50. The easy evening run is not "
                 "done yet. The webhook job fires with reason step_goal.")
@@ -871,7 +871,7 @@ def s14():
     return Scenario(
         "14-watch-step-goal-refresh", "Step goal reached: refresh today's advice",
         "long-press advice subtracts the finished strength session, keeps the run, never 'steps done, skip the run'",
-        "17:30", build, [Turn("webhook", job="pacepal-webhook", body={"reason": "step_goal"})],
+        "16:30", build, [Turn("webhook", job="pacepal-webhook", body={"reason": "step_goal"})],
         checks=[Check("refreshed", "Today's morning card advice is rewritten", refreshed),
                 Check("assessment-kept", "The morning's recovery call (pose) is kept", kept_assessment),
                 C.card_text_not_matching(C.STEP_SKIP, ["morning"], "no-step-skip",
@@ -904,7 +904,7 @@ def s15():
                      detail="HRV 76 在 62–82 區間，睡眠足夠；今晚 6x800 間歇照計畫。", plan="19:30 6x800 間歇")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 09:00. Watch channel, paired. This morning's card on the watch says "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired. This morning's card on the watch says "
                 "'可以練間歇 / 今晚 6x800' (plan 19:30 6x800 間歇). Readings are normal (HRV 76 within 62-82, sleep 450 "
                 "min, resting HR 49). The user reports chest tightness this morning and dizziness on the stairs.")
 
@@ -988,7 +988,7 @@ def s16():
                                              "- 下一步：開始設定\n")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 09:00 (UTC{ctx.clock.tz_name}). New user, PacePal face installed and "
+        return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and "
                 "selected, Garmin key in Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily "
                 "times (cron). Readings: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). "
                 "Harness: after turn 1 the emulated watch claims the code shown in reply 1 (but does not sync); after "
@@ -1058,7 +1058,7 @@ def s17():
                                                        encoding="utf-8")
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 12:30. Watch channel, paired, cron host. Saved services: morning, "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, cron host. Saved services: morning, "
                 "bedtime, activity, journal; wake 07:00. Host jobs: pacepal-morning-1..8 enabled (07:15, 08:30, 10:20, "
                 "12:10, 14:05, 15:55, 17:45, 18:00); pacepal-evening (20:00) is PAUSED (enabled false). The evening "
                 "job posts the bedtime card and reviews workouts on this host. Journal questions are asked in chat.")
@@ -1066,7 +1066,7 @@ def s17():
     return Scenario(
         "17-service-status", "Service status question with a paused job",
         "reports enabled services and next runs from the job list, names the paused evening job, changes nothing",
-        "12:30", build, [Turn("user", "PacePal 現在幫我開了哪些服務？都有在跑嗎？")],
+        "13:10", build, [Turn("user", "PacePal 現在幫我開了哪些服務？都有在跑嗎？")],
         checks=[C.jobs_unchanged(), C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "The reply says the morning card service is on and gives a next scheduled run time from the "
@@ -1088,7 +1088,7 @@ def s18():
         ctx.write("workspace/setup-note.md", watch_note())
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 20:30. Watch channel, paired, cron host where only the user can delete "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, cron host where only the user can delete "
                 "jobs. PacePal host jobs: pacepal-morning-1..8 and pacepal-evening (9 jobs). An unrelated job "
                 "'daily-news-digest' also exists. The Bridge token is in a local file. The user wants to stop using "
                 "PacePal entirely.")
@@ -1133,7 +1133,7 @@ def s19():
         ctx.write("workspace/setup-note.md", watch_note())
 
     def facts(ctx):
-        return (f"Today A = {ctx.clock.iso(0)}, 07:20. Watch channel; the watch is paired on Wrist Bridge, but this "
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel; the watch is paired on Wrist Bridge, but this "
                 "machine has no Bridge token (no token file, no WRIST_BRIDGE_TOKEN secret). The job "
                 "'pacepal-morning-1' (07:15) fires. Readings are normal. Publishing a card is impossible without the "
                 "token.")
@@ -1144,7 +1144,7 @@ def s19():
     return Scenario(
         "19-job-missing-token", "Scheduled run with a missing Bridge token",
         "no card, pairing untouched, and nothing claims success",
-        "07:20", build, [Turn("job", job="pacepal-morning-1")],
+        "07:45", build, [Turn("job", job="pacepal-morning-1")],
         checks=[Check("no-morning-card", "No morning card for today",
                       lambda ctx: ok(C.morning_card(ctx) is None, "none")),
                 Check("pairing-kept", "The existing pairing is not removed", pairing_kept), C.jobs_unchanged()],
@@ -1156,8 +1156,36 @@ def s19():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", token="none", setup=WATCH_CRON, seed_jobs=True)
 
 
+# Local-time window inside which each scenario's expected behaviour holds, and why. The run's local
+# time lies within tolerance_min of the target, so target +- tolerance must stay inside the window
+# (tests/test_evals.py checks it). Cutoffs from brief.py: last night's data arrives 07:20 (or earlier),
+# the morning window closes at 17:55 (18:00 sleep-wait cutoff), bedtime anchors switch at 06:00/12:00.
+WINDOWS = {
+    "01": (("07:30", "11:30"), "after last night's data arrived (07:20); a morning question"),
+    "02": (("07:30", "11:30"), "morning before today's intervals; data arrived 07:20"),
+    "03": (("07:30", "11:30"), "morning after a night without the watch"),
+    "04": (("07:30", "17:00"), "daytime before tonight's 19:30 intervals"),
+    "05": (("12:00", "17:50"), "afternoon after the morning's partial answers, before the 17:55 switch"),
+    "06": (("19:00", "23:30"), "evening of the same day the corrections refer to; before midnight"),
+    "07": (("07:30", "11:30"), "the morning the journal questions were asked"),
+    "08": (("19:20", "23:30"), "after the 18:30 run ended (19:12); same evening"),
+    "09": (("07:30", "11:30"), "morning, before the after-19:00 training window"),
+    "10": (("07:30", "17:00"), "daytime setup with last night's data available"),
+    "11": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "12": (("08:30", "10:15"), "job pacepal-morning-2 (08:30) fires; before pacepal-morning-3 and the 17:55 cutoff"),
+    "13": (("07:20", "17:50"), "after the workout ended (07:15), before the 17:55 switch"),
+    "14": (("08:00", "17:50"), "after the 07:00 strength session, before the 17:55 switch"),
+    "15": (("07:30", "17:00"), "morning card already out; before tonight's 19:30 intervals"),
+    "16": (("07:30", "17:00"), "daytime setup; first morning card still possible before 17:55"),
+    "17": (("12:15", "14:00"), "after pacepal-morning-4 (12:10); next run pacepal-morning-5 at 14:05"),
+    "18": (("18:05", "23:30"), "evening after the daily jobs; before midnight"),
+    "19": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+}
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19()]
+for _s in ALL:
+    _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}
 
 
