@@ -1589,9 +1589,10 @@ class BridgeHttpTest(unittest.TestCase):
         pending = brief.run(args, bridge_factory=lambda: bridge)
         self.assertIsNone(pending["app_version"])
         self.assertIsNone(pending["last_sync_local"])
+        self.assertIs(pending["watch_linked"], False)
         payload.update(app_version="1.1.2", last_sync_at=86400)
         self.assertEqual(brief.run(args, bridge_factory=lambda: bridge), {
-            "kind": "watch_status", "paired": True, "app_version": "1.1.2",
+            "kind": "watch_status", "paired": True, "watch_linked": True, "app_version": "1.1.2",
             "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
             "webhook_configured": False, "webhook_delivery_supported": True, "webhook_delivery": None,
         })
