@@ -99,7 +99,7 @@ class OnboardingTest(unittest.TestCase):
     def test_watch_path_starts_with_installing_the_face(self):
         result = self.progress("--channel", "watch", garmin=False)
         self.assertEqual([s["key"] for s in result["stages"]],
-                         ["install", "pair", "garmin", "first_advice", "daily"])
+                         ["install", "garmin", "pair", "first_advice", "daily"])
         self.assertEqual(result["current_stage"], "install")
         steps = self.steps(result)
         self.assertEqual(list(steps), ["garmin_connect_app", "connect_iq_app", "install_face", "select_face"])
@@ -109,7 +109,7 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--channel", "watch", "--user-reports", "face_installed", garmin=False)
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
         self.assertEqual(result["unconfirmed"], ["install"])
-        self.assertEqual((result["current_stage"], result["next_step"]), ("pair", "get_code"))
+        self.assertEqual(result["current_stage"], "garmin")
         self.assertEqual(result["done"], 0)
 
     def test_pairing_follows_the_assistant_code(self):
@@ -145,14 +145,12 @@ class OnboardingTest(unittest.TestCase):
             return contextlib.closing(io.BytesIO(json.dumps({"stage": "code_issued", "expires_in": 600}).encode()))
         return opener
 
-    def test_while_the_watch_claims_the_code_the_garmin_key_and_schedule_go_ahead(self):
+    def test_without_a_working_key_only_the_schedule_goes_ahead(self):
         opener = self._code_waiting()
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener,
                                garmin=False)
-        self.assertEqual(result["current_stage"], "pair")
-        self.assertEqual([(w["stage"], w["key"]) for w in result["while_waiting"]],
-                         [("garmin", "open_key_page"), ("daily", "schedule")])
-        self.assertEqual(result["while_waiting"][0]["url"], brief.onboarding.GARMIN_KEY_URL)
+        self.assertEqual(result["current_stage"], "garmin")
+        self.assertEqual(result["while_waiting"], [])
 
     def test_with_a_working_key_the_chat_summary_fills_the_wait(self):
         opener = self._code_waiting()
