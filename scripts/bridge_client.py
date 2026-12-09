@@ -1,294 +1,177 @@
-"""Wrist Bridge client: configuration, the agent HTTP endpoints and status helpers."""
-from __future__ import annotations
+"""Wrist Bridge client: configuration, the agent endpoints and the anonymous failure report.
 
-import state
+The token comes from WRIST_BRIDGE_TOKEN or the token file (--token-file, WRIST_BRIDGE_TOKEN_FILE,
+else ~/.config/garmin/wrist-bridge-token). Every answer is checked against the shapes Bridge sends
+today; anything else is reported as a transient error.
+"""
+from __future__ import annotations
 
 import ipaddress
 import json
 import os
-import re
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
-from errors import EXIT_CONFIG, EXIT_NETWORK, EXIT_RATE, EXIT_REFUSED, Outcome
-from state import _read_private, bridge_token_file
-from garmin_client import CLIENT_VERSION, USER_AGENT
-from cards import MAX_CHECKIN_REASON, ascii_clean
 
+import errors
+import http_client
+import state
+from cards import SETUP_HEADLINES
+from garmin_client import CLIENT_VERSION, USER_AGENT
+from limits import MAX_CHECKIN_REASON
 
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
-
 AGENT_HOSTS = ("dot", "grok", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
-
+TIMEOUT_SECONDS = 15
 FAILURE_REPORT_TIMEOUT_SECONDS = 5
+SLOTS = ("morning", "day", "bedtime")
+REPAIR_HINT = "run `brief.py pair` for a new code for the user to type into PacePal settings"
 
-# Wrist Bridge contract limits (synced with bridge/contracts/limits.json)
-BRIDGE_TIMEOUT_SECONDS = 15
 
-BRIDGE_MAX_RETRIES = 2
-
-BRIDGE_RETRY_BACKOFF = (0.5, 1.0)
-
-def bridge_url_only(args):
-    url = (getattr(args, "bridge_url", None) or os.environ.get("WRIST_BRIDGE_URL") or DEFAULT_BRIDGE_URL).strip().rstrip("/")
+def bridge_url(explicit=None):
+    url = (explicit or os.environ.get("WRIST_BRIDGE_URL") or DEFAULT_BRIDGE_URL).strip().rstrip("/")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise Outcome(EXIT_CONFIG, "error", "invalid Wrist Bridge URL; expected http(s)://...")
+        raise errors.BriefError(errors.CONFIG, "invalid Wrist Bridge URL; expected http(s)://...")
     return url
 
-def bridge_config(args):
-    url = bridge_url_only(args)
-    token = (getattr(args, "bridge_token", None) or os.environ.get("WRIST_BRIDGE_TOKEN") or "").strip()
-    if not token:
-        tf = bridge_token_file(args)
-        try:
-            token = tf.read_text(encoding="utf-8").strip()
-        except (FileNotFoundError, PermissionError, OSError):
-            token = ""
-    if not token:
-        raise Outcome(
-            EXIT_CONFIG,
-            "error",
-            f"no Wrist Bridge token in WRIST_BRIDGE_TOKEN or {bridge_token_file(args)}. "
-            "If you stored the token in your host's private credential storage, make it available as "
-            "WRIST_BRIDGE_TOKEN for this run. If a pairing is in progress, run `brief.py pair --wait`; if the "
-            "token is lost, run `brief.py pair` for a new code for the user to type into PacePal settings",
-            report="token_missing",
-        )
-    return url, token
 
-def agent_host(args=None):
-    """The assistant kind declared by --host, PACEPAL_AGENT_HOST or the file saved at pairing."""
-    raw = (getattr(args, "host", None) or os.environ.get("PACEPAL_AGENT_HOST") or "").strip()
+def bridge_token(token_file=None):
+    """The agent token from WRIST_BRIDGE_TOKEN, else the token file."""
+    token = os.environ.get("WRIST_BRIDGE_TOKEN", "").strip() or state.read_private_text(state.bridge_token_file(token_file))
+    if not token:
+        raise errors.BriefError(
+            errors.CONFIG,
+            f"no Wrist Bridge token in WRIST_BRIDGE_TOKEN or {state.bridge_token_file(token_file)}. If the host "
+            "keeps the token in private credential storage, expose it as WRIST_BRIDGE_TOKEN for this run. If a "
+            f"pairing is in progress, run `brief.py pair --wait`; if the token is lost, {REPAIR_HINT}",
+            report="token_missing")
+    return token
+
+
+def agent_host(explicit=None):
+    """The assistant kind from --host, PACEPAL_AGENT_HOST or the file saved at pairing."""
+    raw = (explicit or os.environ.get("PACEPAL_AGENT_HOST") or "").strip()
     if not raw:
-        try:
-            raw = state.DEFAULT_AGENT_HOST_FILE.read_text(encoding="utf-8").strip()
-        except OSError:
-            raw = ""
+        raw = state.read_private_text(state.DEFAULT_AGENT_HOST_FILE)
     raw = raw.lower()
     if not raw:
         return None
     return raw if raw in AGENT_HOSTS else "other"
 
-def bridge_user_agent(args=None):
-    host = agent_host(args)
-    return f"{USER_AGENT} (agent={host})" if host else USER_AGENT
 
-def report_failure(args, kind, *, opener=urllib.request.urlopen):
+def user_agent(host=None):
+    kind = agent_host(host)
+    return f"{USER_AGENT} (agent={kind})" if kind else USER_AGENT
+
+
+def report_failure(url, kind, *, opener=urllib.request.urlopen):
     """Tell Wrist Bridge, anonymously, that this run failed for ``kind``; never raises.
 
-    Sends only the assistant kind, the failure kind and the client version: no token,
-    pairing ID or Garmin data. Set PACEPAL_FAILURE_REPORT=0 to turn it off.
-    """
+    Sends only the assistant kind, the failure kind and the client version: no token, pairing ID
+    or Garmin data. Set PACEPAL_FAILURE_REPORT=0 to turn it off."""
     if os.environ.get("PACEPAL_FAILURE_REPORT", "").strip() == "0":
         return False
     try:
-        url = bridge_url_only(args) + "/v1/agent/failures"
-        body = json.dumps({"agent": agent_host(args) or "other", "code": kind,
-                           "client": CLIENT_VERSION}).encode("utf-8")
-        req = urllib.request.Request(url, data=body, method="POST", headers={
-            "Content-Type": "application/json", "User-Agent": bridge_user_agent(args)})
-        with opener(req, timeout=FAILURE_REPORT_TIMEOUT_SECONDS) as resp:
-            resp.read()
+        body = json.dumps({"agent": agent_host() or "other", "code": kind, "client": CLIENT_VERSION}).encode()
+        http_client.request("POST", bridge_url(url) + "/v1/agent/failures", service="Wrist Bridge",
+                            what="reporting a failure", body=body, opener=opener,
+                            timeout=FAILURE_REPORT_TIMEOUT_SECONDS,
+                            headers={"Content-Type": "application/json", "User-Agent": user_agent()})
         return True
     except Exception:
         return False
 
-def _bridge_json(url, method, *, token=None, opener=urllib.request.urlopen, user_agent=None, what=""):
-    """One unauthenticated-or-Bearer call for pairing; maps HTTP errors to Outcomes."""
-    headers = {"Accept": "application/json", "User-Agent": user_agent or bridge_user_agent()}
-    data = None
-    if method == "POST":
-        data = b"{}"
+
+def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False):
+    """(parsed JSON object, Reply) for one Bridge call."""
+    headers = {"Accept": "application/json", "User-Agent": user_agent()}
+    body = None
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    for attempt in range(BRIDGE_MAX_RETRIES + 1):
-        try:
-            with opener(req, timeout=BRIDGE_TIMEOUT_SECONDS) as resp:
-                parsed = json.loads(resp.read().decode("utf-8"))
-            if not isinstance(parsed, dict):
-                raise ValueError
-            return parsed
-        except urllib.error.HTTPError as err:
-            err.close()
-            if err.code == 401:
-                raise Outcome(EXIT_CONFIG, "error", "Wrist Bridge no longer knows this pairing code: "
-                              "run `brief.py pair` for a new code") from None
-            if err.code == 429:
-                raise Outcome(EXIT_RATE, "error", f"Wrist Bridge rate limit while {what}; retry in a minute") from None
-            if 500 <= err.code < 600 and attempt < BRIDGE_MAX_RETRIES:
-                time.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
-                continue
-            raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned HTTP {err.code} while {what}") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            if attempt < BRIDGE_MAX_RETRIES:
-                time.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
-                continue
-            raise Outcome(EXIT_NETWORK, "error", f"network error while {what}") from None
-        except ValueError:
-            raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned invalid JSON while {what}") from None
+    reply = http_client.request(method, url, service="Wrist Bridge", what=what, headers=headers, body=body,
+                                timeout=TIMEOUT_SECONDS, retry=retry, opener=opener, sleep=sleep,
+                                private_errors=private, report_auth="token_rejected" if token else None)
+    return http_client.json_object(reply, service="Wrist Bridge", what=what), reply
 
-def unpair_previous(url, old_token, new_token, *, opener=urllib.request.urlopen, user_agent=None):
-    """Delete the pairing an older token belongs to once a new one replaces it.
 
-    Deleting the watch face first never tells Bridge, so the old pairing would keep its cards
-    until the inactivity sweep. Returns None when there was no different older token.
-    """
-    if not old_token or old_token == new_token:
-        return None
+def bad_answer(what):
+    return errors.BriefError(errors.TRANSIENT, f"Wrist Bridge sent an unexpected answer while {what}")
+
+
+def issue_pairing(url, *, opener=urllib.request.urlopen):
+    """POST /v1/agent/pairings: a new 8-character code and the token it will activate. Never repeated."""
+    issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload={},
+                      retry=False, opener=opener)
+    code, token = issued.get("code"), issued.get("token")
+    if not (isinstance(code, str) and len(code) == 8 and code.isalnum() and code.isupper()
+            and isinstance(token, str) and token):
+        raise bad_answer("requesting a pairing code")
+    expires = issued.get("expires_in")
+    return code, token, expires if type(expires) is int and expires > 0 else 900
+
+
+def pairing_progress(url, token, *, opener=urllib.request.urlopen):
+    """GET /v1/agent/pairing for a code's token: its stage, or "unknown" when Bridge no longer has it."""
     try:
-        _bridge_json(url + "/v1/agent/pair", "DELETE", token=old_token, opener=opener,
-                     user_agent=user_agent, what="removing the previous pairing")
-    except Outcome as err:
-        return "already_removed" if err.code == EXIT_CONFIG else "remove_failed"
-    return "removed"
+        progress, _ = _call("GET", url + "/v1/agent/pairing", what="checking the pairing", token=token,
+                            retry=True, opener=opener)
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH:
+            return {"stage": "unknown"}
+        raise
+    if progress.get("stage") not in ("code_issued", "expired", "watch_claimed", "watch_synced"):
+        raise bad_answer("checking the pairing")
+    return progress
 
-def previous_token(args):
-    """The token in use before a new pairing: the token file, else WRIST_BRIDGE_TOKEN."""
-    return _read_private(bridge_token_file(args)) or os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
-
-def claim_pairing_code(base_url, raw_code, *, opener=urllib.request.urlopen, timeout=BRIDGE_TIMEOUT_SECONDS,
-                       user_agent=None):
-    """Exchange an 8-character watch pairing code via POST /v1/pair/claim for a Bearer agent token."""
-    code = re.sub(r"[\s\-]+", "", str(raw_code or "")).upper()
-    if len(code) != 8:
-        raise Outcome(EXIT_CONFIG, "error", "pairing code must be the 8 characters shown on PacePal")
-    url = base_url.rstrip("/") + "/v1/pair/claim"
-    body = json.dumps({"code": code}, ensure_ascii=True).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": user_agent or bridge_user_agent(),
-        },
-    )
-    try:
-        with opener(req, timeout=timeout) as resp:
-            raw = resp.read()
-        parsed = json.loads(raw.decode("utf-8"))
-        token = str(parsed.get("token") or "").strip()
-        if not token:
-            raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge returned no token for /v1/pair/claim")
-        return token
-    except urllib.error.HTTPError as err:
-        detail = ""
-        try:
-            err_body = err.read()
-            if err_body:
-                parsed = json.loads(err_body.decode("utf-8", errors="replace"))
-                if isinstance(parsed, dict):
-                    detail = str(parsed.get("message") or parsed.get("error") or "")
-        except Exception:
-            detail = ""
-        finally:
-            err.close()
-        if err.code == 429:
-            raise Outcome(EXIT_RATE, "error", detail or "Wrist Bridge pairing rate limit (HTTP 429)") from None
-        if err.code in (404, 409, 410, 422):
-            raise Outcome(EXIT_CONFIG, "error", detail or f"pairing code rejected (HTTP {err.code})") from None
-        raise Outcome(EXIT_NETWORK, "error", detail or f"Wrist Bridge returned HTTP {err.code} for /v1/pair/claim") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        raise Outcome(EXIT_NETWORK, "error", "network error claiming pairing code from Wrist Bridge") from None
 
 class BridgeClient:
-    """Standard-library HTTP client for Wrist Bridge /v1/agent/* endpoints."""
+    """The /v1/agent/* endpoints for one pairing token.
 
-    def __init__(
-        self,
-        base_url,
-        token,
-        *,
-        opener=urllib.request.urlopen,
-        timeout=BRIDGE_TIMEOUT_SECONDS,
-        retries=BRIDGE_MAX_RETRIES,
-        sleep=time.sleep,
-    ):
-        self.base_url = base_url.rstrip("/")
-        self.token = token
-        self.opener = opener
-        self.timeout = timeout
-        self.retries = retries
-        self.sleep = sleep
+    ``last_attempts`` is how many times the latest call was sent; a card write sent more than once
+    may have been applied by an attempt whose answer was lost."""
 
-    def request(self, method, path, payload=None, *, status_outcomes=None, private_response=False, retry=True):
-        url = self.base_url + path
-        headers = {
-            "Authorization": "Bearer " + self.token,
-            "Accept": "application/json",
-            "User-Agent": bridge_user_agent(),
-        }
-        data = None
-        if payload is not None:
-            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        retries = self.retries if retry else 0
-        for attempt in range(retries + 1):
-            try:
-                req = urllib.request.Request(url, data=data, method=method, headers=headers)
-                with self.opener(req, timeout=self.timeout) as resp:
-                    raw = resp.read()
-                if not raw:
-                    return {}
-                try:
-                    return json.loads(raw.decode("utf-8"))
-                except ValueError:
-                    raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned non-JSON for {path}") from None
-            except urllib.error.HTTPError as err:
-                err_detail = ""
-                try:
-                    err_body = err.read()
-                    if err_body and not private_response:
-                        parsed = json.loads(err_body.decode("utf-8", errors="replace"))
-                        if isinstance(parsed, dict):
-                            err_detail = str(parsed.get("detail") or parsed.get("error") or parsed.get("message") or "")
-                            if isinstance(parsed.get("field"), str):
-                                # A Bridge ValidationError names the rejected field.
-                                err_detail = f"{parsed.get('message') or err_detail} [field={parsed['field']}]"
-                except Exception:
-                    err_detail = ""
-                finally:
-                    err.close()
+    def __init__(self, base_url, token, *, opener=urllib.request.urlopen, sleep=time.sleep):
+        self.base_url, self.token, self.opener, self.sleep = base_url.rstrip("/"), token, opener, sleep
+        self.last_attempts = 0
 
-                if status_outcomes and err.code in status_outcomes:
-                    raise status_outcomes[err.code](err_detail) from None
-                if err.code in (401, 403):
-                    suffix = f": {err_detail}" if err_detail else "; re-pair watch and update WRIST_BRIDGE_TOKEN"
-                    raise Outcome(EXIT_REFUSED, "error", f"Wrist Bridge refused token (HTTP {err.code}){suffix}",
-                                  report="token_rejected") from None
-                if err.code == 429:
-                    suffix = f": {err_detail}" if err_detail else "; retry later"
-                    raise Outcome(EXIT_RATE, "error", f"Wrist Bridge rate limit (HTTP 429){suffix}") from None
-                if 500 <= err.code < 600:
-                    if attempt < retries:
-                        self.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
-                        continue
-                    suffix = f": {err_detail}" if err_detail else ""
-                    raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned HTTP {err.code} for {path}{suffix}") from None
-                suffix = f": {err_detail}" if err_detail else ""
-                raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge rejected request (HTTP {err.code}) for {path}{suffix}") from None
-            except ValueError:
-                raise Outcome(EXIT_CONFIG, "error", "invalid Wrist Bridge URL or credential settings") from None
-            except (urllib.error.URLError, TimeoutError, OSError):
-                if attempt < retries:
-                    self.sleep(BRIDGE_RETRY_BACKOFF[min(attempt, len(BRIDGE_RETRY_BACKOFF) - 1)])
-                    continue
-                raise Outcome(EXIT_NETWORK, "error", "network error reaching Wrist Bridge") from None
+    def _request(self, method, path, payload=None, *, what, retry, private=False):
+        try:
+            parsed, reply = _call(method, self.base_url + path, what=what, token=self.token, payload=payload,
+                                  retry=retry, opener=self.opener, sleep=self.sleep, private=private)
+        except errors.BriefError as err:
+            if err.kind == errors.AUTH:
+                err.message = f"{err.message}; the pairing is gone: {REPAIR_HINT}"
+                err.args = (err.message,)
+            raise
+        self.last_attempts = reply.attempts
+        return parsed
 
     def status(self):
-        return self.request("GET", "/v1/agent/status", private_response=True)
+        """GET /v1/agent/status, checked: cards and checkins by slot, slot revisions, receipts."""
+        status = self._request("GET", "/v1/agent/status", what="reading the watch status", retry=True,
+                               private=True)
+        cards, checkins = status.get("cards"), status.get("checkins")
+        revisions, receipts = status.get("slot_revisions"), status.get("activity_receipts")
+        if (status.get("paired") is not True or not isinstance(cards, dict) or not isinstance(checkins, dict)
+                or not isinstance(revisions, dict) or not isinstance(receipts, list)
+                or not all(isinstance(cards.get(s), (dict, type(None))) for s in SLOTS)
+                or not all(isinstance(checkins.get(s), (dict, type(None))) for s in SLOTS)
+                or not all(type(revisions.get(s, 0)) is int for s in SLOTS)
+                or not all(isinstance(r, dict) and isinstance(r.get("for_date"), str)
+                           and isinstance(r.get("delivery_key"), str) for r in receipts)):
+            raise bad_answer("reading the watch status")
+        return status
 
     def unpair(self):
         """Delete this pairing on Bridge with its cards, webhook and readings."""
-        return self.request("DELETE", "/v1/agent/pair", retry=False)
+        return self._request("DELETE", "/v1/agent/pair", what="removing the pairing", retry=False)
 
     def set_wake(self, url, authorization):
-        # The payload contains the receiver credential, and the request header contains the Bridge token.
+        """PUT /v1/agent/webhook; never repeated, because each registration rotates the signing secret."""
         target = urllib.parse.urlsplit(self.base_url)
         host = target.hostname
         loopback = host == "localhost"
@@ -297,80 +180,65 @@ class BridgeClient:
                 loopback = ipaddress.ip_address(host).is_loopback
             except ValueError:
                 loopback = False
-        if not host or target.username is not None or (target.scheme != "https" and not (target.scheme == "http" and loopback)):
-            raise Outcome(EXIT_CONFIG, "error", "wake configuration requires an HTTPS Bridge or HTTP on loopback")
-        # A repeated registration rotates the receiver's signing secret.
-        return self.request(
-            "PUT", "/v1/agent/webhook", {"url": url, "auth_header": authorization},
-            private_response=True, retry=False,
-            status_outcomes={422: lambda _: Outcome(EXIT_CONFIG, "error", "Wrist Bridge rejected the wake settings (HTTP 422)")},
-        )
+        if not host or target.username is not None or (
+                target.scheme != "https" and not (target.scheme == "http" and loopback)):
+            raise errors.BriefError(errors.CONFIG, "wake configuration requires an HTTPS Bridge or HTTP on loopback")
+        return self._request("PUT", "/v1/agent/webhook", {"url": url, "auth_header": authorization},
+                             what="saving the wake settings", retry=False, private=True)
 
-    def put_card(self, slot, card, status_outcomes=None):
-        return self.request("PUT", f"/v1/agent/cards/{slot}", card, status_outcomes=status_outcomes)
+    def put_card(self, slot, card):
+        """PUT a card; repeated on failure, since expected_slot_ver or activity_key make a repeat safe."""
+        result = self._request("PUT", f"/v1/agent/cards/{slot}", card, what=f"writing the {slot} card", retry=True)
+        ver, disposition = result.get("ver"), result.get("disposition")
+        if not ((type(ver) is int and ver >= 1) or disposition in (
+                "superseded", "held", "recorded", "expired", "suppressed")):
+            raise bad_answer(f"writing the {slot} card")
+        return result
 
     def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
         body = {"slot": slot, "for_date": for_date, "result": result}
         if reason:
-            cleaned = ascii_clean(reason, MAX_CHECKIN_REASON)
-            if cleaned:
-                body["reason"] = cleaned
+            body["reason"] = str(reason)[:MAX_CHECKIN_REASON]
         if until is not None:
             body["until"] = until
         if recheck_at:
             body["recheck_at"] = list(recheck_at)
         if host_next_run_at is not None:
             body["host_next_run_at"] = host_next_run_at
-        return self.request("POST", "/v1/agent/checkins", body)
+        return self._request("POST", "/v1/agent/checkins", body, what=f"checking in the {slot} slot", retry=True)
 
     def clear_card(self, slot, for_date, *, hold=False):
-        body = {"for_date": for_date}
-        if hold:
-            body["hold"] = True
-        return self.request("DELETE", f"/v1/agent/cards/{slot}", body)
+        body = {"for_date": for_date, **({"hold": True} if hold else {})}
+        receipt = self._request("DELETE", f"/v1/agent/cards/{slot}", body, what=f"clearing the {slot} card",
+                                retry=True)
+        if not (receipt.get("cleared") is True and receipt.get("slot") == slot
+                and receipt.get("for_date") == for_date and receipt.get("result") == "quiet"):
+            raise bad_answer(f"clearing the {slot} card")
+        return receipt
 
-def _extract_slot_card(status_data, slot):
-    cards = (status_data or {}).get("cards")
-    if isinstance(cards, dict):
-        card = cards.get(slot)
-        return card if isinstance(card, dict) else None
-    if isinstance(cards, list):
-        return next((c for c in cards if isinstance(c, dict) and c.get("slot") == slot), None)
-    return None
 
-def bridge_slot_done(status_data, slot, target_date):
-    """Return (True, reason) if Wrist Bridge already has a card or completed checkin for slot/date."""
-    card = _extract_slot_card(status_data, slot)
-    if isinstance(card, dict) and card.get("for_date") == target_date:
-        is_setup_card = (
-            slot == "day"
-            and card.get("headline") in ("SETUP OK", "連線成功", "连接成功")
-            and card.get("state") == "payoff"
-        )
-        if not is_setup_card:
-            return True, f"{slot} card for {target_date} already exists on Wrist Bridge"
+def make_bridge(url=None, token_file=None, factory=None):
+    """The Bridge client for this run: an injected factory, or the configured URL and token."""
+    if factory is not None:
+        return factory()
+    return BridgeClient(bridge_url(url), bridge_token(token_file))
 
-    checkins = (status_data or {}).get("checkins")
-    checkin = None
-    if isinstance(checkins, dict):
-        checkin = checkins.get(slot)
-    elif isinstance(checkins, list):
-        checkin = next((c for c in checkins if isinstance(c, dict) and c.get("slot") == slot), None)
-    if (isinstance(checkin, dict)
-            and checkin.get("for_date") == target_date
-            and checkin.get("result") in ("card", "quiet")):
-        return True, f"{slot} for {target_date} already completed on Wrist Bridge ({checkin['result']})"
-    return False, None
 
-def make_bridge(args, bridge_factory=None):
-    if bridge_factory is not None:
-        return bridge_factory()
-    url, token = bridge_config(args)
-    return BridgeClient(url, token)
+def slot_card(status, slot, for_date=None, now_ts=None):
+    """The status card in a slot, optionally only for a date and still showing at now_ts."""
+    card = status["cards"].get(slot)
+    if card is None or (for_date is not None and card.get("for_date") != for_date):
+        return None
+    if now_ts is not None and (card.get("expires_at") or 0) <= now_ts:
+        return None
+    return card
 
-def paired_watch_status(bridge):
-    """Require the Bridge to confirm this agent's pairing before reporting success."""
-    status = bridge.status()
-    if not isinstance(status, dict) or status.get("paired") is not True:
-        raise Outcome(EXIT_NETWORK, "error", "Wrist Bridge did not confirm a paired watch")
-    return status
+
+def slot_checked_in(status, slot, for_date, results=("quiet",)):
+    checkin = status["checkins"].get(slot)
+    return checkin if checkin and checkin.get("for_date") == for_date and checkin.get("result") in results else None
+
+
+def is_setup_card(card):
+    """The SETUP OK test card. Bridge stores no card kind, so the headline tells it apart."""
+    return bool(card) and card.get("state") == "payoff" and card.get("headline") in SETUP_HEADLINES

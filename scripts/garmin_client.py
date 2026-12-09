@@ -1,7 +1,10 @@
-"""Garmin Personal API client: the user's key, the bearer token and the read-only endpoints."""
-from __future__ import annotations
+"""Garmin Personal API client: the user's key, the bearer token and the read-only endpoints.
 
-import state
+The key comes from GARMIN_PERSONAL_API_KEY or a key file. It is exchanged for a bearer token, which
+is cached until an hour before it expires. A read refused with HTTP 401 gets a fresh token once
+before the key is reported as refused. GARMIN_BRIEF_FIXTURE replaces Garmin with synthetic data.
+"""
+from __future__ import annotations
 
 import base64
 import hashlib
@@ -9,105 +12,126 @@ import json
 import os
 import pathlib
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
-from errors import EXIT_CONFIG, EXIT_NETWORK, EXIT_RATE, EXIT_REFUSED, Outcome
-from state import read_json, state_dir, write_private
 
+import errors
+import http_client
+import state
 
 ORIGIN = "https://personal.connectapi.garmin.com"
-
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
-
-CLIENT_VERSION = "0.3"
-
+CLIENT_VERSION = "0.4"
 USER_AGENT = f"garmin-recovery-brief/{CLIENT_VERSION}"
-
 ACTIVITY_PAGE_LIMIT = 20
+TIMEOUT_SECONDS = 30
+TOKEN_CACHE = "garmin-token.json"
+TOKEN_REUSE_MARGIN_SECONDS = 3600
+
 
 def api_key(key_file=None):
+    """The Personal API key from GARMIN_PERSONAL_API_KEY, else the key file."""
     value = os.environ.get("GARMIN_PERSONAL_API_KEY", "").strip()
     if value:
         return value
     path = pathlib.Path(key_file).expanduser() if key_file else state.DEFAULT_KEY_FILE
-    try:
-        value = path.read_text(encoding="utf-8").strip()
-    except (FileNotFoundError, PermissionError):
-        value = ""
+    value = state.read_private_text(path)
     if not value:
-        raise Outcome(EXIT_CONFIG, "error",
-                      f"no Personal API key: set GARMIN_PERSONAL_API_KEY or put the key in {path}. "
-                      "If this host does not keep files between runs, restore the key from where you "
-                      "saved it before running, or ask the user for it again",
-                      report="garmin_key_missing")
+        raise errors.BriefError(
+            errors.CONFIG,
+            f"no Personal API key: set GARMIN_PERSONAL_API_KEY or put the key in {path}. "
+            "If this host does not keep files between runs, restore the key from where you "
+            "saved it before running, or ask the user for it again",
+            report="garmin_key_missing")
     return value
 
-def http(method, path, *, authorization, params=None, opener=urllib.request.urlopen, accept="application/json", data=None):
-    url = ORIGIN + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    request = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": authorization, "Accept": accept, "User-Agent": USER_AGENT})
-    try:
-        with opener(request, timeout=30) as response:
-            return response.read()
-    except urllib.error.HTTPError as err:
-        if err.fp is not None:
-            err.close()
-        if err.code in (401, 403):
-            raise Outcome(EXIT_REFUSED, "error", f"Garmin refused the request (HTTP {err.code}); check or recreate the Personal API key",
-                          report="garmin_key_rejected") from None
-        if err.code == 429:
-            raise Outcome(EXIT_RATE, "error", "Garmin rate limit (HTTP 429); stop until tomorrow") from None
-        raise Outcome(EXIT_NETWORK, "error", f"Garmin returned HTTP {err.code} for {path}") from None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise Outcome(EXIT_NETWORK, "error", "network error reaching Garmin") from None
 
 def jwt_expiry(token):
+    """The exp claim of a bearer token, in Unix seconds."""
     try:
         payload = token.split(".")[1]
         return float(json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"])
     except (IndexError, ValueError, KeyError, TypeError):
-        raise Outcome(EXIT_NETWORK, "error", "Garmin returned a token this script cannot read") from None
+        raise errors.BriefError(errors.TRANSIENT, "Garmin returned a token this script cannot read") from None
 
-def bearer_token(key, opener=urllib.request.urlopen, force=False):
-    """Reuse this key's cached token while it has over an hour left; otherwise (or with force) get a new one."""
-    fingerprint = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    cache = None
-    cached = {}
-    try:
-        cache = state_dir() / "token.json"
-        cached = read_json(cache) or {}
-    except OSError:
-        cache = None
-        cached = {}
-    if not force and cached.get("key_fingerprint") == fingerprint and cached.get("expires_at", 0) - time.time() > 3600:
-        return cached["access_token"]
-    body = (http("POST", TOKEN_PATH, authorization="ApiKey " + key, opener=opener, accept="*/*", data=b"") or b"").decode("utf-8").strip()
-    if body.startswith("{"):
-        body = (json.loads(body).get("access_token") or "").strip()
-    expires_at = jwt_expiry(body)
-    if cache is not None:
-        try:
-            write_private(cache, {"key_fingerprint": fingerprint, "access_token": body, "expires_at": expires_at})
-        except OSError:
-            pass
-    return body
+
+def key_refused(err):
+    return errors.BriefError(errors.AUTH, f"Garmin refused the Personal API key (HTTP {err.http_status}); "
+                             "check or recreate the key", http_status=err.http_status, report="garmin_key_rejected")
+
 
 class Garmin:
     """The six read-only Personal API endpoints this skill uses."""
 
-    def __init__(self, token, opener=urllib.request.urlopen):
-        self.token, self.opener, self.requests = token, opener, 0
+    def __init__(self, key, *, opener=urllib.request.urlopen, sleep=time.sleep, cache=True):
+        self.key, self.opener, self.sleep, self.cache = key, opener, sleep, cache
+        self.requests = 0
+        self._token = None
+        self.token_expires_at = None
+
+    def _call(self, method, path, *, authorization, params=None, accept="application/json", body=None):
+        url = ORIGIN + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        return http_client.request(method, url, service="Garmin", what=f"reading {path.split('/')[1]}",
+                                   headers={"Authorization": authorization, "Accept": accept,
+                                            "User-Agent": USER_AGENT},
+                                   body=body, timeout=TIMEOUT_SECONDS, retry=True, opener=self.opener,
+                                   sleep=self.sleep)
+
+    def token(self, force=False):
+        """A bearer token: this key's cached one while it has over an hour left, else a new one."""
+        fingerprint = hashlib.sha256(self.key.encode("utf-8")).hexdigest()
+        cache = None
+        if self.cache:
+            try:
+                cache = state.cache_path(TOKEN_CACHE)
+            except OSError:
+                cache = None
+        if not force:
+            if self._token:
+                return self._token
+            cached = (state.read_json(cache) if cache is not None else None) or {}
+            if (cached.get("key_fingerprint") == fingerprint
+                    and cached.get("expires_at", 0) - time.time() > TOKEN_REUSE_MARGIN_SECONDS):
+                self._token, self.token_expires_at = cached["access_token"], cached["expires_at"]
+                return self._token
+        try:
+            # The exchange creates nothing on Garmin's side, so it is safe to repeat.
+            reply = self._call("POST", TOKEN_PATH, authorization="ApiKey " + self.key, accept="*/*", body=b"")
+        except errors.BriefError as err:
+            raise key_refused(err) if err.kind == errors.AUTH else err
+        text = reply.body.decode("utf-8", errors="replace").strip()
+        if text.startswith("{"):
+            try:
+                text = str(json.loads(text).get("access_token") or "").strip()
+            except ValueError:
+                text = ""
+        self.token_expires_at = jwt_expiry(text)
+        self._token = text
+        if cache is not None:
+            try:
+                state.write_private_json(cache, {"key_fingerprint": fingerprint, "access_token": text,
+                                                 "expires_at": self.token_expires_at})
+            except OSError:
+                pass
+        return text
 
     def get(self, path, params=None):
+        """One read; HTTP 401 refreshes the token once before the key counts as refused."""
         self.requests += 1
-        body = http("GET", path, authorization="Bearer " + self.token, params=params, opener=self.opener)
-        if not body:
+        for fresh in (False, True):
+            try:
+                reply = self._call("GET", path, authorization="Bearer " + self.token(force=fresh), params=params)
+                break
+            except errors.BriefError as err:
+                if err.http_status == 401 and not fresh:
+                    continue
+                raise key_refused(err) if err.kind == errors.AUTH else err
+        if not reply.body:
             return None
         try:
-            return json.loads(body)
+            return json.loads(reply.body)
         except ValueError:
-            raise Outcome(EXIT_NETWORK, "error", f"Garmin returned non-JSON for {path}") from None
+            raise errors.BriefError(errors.TRANSIENT, f"Garmin returned non-JSON for {path}") from None
 
     def hrv(self, day):
         return self.get(f"/hrv-service/hrv/{day}")
@@ -130,12 +154,13 @@ class Garmin:
             {"startDate": start_date, "endDate": end_date, "start": start, "limit": limit},
         )
 
+
 class FixtureGarmin:
     """Offline synthetic Garmin reader loaded from GARMIN_BRIEF_FIXTURE JSON."""
 
     def __init__(self, data):
         if not isinstance(data, dict):
-            raise Outcome(EXIT_CONFIG, "error", "GARMIN_BRIEF_FIXTURE must contain a JSON object")
+            raise errors.BriefError(errors.CONFIG, "GARMIN_BRIEF_FIXTURE must contain a JSON object")
         self._data = data
         self.requests = 0
 
@@ -145,7 +170,7 @@ class FixtureGarmin:
             raw = pathlib.Path(path).read_text(encoding="utf-8")
             data = json.loads(raw)
         except (OSError, ValueError) as err:
-            raise Outcome(EXIT_CONFIG, "error", f"cannot read GARMIN_BRIEF_FIXTURE {path!r}: {err}") from None
+            raise errors.BriefError(errors.CONFIG, f"cannot read GARMIN_BRIEF_FIXTURE {path!r}: {err}") from None
         return cls(data)
 
     def _count(self, value):
@@ -162,10 +187,7 @@ class FixtureGarmin:
         return self._count(self._by_day("hrv", day, direct_marker="hrvSummary"))
 
     def sleep_nights(self, start, end):
-        raw = self._data.get("sleep_nights")
-        if raw is None:
-            raw = self._data.get("nights")
-        nights = nights_list(raw)
+        nights = nights_list(self._data.get("sleep_nights"))
         return self._count([n for n in nights if start <= n["calendarDate"] <= end])
 
     def heart_rate(self, day):
@@ -185,6 +207,7 @@ class FixtureGarmin:
             if local_day is None or (start_date <= local_day <= end_date):
                 matched.append(item)
         return self._count(matched[start:start + limit])
+
 
 def nights_list(payload):
     items = payload if isinstance(payload, list) else (payload or {}).get("data") or []
@@ -261,10 +284,16 @@ def fetch_activities_range(garmin, start_date, end_date, max_pages=10):
         complete = False
     return collected, complete
 
-def make_garmin(args, garmin_factory=None):
-    if garmin_factory is not None:
-        return garmin_factory()
-    fixture = os.environ.get("GARMIN_BRIEF_FIXTURE", "").strip()
-    if fixture:
-        return FixtureGarmin.from_path(fixture)
-    return Garmin(bearer_token(api_key(args.key_file)))
+
+def fixture_path():
+    """GARMIN_BRIEF_FIXTURE: a JSON file of synthetic Garmin data that replaces Garmin, or None."""
+    return os.environ.get("GARMIN_BRIEF_FIXTURE", "").strip() or None
+
+
+def make_garmin(key_file=None, factory=None):
+    """The Garmin reader for this run: an injected factory, the fixture, or the user's key."""
+    if factory is not None:
+        return factory()
+    if fixture_path():
+        return FixtureGarmin.from_path(fixture_path())
+    return Garmin(api_key(key_file))
