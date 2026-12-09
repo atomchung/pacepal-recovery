@@ -7,6 +7,8 @@ import shlex
 from pathlib import Path
 import sys
 
+import state
+
 SCHEMA_VERSION = 1
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
@@ -78,6 +80,11 @@ def preference(data):
     if "plan_path" in data and data["plan_path"] is not None:
         result["plan_path"] = str(data["plan_path"])
     return result
+
+
+def saved_path():
+    """Where `setup` saves the service selection."""
+    return state.state_dir() / "services.json"
 
 
 def load_preference(path):

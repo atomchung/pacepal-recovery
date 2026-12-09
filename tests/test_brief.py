@@ -425,6 +425,16 @@ class MorningCardTest(Case):
         self.assertEqual((bridge.put_calls, bridge.clear_calls), ([], [("morning", DAY, True)]))
         self.assertEqual(bridge.checkins["morning"]["result"], "quiet")
 
+    def test_hold_without_a_watch_token_succeeds_only_for_a_chat_setup(self):
+        hold = ("morning", "--hold", "--tz", TZ, "--now", f"{DAY}T08:00")
+        self.ok("setup", "--channel", "watch", "--trigger", "none", "--tz", TZ, "--wake", "07:00")
+        code, out = self.call(*hold, factories=False)
+        self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
+        self.ok("setup", "--channel", "chat", "--trigger", "none", "--tz", TZ, "--wake", "07:00")
+        result = self.ok(*hold, factories=False)
+        self.assertEqual(result["actions_taken"],
+                         [{"step": "morning", "result": "held", "for_date": DAY, "watch": "not_paired"}])
+
     def test_hold_and_withdraw_require_a_confirmed_dated_receipt(self):
         for command, flag, slot in (("morning", "--hold", "morning"), ("activity", "--withdraw", "day")):
             correct = {"cleared": True, "slot": slot, "for_date": DAY, "result": "quiet"}

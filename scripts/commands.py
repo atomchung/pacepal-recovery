@@ -25,14 +25,10 @@ def config_error(message, **details):
     return errors.BriefError(errors.CONFIG, message, details=details)
 
 
-def services_path():
-    return state.state_dir() / "services.json"
-
-
 def saved_setup():
     """The saved setup, or None when there is none (or it predates schema_version)."""
     try:
-        return services.load_preference(services_path())
+        return services.load_preference(services.saved_path())
     except (OSError, ValueError):
         return None
 
@@ -487,7 +483,7 @@ def run_setup(args, garmin_factory=None):
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {})}
     local_fs_ok = True
     try:
-        state.write_private_json(services_path(), config)
+        state.write_private_json(services.saved_path(), config)
     except OSError:
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
@@ -514,11 +510,11 @@ def run_teardown(args, bridge_factory=None):
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"], schema_version=services.SCHEMA_VERSION)
-            state.write_private_json(services_path(), updated)
+            state.write_private_json(services.saved_path(), updated)
             # Kept jobs need the shorter --services list in their commands.
             triggers = services.plan_for(services.preference(updated))
         else:
-            services_path().unlink(missing_ok=True)
+            services.saved_path().unlink(missing_ok=True)
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
     if not plan["webhook_still_needed"] and not args.keep_bridge_wake:
         try:
