@@ -13,6 +13,7 @@ reach, and the scenario's checks and judge items never enter the sandbox.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
@@ -50,6 +51,23 @@ def checkout_files(repo):
         if (repo / name).is_file():
             keep.append(name)
     return keep
+
+
+def snapshot_checkout(repo, dest):
+    """Copy the checkout's files once, so every run of an invocation tests the same tree.
+
+    Edits made to the checkout while the runs go on do not reach them. Returns the SHA-256 over
+    the copied names and contents."""
+    repo, dest = pathlib.Path(repo).resolve(), pathlib.Path(dest)
+    digest = hashlib.sha256()
+    for name in checkout_files(repo):
+        data = (repo / name).read_bytes()
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        shutil.copymode(repo / name, target)
+        digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+    return digest.hexdigest()
 
 
 def git(cwd, *args, env=None):

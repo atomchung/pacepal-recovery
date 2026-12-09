@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "evals"))
 from ppeval import checks as C  # noqa: E402
 from ppeval import clock as clockmod  # noqa: E402
 from ppeval import judge as judgemod  # noqa: E402
-from ppeval import report, runner, scenarios  # noqa: E402
+from ppeval import report, runner, sandbox, scenarios  # noqa: E402
 from ppeval.agent import TurnResult  # noqa: E402
 
 
@@ -105,6 +105,20 @@ class ScenarioBuildTests(unittest.TestCase):
         self.assertIn("No user is in this conversation", prompt)
         self.assertIn("run webhook", prompt)
         self.assertIn('"reason":"activity_completed"', prompt)
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_later_edits_to_the_checkout_do_not_reach_the_snapshot(self):
+        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+            src = pathlib.Path(src)
+            (src / "scripts").mkdir()
+            (src / "SKILL.md").write_text("first")
+            (src / "scripts" / "brief.py").write_text("print(1)")
+            snap = pathlib.Path(out) / "snap"
+            digest = sandbox.snapshot_checkout(src, snap)
+            (src / "SKILL.md").write_text("edited during the runs")
+            self.assertEqual((snap / "SKILL.md").read_text(), "first")
+            self.assertNotEqual(sandbox.snapshot_checkout(src, pathlib.Path(out) / "again"), digest)
 
 
 class TextCheckTests(unittest.TestCase):

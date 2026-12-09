@@ -99,6 +99,10 @@ def cmd_run(args):
         previous.setdefault("later_runs", []).append(meta)
         previous["models"] = list(dict.fromkeys(previous.get("models", []) + models))
         meta = previous
+    snapshot = out / "checkouts" / time.strftime("%Y%m%dT%H%M%S")
+    run_meta = meta["later_runs"][-1] if previous else meta
+    run_meta["checkout_snapshot"] = str(snapshot)
+    run_meta["checkout_sha256"] = sb.snapshot_checkout(repo, snapshot)
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     runner.ensure_env_safe()
     work = []
@@ -122,7 +126,7 @@ def cmd_run(args):
         if stop.is_set():
             print(f"  {model:22} {s.id:38} r{k}  SKIPPED (usage limit reached; rerun with --rerun-errors)", flush=True)
             return None
-        res = runner.run_one(s, repo=repo, run_dir=run_dir, model=model, judge_model=args.judge_model,
+        res = runner.run_one(s, repo=snapshot, run_dir=run_dir, model=model, judge_model=args.judge_model,
                              bridge_dir=bridge_dir, skip_judge=args.no_judge)
         if res.get("usage_limit"):
             stop.set()
