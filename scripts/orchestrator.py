@@ -269,14 +269,15 @@ def refresh(ctx):
 def hold(ctx):
     """Clear today's training advice for a safety hold.
 
-    A chat-only setup without a watch token has no advice on a watch, so the hold is already in
-    effect; a watch setup without its token is an error, because its card would stay."""
+    A chat-only setup without a watch token has no advice on a watch: the result is `no_watch` and
+    nothing changes. A watch setup without its token is an error, because its card would stay."""
     try:
         bridge = ctx.bridge
     except errors.BriefError as exc:
         selection = services.load_preference(services.saved_path())
         if exc.report == "token_missing" and selection is not None and selection["channel"] == "chat":
-            return Step([action("morning", "held", for_date=ctx.today, watch="not_paired")])
+            return Step([action("morning", "no_watch", for_date=ctx.today,
+                                reason="chat-only setup: no watch card exists, so nothing was changed")])
         raise
     receipt = bridge.clear_card("morning", ctx.today, hold=True)
     return Step([action("morning", "held", for_date=receipt["for_date"])])
