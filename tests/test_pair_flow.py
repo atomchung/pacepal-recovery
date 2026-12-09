@@ -26,12 +26,18 @@ class FakeBridge:
     def __init__(self):
         self.stage = "code_issued"
         self.calls = []
+        self.unpaired = []
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
             return self._json({"code": "WXYZ6789", "token": TOKEN, "expires_in": 900})
+        if path == "/v1/agent/pair" and req.get_method() == "DELETE":
+            self.unpaired.append(req.get_header("Authorization"))
+            if req.get_header("Authorization") != "Bearer wb_agt_old_live":
+                raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
+            return self._json({"unpaired": True})
         if path == "/v1/agent/pairing":
             if req.get_header("Authorization") != f"Bearer {TOKEN}":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
@@ -81,6 +87,7 @@ class PairFlowTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("WRIST_BRIDGE_TOKEN", None)
+        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -130,6 +137,35 @@ class PairFlowTest(unittest.TestCase):
         self.agent.views = 1
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"]), ("test_card_seen", True))
+
+    def test_new_pairing_removes_the_previous_pairing_on_bridge(self):
+        # The face was deleted before Agent Mode was turned off, so Bridge still holds the old pairing.
+        self.token_file.write_text("wb_agt_old_live\n")
+        self.pair("--new")
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "code_issued")
+        self.assertEqual(self.fake.unpaired, [], "the old pairing stays until the watch claims the new code")
+
+        self.fake.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["previous_pairing"], "removed")
+        self.assertEqual(self.fake.unpaired, ["Bearer wb_agt_old_live"])
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_new_pairing_skips_a_previous_pairing_already_gone(self):
+        os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"
+        self.pair("--new")
+        self.fake.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["previous_pairing"], "already_removed")
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_first_pairing_unpairs_nothing(self):
+        self.pair()
+        self.fake.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        self.assertNotIn("previous_pairing", out)
+        self.assertEqual(self.fake.unpaired, [])
 
     def test_wait_keeps_polling_until_the_stage_moves(self):
         self.pair()
