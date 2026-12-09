@@ -45,7 +45,8 @@ class ServiceTest(unittest.TestCase):
             self.assertIsNone(self.services("status")["host_jobs"])
             path = self.root / "services.json"
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-            self.assertEqual(list(self.root.iterdir()), [path])
+            # Besides the selection, only setup progress evidence (no credentials or readings) is kept.
+            self.assertEqual(sorted(self.root.iterdir()), [self.root / "onboarding.json", path])
 
     def test_actual_scheduler_rows_only_and_private_fields_removed(self):
         job = {"id": "test-1", "service": "activity", "channel": "watch", "trigger": "webhook",

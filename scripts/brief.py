@@ -44,6 +44,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import coach  # noqa: E402
 import journal  # noqa: E402
+import onboarding  # noqa: E402
 import services  # noqa: E402
 
 ORIGIN = "https://personal.connectapi.garmin.com"
@@ -1426,6 +1427,8 @@ def _pair_stage(args, url, opener, bridge_factory, user_agent):
         saved = write_private_text(bridge_token_file(args), token)
         pending.unlink(missing_ok=True)
         setup_card_file(args).unlink(missing_ok=True)
+        mark_onboarding(reset=("paired_at", "test_card_ver", "test_card_seen_at", "first_card_seen_at"),
+                        paired_at=int(time.time()))
         result.update({"token_file": str(saved), "token_persistence": PAIR_PERSISTENCE_NOTE})
     else:
         token = _read_private(bridge_token_file(args))
@@ -2129,6 +2132,20 @@ def parse_args(argv):
     sub.choices["bedtime"].add_argument("--workout-quiet", type=int, default=0,
                                         help="obsolete; accepted for compatibility and ignored")
     sub.choices["check"].add_argument("--bridge", action="store_true", help="verify Wrist Bridge connection and send a 40-minute SETUP OK test card")
+
+    ob_cmd = sub.add_parser("onboarding", help="setup progress from evidence, as structured stages and steps")
+    ob_cmd.add_argument("--channel", choices=services.CHANNELS,
+                        help="chat or watch (default: saved setup, else watch when a Bridge token exists, else chat)")
+    ob_cmd.add_argument("--once", action="store_true", help="the user wants a single reading; leave out daily delivery")
+    ob_cmd.add_argument("--jobs", metavar="FILE", help="current host scheduler rows in JSON (as for services status), or -")
+    ob_cmd.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
+                        help="record what the user says they did; it stays unconfirmed until the watch reports")
+    ob_cmd.add_argument("--tz", help="IANA timezone (or GARMIN_BRIEF_TZ, else the saved setup)")
+    ob_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    ob_cmd.add_argument("--key-file", help=f"file holding only the key (default {DEFAULT_KEY_FILE})")
+    ob_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
+    ob_cmd.add_argument("--bridge-token", help="Wrist Bridge agent token (or WRIST_BRIDGE_TOKEN)")
+    ob_cmd.add_argument("--token-file", help=f"file holding the Bridge token (default {DEFAULT_BRIDGE_TOKEN_FILE})")
 
     pair_cmd = sub.add_parser("pair", help="get a pairing code for the user to type into PacePal settings, "
                               "then follow the watch with --wait")
@@ -3072,7 +3089,8 @@ PAIR_PERSISTENCE_NOTE = (
 PAIR_NEXT_STEP = (
     "Ask the user to hold the center of the PacePal face and confirm it shows the setup card ({headline}). "
     "If the face still shows the pairing code or no card after that sync, the watch did not receive its "
-    "credential: have the user turn Agent Mode off and back on in PacePal Settings and run pair with the new code."
+    "credential: have the user turn Agent Mode off and back on in PacePal Settings and run pair with the new code. "
+    "Tell the user pairing is done only once `watch_linked` is true or `onboarding` shows the pair step done."
 )
 
 
@@ -3157,6 +3175,126 @@ def _read_webhook_reason(args):
     if not isinstance(data, dict) or not isinstance(data.get("reason"), str) or not data["reason"].strip():
         raise Outcome(EXIT_CONFIG, "error", "webhook payload must be a JSON object with a non-empty reason")
     return data["reason"].strip()
+
+
+def mark_onboarding(*, reset=(), **marks):
+    """Record setup evidence for `onboarding`; a state directory that cannot be written is ignored."""
+    try:
+        directory = state_dir()
+    except OSError:
+        return None
+    return onboarding.record(directory, write_private, reset=reset, **marks)
+
+
+def timezone_or_utc(name):
+    try:
+        return timezone(argparse.Namespace(tz=name))
+    except Outcome:
+        return dt.timezone.utc
+
+
+def onboarding_garmin(args, garmin_factory=None, opener=None):
+    """verified, missing, rejected or unreachable, from the key this run can read right now."""
+    if garmin_factory is not None or os.environ.get("GARMIN_BRIEF_FIXTURE", "").strip():
+        return "verified"
+    try:
+        token = bearer_token(api_key(args.key_file), opener=opener or urllib.request.urlopen)
+    except Outcome as err:
+        return {EXIT_CONFIG: "missing", EXIT_REFUSED: "rejected"}.get(err.code, "unreachable")
+    except (OSError, ValueError):
+        return "unreachable"
+    return "verified" if token else "rejected"
+
+
+def onboarding_bridge(args, bridge_factory=None):
+    """(status, problem): the paired Bridge status, or None with token_missing / unreachable."""
+    try:
+        return paired_watch_status(make_bridge(args, bridge_factory)), None
+    except Outcome as err:
+        if err.code in (EXIT_CONFIG, EXIT_REFUSED):
+            return None, "token_missing"
+        return None, "unreachable"
+    except (OSError, ValueError):
+        return None, "unreachable"
+
+
+def onboarding_pairing(args, opener=None):
+    """Stage of a pairing code waiting for the watch, or None when no code is pending. Read-only."""
+    token = _read_private(pending_token_file(args))
+    from_env = False
+    if not token and not _read_private(bridge_token_file(args)):
+        token = os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()  # a host that keeps its token in Secrets
+        from_env = True
+    if not token:
+        return None
+    try:
+        progress = _bridge_json(bridge_url_only(args) + "/v1/agent/pairing", "GET", token=token,
+                                opener=opener or urllib.request.urlopen, user_agent=bridge_user_agent(args),
+                                what="checking the pairing")
+    except Outcome as err:
+        if from_env and err.code == EXIT_CONFIG:
+            return None  # An older pairing: Bridge status tells the rest.
+        return {"stage": "unknown_code" if err.code == EXIT_CONFIG else "unreachable"}
+    stage = progress.get("stage")
+    if stage not in ("code_issued", "expired", "watch_claimed", "watch_synced"):
+        return {"stage": "unreachable"}
+    if from_env and stage in ("watch_claimed", "watch_synced"):
+        return None  # The Secrets token already works: Bridge status tells the rest.
+    if stage == "watch_synced":
+        stage = "watch_claimed"  # Synced, but `pair --wait` has not moved the token over yet.
+    out = {"stage": stage}
+    if stage == "code_issued":
+        out["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
+    return out
+
+
+def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
+    """Recompute setup progress from evidence; the assistant presents it in its own words."""
+    for report in args.user_reports:
+        mark_onboarding(**{report + "_reported_at": int(time.time())})
+    try:
+        selection = services.load_preference(state_dir() / "services.json")
+    except (OSError, ValueError):
+        selection = None
+    tz_name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or (selection or {}).get("timezone") or "").strip()
+    tz = timezone_or_utc(tz_name) if tz_name else dt.timezone.utc
+    now = parse_now(args.now, tz)
+    marks = onboarding.load_marks(state_dir())
+    pairing = onboarding_pairing(args, opener)
+    channel = args.channel or (selection or {}).get("channel")
+    has_token = bool((getattr(args, "bridge_token", None) or os.environ.get("WRIST_BRIDGE_TOKEN") or "").strip()
+                     or bridge_token_file(args).exists() or pairing or marks.get("paired_at"))
+    channel = channel or ("watch" if has_token else "chat")
+
+    bridge = (None, None)
+    if channel == "watch":
+        bridge = onboarding_bridge(args, bridge_factory)
+    jobs = None
+    if args.jobs:
+        try:
+            jobs = services.read_host_jobs(args.jobs)
+        except (OSError, ValueError) as err:
+            raise Outcome(EXIT_CONFIG, "error", str(err)) from None
+    ver = _read_private(setup_card_file(args))
+
+    def fmt_time(ts):
+        return dt.datetime.fromtimestamp(ts, tz).isoformat(timespec="minutes")
+
+    result = onboarding.build(
+        channel=channel, once=args.once, garmin=onboarding_garmin(args, garmin_factory, opener), marks=marks,
+        pairing=pairing, bridge=bridge, setup_card_ver=int(ver) if ver.isdigit() else None,
+        selection=selection, jobs=jobs,
+        gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
+        now_ts=int(now.timestamp()), fmt_time=fmt_time, token_kept=has_token,
+    )
+    # Remember what the watch showed, so a card that later expires from Bridge still counts.
+    if channel == "watch" and bridge[0] is not None and pairing is None:
+        done = {s["key"] for s in result["stages"] if s["state"] == "done"}
+        mark_onboarding(test_card_seen_at=int(now.timestamp()) if "pair" in done else None,
+                        first_card_seen_at=int(now.timestamp()) if "first_advice" in done else None)
+    if bridge[1] and pairing is None:
+        result["bridge_problem"] = bridge[1]
+    return result
 
 
 def run_setup(args, garmin_factory=None):
@@ -3593,10 +3731,18 @@ def run_teardown(args, bridge_factory=None):
 
 
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
+    if args.command == "onboarding":
+        return run_onboarding(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     if args.command == "setup":
-        return run_setup(args, garmin_factory=garmin_factory)
+        result = run_setup(args, garmin_factory=garmin_factory)
+        mark_onboarding(setup_saved_on=parse_now(args.now, timezone_or_utc(result["config"]["timezone"])).date().isoformat())
+        return result
     if args.command == "run":
-        return run_slot(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+        result = run_slot(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+        if getattr(args, "trigger", None):
+            # Host jobs always pass --trigger; a completed one proves the schedule runs on its own.
+            mark_onboarding(auto_run_at=int(time.time()))
+        return result
     if args.command == "teardown":
         return run_teardown(args, bridge_factory=bridge_factory)
     if args.command == "services":
@@ -3613,6 +3759,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         return {
             "kind": "watch_status",
             "paired": True,
+            "watch_linked": onboarding.watch_linked(status),
             **wake_status_fields(status),
             **(watch_receipts(status) if args.receipts else {}),
             "app_version": status.get("app_version"),
@@ -3628,6 +3775,8 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         saved_path = write_private_text(bridge_token_file(args), token)
         setup_card_file(args).unlink(missing_ok=True)
         pending_token_file(args).unlink(missing_ok=True)
+        mark_onboarding(reset=("paired_at", "test_card_ver", "test_card_seen_at", "first_card_seen_at"),
+                        paired_at=int(time.time()))
         result = {
             "kind": "pair",
             "status": "paired",
@@ -3650,8 +3799,9 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 "next_step": "Run `python3 scripts/brief.py check --bridge` to send the setup card before any other step.",
             })
             return result
-        setup.pop("bridge_status", None)
-        result.update({"setup_card": "sent", **setup,
+        linked = onboarding.watch_linked(setup.pop("bridge_status", None))
+        mark_onboarding(reset=("test_card_ver",), test_card_ver=setup["test_card_ver"])
+        result.update({"setup_card": "sent", **setup, "watch_linked": linked,
                        "next_step": PAIR_NEXT_STEP.format(headline=setup["test_card_headline"])})
         return result
     if args.command == "coach":
@@ -3689,10 +3839,13 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             "state_dir": state_path,
             "token_cached_hours_left": round(max(0, expires_at - time.time()) / 3600, 1),
         }
-        if token:
-            result["key_verified"] = True
+        if token or fixture:
+            if token:
+                result["key_verified"] = True
+            mark_onboarding(garmin_verified_at=int(time.time()))
         if args.bridge:
             result.update(send_setup_card(make_bridge(args, bridge_factory), now, args))
+            mark_onboarding(reset=("test_card_ver",), test_card_ver=result["test_card_ver"])
         return result
 
     if getattr(args, "withdraw", False):
@@ -3779,6 +3932,7 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         j_signals = optional_journal_signals(args, now.date())
         if j_signals is not None:
             facts["journal_signals"] = j_signals
+        mark_onboarding(first_summary_at=int(time.time()))
         return facts
     if args.command == "bedtime" and args.preview:
         if args.post or args.force:
