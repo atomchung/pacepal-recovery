@@ -25,7 +25,7 @@ symptom replaces this layout with the one in SKILL.md's Safety section.
 
 ## Bedtime
 
-Give tonight's in-bed time and when the reminder appears. If the user's sleep need or wake time
+Give tonight's in-bed time and when the reminder appears. The bedtime card leaves the watch face at the recommended in-bed time. If the user's sleep need or wake time
 changed, say why the time moved.
 
 ## Journal answers
