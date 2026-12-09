@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import pathlib
+import sys
 
 UTC = dt.timezone.utc
 USUAL_SLEEP = [26400, 27000, 25800, 26700, 26100, 27300, 26400]  # about 7 h 20 min
@@ -147,10 +148,16 @@ FULL_USUAL = {"symptoms": "none", "feel_today": "4", "alcohol": "none", "caffein
 
 def load_journal_module(repo):
     """Import the journal module of the checkout under test, so answer digests match it."""
-    path = pathlib.Path(repo) / "scripts" / "journal.py"
+    scripts = pathlib.Path(repo) / "scripts"
+    path = scripts / "journal.py"
     spec = importlib.util.spec_from_file_location(f"pp_eval_journal_{abs(hash(str(path)))}", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # journal.py may import its sibling modules, as brief.py does with scripts/ on the path.
+    sys.path.insert(0, str(scripts))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(scripts))
     return module
 
 
