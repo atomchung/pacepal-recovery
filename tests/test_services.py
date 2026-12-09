@@ -1,44 +1,36 @@
-"""Check both onboarding entries, private selection and current host evidence."""
-import io
+"""Saved setup, host job listings and the gaps between them."""
 import json
-import os
-from pathlib import Path
 import stat
-import tempfile
 import unittest
-from unittest.mock import patch
 
-import test_brief as fixtures
+import support
+import commands
+import errors
+import services
 
-brief = fixtures.brief
+TZ = support.TZ
 
 
-class ServiceTest(unittest.TestCase):
-    def setUp(self):
-        root = tempfile.TemporaryDirectory()
-        self.addCleanup(root.cleanup)
-        self.root = Path(root.name)
-        env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name}, clear=True)
-        env.start()
-        self.addCleanup(env.stop)
+class ServiceTest(support.CliCase):
+    def services(self, *args, jobs=None):
+        if jobs is None:
+            return self.ok("services", *args)
+        return self.ok("services", *args, "--jobs", "-", stdin=jobs)
 
-    def services(self, *args):
-        return brief.run(brief.parse_args(["services", *args]))
+    def setup_services(self, channel, *names, trigger="webhook"):
+        return self.ok("setup", "--channel", channel, "--trigger", trigger, "--tz", TZ, "--wake", "07:00",
+                       "--services", *names)
 
     def test_existing_jobs_without_local_preferences_and_missing_observations(self):
         self.assertEqual(self.services("status"),
                          {"kind": "service_status", "selection": None, "host_jobs": None, "gaps": None})
-        with patch("sys.stdin", io.StringIO("[]")):
-            self.assertEqual(self.services("status", "--jobs", "-")["host_jobs"], [])
+        self.assertEqual(self.services("status", jobs=[])["host_jobs"], [])
         self.assertFalse(list(self.root.iterdir()))
-
-    def setup(self, channel, *names, trigger="webhook"):
-        return brief.run(brief.parse_args(["setup", "--channel", channel, "--trigger", trigger, "--tz", "Asia/Taipei",
-                                           "--wake", "07:00", "--services", *names]))
 
     def test_both_entries_resume_same_selection_without_pairing_or_enabling(self):
         for channel in ("chat", "watch"):
-            config = self.setup(channel, "morning", "bedtime", "activity")["config"]
+            config = self.setup_services(channel, "morning", "bedtime", "activity")["config"]
+            self.assertEqual(config["schema_version"], services.SCHEMA_VERSION)
             selection = self.services("status")["selection"]
             self.assertEqual(selection["services"], ["morning", "bedtime", "activity"])
             self.assertEqual((selection["channel"], selection["trigger_tier"]), (channel, config["trigger_tier"]))
@@ -47,6 +39,17 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             # Besides the selection, only setup progress evidence (no credentials or readings) is kept.
             self.assertEqual(sorted(self.root.iterdir()), [self.root / "onboarding.json", path])
+
+    def test_a_setup_saved_without_a_schema_version_counts_as_no_saved_setup(self):
+        (self.root / "services.json").write_text(json.dumps(
+            {"channel": "watch", "timezone": TZ, "services": ["morning", "journal"], "trigger_tier": "cron"}),
+            encoding="utf-8")
+        self.assertIsNone(self.services("status")["selection"])
+        self.assertEqual(self.services("status", jobs=[])["gaps"], [])
+        # Without a saved selection, stopping one service would have to guess the others.
+        code, out = self.call("teardown", "--service", "journal")
+        self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+        self.assertIn("setup", out["error"]["message"])
 
     def test_actual_scheduler_rows_only_and_private_fields_removed(self):
         job = {"id": "test-1", "service": "activity", "channel": "watch", "trigger": "webhook",
@@ -61,12 +64,12 @@ class ServiceTest(unittest.TestCase):
         for bad in ({}, dict(schedule, enabled="false"), dict(schedule, next_run="08:00"),
                     dict(job, id="https://private.invalid/secret")):
             path.write_text(json.dumps([bad]))
-            with self.assertRaises(brief.Outcome) as err:
-                self.services("status", "--jobs", str(path))
-            self.assertEqual(err.exception.code, 2)
+            code, out = self.call("services", "status", "--jobs", str(path))
+            self.assertEqual((code, out["status"]), (errors.exit_code(errors.CONFIG), "error"))
+            self.assertNotIn("private.invalid", json.dumps(out))
 
     def test_watch_morning_without_a_webhook_job_or_a_scheduled_run_is_a_gap(self):
-        self.setup("watch", "morning", "activity")
+        self.setup_services("watch", "morning", "activity")
         hourly = {"id": "morning-07", "service": "morning", "channel": "watch", "trigger": "schedule",
                   "enabled": True, "next_run": "2030-01-02T07:00:00+08:00"}
         webhook = {"id": "pacepal-wake", "service": "morning", "channel": "watch", "trigger": "webhook", "enabled": True}
@@ -76,28 +79,29 @@ class ServiceTest(unittest.TestCase):
                                ([hourly, dict(webhook, enabled=False)], no_webhook),
                                ([webhook], no_schedule), ([webhook, dict(hourly, enabled=False)], no_schedule),
                                ([hourly, webhook], [])):
-            with self.subTest(rows=[r["id"] + str(r["enabled"]) for r in rows]), patch("sys.stdin", io.StringIO(json.dumps(rows))):
-                self.assertEqual(self.services("status", "--jobs", "-")["gaps"], expected)
+            with self.subTest(rows=[r["id"] + str(r["enabled"]) for r in rows]):
+                self.assertEqual(self.services("status", jobs=rows)["gaps"], expected)
         self.assertIsNone(self.services("status")["gaps"])
         # Timer and cron hosts need only a scheduled morning run.
         for tier in ("timer", "cron"):
-            self.setup("watch", "morning", "activity", trigger=tier)
-            with self.subTest(tier=tier), patch("sys.stdin", io.StringIO("[]")):
-                self.assertEqual(self.services("status", "--jobs", "-")["gaps"], no_schedule)
+            self.setup_services("watch", "morning", "activity", trigger=tier)
+            with self.subTest(tier=tier):
+                self.assertEqual(self.services("status", jobs=[])["gaps"], no_schedule)
         # Chat delivery has no watch card to wait for, and a host without a saved setup has nothing
         # to compare: run setup first.
-        self.setup("chat", "morning")
-        with patch("sys.stdin", io.StringIO("[]")):
-            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], [])
+        self.setup_services("chat", "morning")
+        self.assertEqual(self.services("status", jobs=[])["gaps"], [])
         (self.root / "services.json").unlink()
-        with patch("sys.stdin", io.StringIO(json.dumps([hourly]))):
-            self.assertEqual(self.services("status", "--jobs", "-")["gaps"], [])
+        self.assertEqual(self.services("status", jobs=[hourly])["gaps"], [])
 
-    def test_watch_evidence_hides_card_copy_and_distinguishes_old_bridge(self):
+    def test_watch_evidence_hides_card_copy(self):
         status = {"cards": {"day": {"ver": 3, "for_date": "2030-01-02", "views": 0, "detail": "private"}},
                   "activity_receipts": [{"for_date": "2030-01-02", "delivery_key": k} for k in ("a", "b")]}
-        result = brief.watch_receipts(status)
+        result = commands.watch_receipts(status)
         self.assertEqual(result["activity_receipts_by_date"], {"2030-01-02": 2})
         self.assertEqual(result["card_receipts"]["day"]["views"], 0)
         self.assertNotIn("private", str(result))
-        self.assertIsNone(brief.watch_receipts({})["activity_receipts_by_date"])
+
+
+if __name__ == "__main__":
+    unittest.main()

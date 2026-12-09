@@ -3,7 +3,7 @@
 助理寫卡片與聊天回覆時，語言、語氣、內容邊界與字數依本文件。字數與封包上限的唯一來源是 `bridge/contracts/limits.json`；卡片在錶上怎麼排版、上什麼顏色、錶面自己的固定文字（例如同步狀態），由 PacePal 錶面決定，助理不必處理。現行行為可從以下來源核對：
 
 - 欄位長度、色碼與狀態契約：[bridge/contracts/limits.json](bridge/contracts/limits.json)
-- 規則卡文案與 `--text` 輸出：[scripts/brief.py](scripts/brief.py)
+- 規則卡文案：[scripts/cards.py](scripts/cards.py)
 - AI 改寫與安全紅線：[SKILL.md](SKILL.md)
 
 ---
@@ -13,7 +13,7 @@
 | 介面／情境 | 支援語言 | 原因與實作約束 |
 | --- | --- | --- |
 | **錶面恢復卡（3A 卡片、長按閱讀頁、`plan`）** | **跟隨手錶語言：繁中（`zht`）、簡中（`zhs`）、英文（`eng`／未支援時自動退回英文）** | PacePal 同步時回報系統語言（`watch_lang`），`brief.py` 與 Bridge 支援可印 UTF-8 BMP（禁止控制字元與 emoji），單次同步封包上限見第 4 節。 |
-| **聊天室回覆／純訊息模式（`brief.py --text` 或雲端 agent 對話）** | **跟隨使用者語言（預設繁體中文）** | 不受手錶點陣字型限制，最多 4 短行直接講重點與數據。 |
+| **聊天室回覆／純訊息模式（雲端 agent 對話）** | **跟隨使用者語言（預設繁體中文）** | 不受手錶點陣字型限制，最多 4 短行直接講重點與數據。 |
 
 ---
 

@@ -1,26 +1,24 @@
-"""`brief.py pair` asks Wrist Bridge for a code and `pair --wait` follows the watch."""
+"""`brief.py pair` asks Wrist Bridge for a code and `pair --wait` follows the watch to its first cards."""
 import contextlib
-import importlib.util
 import io
 import json
 import os
-import pathlib
-import tempfile
 import unittest
 import urllib.error
 from unittest import mock
 
-os.environ["PACEPAL_FAILURE_REPORT"] = "0"
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("brief_pair", ROOT / "scripts" / "brief.py")
-brief = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(brief)
+import support
+import cli
+import errors
+import pairing
+import protocol
 
 TOKEN = "wb_agt_fixture_pending"
+URL = "https://bridge.test"
+NOW = "2026-12-09T09:00"
 
 
-class FakeBridge:
+class PairingEndpoints:
     """Pairing endpoints of Wrist Bridge, driven through the opener hook."""
 
     def __init__(self):
@@ -39,9 +37,7 @@ class FakeBridge:
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
             return self._json({"unpaired": True})
         if path == "/v1/agent/pairing":
-            if req.get_header("Authorization") != f"Bearer {TOKEN}":
-                raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
-            if self.stage == "gone":
+            if req.get_header("Authorization") != f"Bearer {TOKEN}" or self.stage == "gone":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
             body = {"stage": self.stage}
             if self.stage == "code_issued":
@@ -54,89 +50,153 @@ class FakeBridge:
         return contextlib.closing(io.BytesIO(json.dumps(body).encode()))
 
 
-class FakeAgentBridge:
-    """The /v1/agent/* client once the token works."""
+class AgentBridge(support.FakeBridge):
+    """The /v1/agent/* client once the token works; the watch syncs when the pairing says so."""
 
-    def __init__(self, fake):
-        self.fake = fake
-        self.cards = []
+    def __init__(self, endpoints):
+        super().__init__(lang="zht", last_sync_at=None)
+        self.endpoints = endpoints
         self.views = 0
+        self.clock = support.epoch(NOW)
 
     def status(self):
-        synced = self.fake.stage == "watch_synced"
-        day = {"ver": 3, "views": self.views, "for_date": "2026-12-09"} if self.cards else None
-        return {"paired": True, "last_sync_at": 1796083800 if synced else None, "watch_lang": "zht",
-                "cards": {"day": day}, "checkins": {}}
-
-    def put_card(self, slot, card):
-        self.cards.append(card)
-        return {"ver": 3}
-
-    def check_in(self, *args):
-        return {"ok": True}
+        out = super().status()
+        out["last_sync_at"] = 1796083800 if self.endpoints.stage == "watch_synced" else None
+        if out["cards"]["day"] is not None:
+            out["cards"]["day"] = dict(out["cards"]["day"], views=self.views)
+        return out
 
 
-class PairFlowTest(unittest.TestCase):
+def nights(day="2026-12-09"):
+    """A week of usual sleep ending last night, on synthetic dates in December."""
+    rows = [support.night(f"2026-12-{d:02d}", 420) for d in range(2, 9)]
+    return rows + [support.night(day, 400, start="2026-12-09T00:10:00", end="2026-12-09T06:50:00")]
+
+
+HRV = {"hrvSummary": dict(support.READY_HRV["hrvSummary"], calendarDate="2026-12-09",
+                          createTimeStamp="2026-12-09T00:30:00.0")}
+
+
+class PairFlowTest(support.CliCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.token_file = pathlib.Path(self.tmp.name) / "wrist-bridge-token"
-        self.fake = FakeBridge()
-        self.agent = FakeAgentBridge(self.fake)
+        super().setUp()
+        self.token_file = self.root / "wrist-bridge-token"
+        self.pending = self.token_file.with_name("wrist-bridge-token.pending")
+        self.endpoints = PairingEndpoints()
+        self.agent = AgentBridge(self.endpoints)
+        self.garmin = support.FakeGarmin(hrv=HRV, nights=nights())
         self.clock = [0.0]
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop("WRIST_BRIDGE_TOKEN", None)
-        os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
 
-    def tearDown(self):
-        self.tmp.cleanup()
+    def pair(self, *extra, sleep=None):
+        """`pair` through the same functions the CLI dispatches to, with a fake clock for --wait."""
+        args = cli.parse_args(["pair", "--bridge-url", URL, "--token-file", str(self.token_file),
+                               "--tz", support.TZ, "--now", NOW, *extra])
 
-    def pair(self, *extra):
-        args = brief.parse_args(["pair", "--bridge-url", "https://bridge.test", "--token-file", str(self.token_file),
-                                 "--tz", "Asia/Taipei", "--now", "2026-12-09T09:00", *extra])
-
-        def sleep(seconds):
+        def tick(seconds):
             self.clock[0] += seconds
 
-        return brief.run_pair(args, opener=self.fake, bridge_factory=lambda: self.agent,
-                              sleep=sleep, clock=lambda: self.clock[0])
+        conn = pairing.connection(args.bridge_url, args.token_file, self.endpoints)
+        if args.wait is None:
+            return pairing.issue(conn, host=args.host, new=args.new, print_token=args.print_token, lang=args.lang,
+                                 bridge_factory=self.agent, now=args.now)
+        return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang,
+                            key_file=args.key_file, now=args.now, garmin_factory=self.garmin,
+                            bridge_factory=self.agent, sleep=sleep or tick, clock=lambda: self.clock[0])
+
+    def cli(self, *extra):
+        """The real command line, for exit codes and printed JSON (never with a --wait that sleeps)."""
+        return self.call("pair", "--bridge-url", URL, "--token-file", str(self.token_file), "--now", NOW, *extra,
+                         bridge=self.agent, opener=self.endpoints)
+
+    def assert_next(self, out, command, run):
+        step = out["next"]
+        self.assertEqual(set(step), {"say", "command", "run", "guide"})
+        self.assertEqual((step["command"], step["run"], step["guide"]), (command, run, protocol.SETUP_GUIDE))
+        return step["say"]
 
     def test_issue_saves_token_as_pending_and_shows_code(self):
-        out = self.pair()
+        code, out = self.cli()
+        self.assertEqual(code, 0)
         self.assertEqual((out["stage"], out["code"], out["expires_in_min"], out["paired"]),
                          ("code_issued", "WXYZ6789", 15, False))
-        self.assertIn("WXYZ6789", out["next_step"])
-        self.assertIn("Connect IQ", out["next_step"])
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "now")
+        self.assertIn("WXYZ6789", say)
+        self.assertIn("Connect IQ", say)
         self.assertNotIn(TOKEN, json.dumps(out))
-        pending = self.token_file.with_name("wrist-bridge-token.pending")
-        self.assertEqual(pending.read_text().strip(), TOKEN)
-        self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.pending.read_text().strip(), TOKEN)
+        self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.token_file.exists())
 
     def test_wait_reports_each_stage_and_only_synced_counts_as_paired(self):
         self.pair()
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"], out["expires_in_min"]), ("code_issued", False, 10))
+        self.assert_next(out, pairing.WAIT_COMMAND, "now")
 
-        self.fake.stage = "watch_claimed"
+        self.endpoints.stage = "watch_claimed"
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"], out["setup_card"]), ("watch_claimed", False, "sent"))
         self.assertEqual(out["test_card_headline"], "連線成功")
         self.assertNotIn("expires_in_min", out)
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
-        self.assertFalse(self.token_file.with_name("wrist-bridge-token.pending").exists())
-        self.assertEqual(len(self.agent.cards), 1)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(len(self.agent.put_calls), 1)
 
-        self.fake.stage = "watch_synced"
+        self.endpoints.stage = "watch_synced"
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"]), ("watch_synced", True))
-        self.assertEqual(len(self.agent.cards), 1, "the setup card is sent once")
-        self.assertIn("連線成功", out["next_step"])
+        self.assertEqual(len(self.agent.put_calls), 1, "the setup card is sent once")
+        self.assertIn("連線成功", self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms"))
+        self.assertNotIn("first_cards", out)
 
         self.agent.views = 1
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"]), ("test_card_seen", True))
+        self.assertIn("first_cards", out)
+
+    def test_seen_test_card_prepares_todays_first_cards(self):
+        # 09:00: a workout that ended 30 minutes ago gets a card; one that ended 3.5 hours ago is only recorded.
+        self.garmin._acts = [support.workout(901, "05:00", "walking", day="2026-12-09"),
+                             support.workout(902, "08:00", "running", day="2026-12-09")]
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0")
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        say = self.assert_next(out, None, None)
+        self.assertIn("first_cards", say)
+
+        first = out["first_cards"]
+        protocol.check(first, "run_result")
+        self.assertEqual((first["kind"], first["command"], first["status"]), ("run_result", "pair --wait", "needs_agent"))
+        kinds = [t["kind"] for t in first["tasks"]]
+        self.assertEqual(kinds, ["activity_card", "morning_card"])
+        activity = self.task(first, "activity_card")
+        self.assertEqual(activity["evidence"]["activity"]["id"], 902)
+        recorded = [card for slot, card in self.agent.put_calls if card.get("record_only")]
+        self.assertEqual(len(recorded), 1, "the older workout is recorded without a card")
+        self.assertEqual(activity["submit"]["command"], protocol.submit_command(activity["task_id"]))
+
+        # The stored task needs no flags: submit publishes the workout card from its snapshot.
+        code, res = self.submit(activity, {"detail": "Easy cool-down done."}, now="2026-12-09T09:05",
+                                bridge=self.agent)
+        self.assertEqual(code, 0, res)
+        self.assertEqual(res["actions_taken"][0]["result"], "published")
+        support.assert_card_valid(self, "day", self.sent("day", self.agent))
+
+    def test_first_cards_wait_for_a_timezone(self):
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0")
+        self.agent.views = 1
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.wait(conn, 0, now=NOW, garmin_factory=self.garmin, bridge_factory=self.agent)
+        self.assertEqual((out["stage"], out["first_cards"]["status"]), ("test_card_seen", "skipped"))
+        self.assertIn("--tz", out["first_cards"]["reason"])
 
     def test_new_pairing_removes_the_previous_pairing_on_bridge(self):
         # The face was deleted before Agent Mode was turned off, so Bridge still holds the old pairing.
@@ -144,44 +204,41 @@ class PairFlowTest(unittest.TestCase):
         self.pair("--new")
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "code_issued")
-        self.assertEqual(self.fake.unpaired, [], "the old pairing stays until the watch claims the new code")
+        self.assertEqual(self.endpoints.unpaired, [], "the old pairing stays until the watch claims the new code")
 
-        self.fake.stage = "watch_claimed"
+        self.endpoints.stage = "watch_claimed"
         out = self.pair("--wait", "0")
         self.assertEqual(out["previous_pairing"], "removed")
-        self.assertEqual(self.fake.unpaired, ["Bearer wb_agt_old_live"])
+        self.assertEqual(self.endpoints.unpaired, ["Bearer wb_agt_old_live"])
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
 
     def test_new_pairing_skips_a_previous_pairing_already_gone(self):
         os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"
         self.pair("--new")
-        self.fake.stage = "watch_claimed"
+        self.endpoints.stage = "watch_claimed"
         out = self.pair("--wait", "0")
         self.assertEqual(out["previous_pairing"], "already_removed")
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
 
     def test_first_pairing_unpairs_nothing(self):
         self.pair()
-        self.fake.stage = "watch_claimed"
+        self.endpoints.stage = "watch_claimed"
         out = self.pair("--wait", "0")
         self.assertNotIn("previous_pairing", out)
-        self.assertEqual(self.fake.unpaired, [])
+        self.assertEqual(self.endpoints.unpaired, [])
 
     def test_wait_keeps_polling_until_the_stage_moves(self):
         self.pair()
-        calls_before = len(self.fake.calls)
+        calls_before = len(self.endpoints.calls)
 
         def advance(seconds):
             self.clock[0] += seconds
             if self.clock[0] >= 60:
-                self.fake.stage = "watch_claimed"
+                self.endpoints.stage = "watch_claimed"
 
-        args = brief.parse_args(["pair", "--wait", "--bridge-url", "https://bridge.test",
-                                 "--token-file", str(self.token_file), "--tz", "Asia/Taipei"])
-        out = brief.run_pair(args, opener=self.fake, bridge_factory=lambda: self.agent,
-                             sleep=advance, clock=lambda: self.clock[0])
+        out = self.pair("--wait", sleep=advance)
         self.assertEqual(out["stage"], "watch_claimed")
-        self.assertEqual(len(self.fake.calls) - calls_before, 3)
+        self.assertEqual(len(self.endpoints.calls) - calls_before, 3)
         self.assertEqual(self.clock[0], 60)
 
     def test_wait_gives_up_at_the_deadline(self):
@@ -192,32 +249,36 @@ class PairFlowTest(unittest.TestCase):
 
     def test_expired_code_asks_for_a_new_one(self):
         self.pair()
-        self.fake.stage = "expired"
+        self.endpoints.stage = "expired"
         out = self.pair("--wait")
         self.assertEqual((out["stage"], out["paired"]), ("expired", False))
-        self.assertIn("brief.py pair", out["next_step"])
-        self.assertFalse(self.token_file.with_name("wrist-bridge-token.pending").exists())
+        self.assert_next(out, pairing.PAIR_COMMAND, "now")
+        self.assertFalse(self.pending.exists())
+
+    def test_unknown_pending_code_counts_as_expired(self):
+        self.pair()
+        self.endpoints.stage = "gone"
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "expired")
+        self.assert_next(out, pairing.PAIR_COMMAND, "now")
+        self.assertFalse(self.pending.exists())
 
     def test_wait_without_a_pairing_is_a_config_error(self):
-        with self.assertRaises(brief.Outcome) as caught:
-            self.pair("--wait", "0")
-        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
-
-    def test_unknown_pending_token_is_a_config_error(self):
-        self.pair()
-        self.fake.stage = "gone"
-        with self.assertRaises(brief.Outcome) as caught:
-            self.pair("--wait", "0")
-        self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
-        self.assertIn("brief.py pair", caught.exception.reason)
+        code, out = self.cli("--wait", "0")
+        self.assertEqual((code, out["status"], out["error"]["kind"]), (errors.exit_code(errors.CONFIG), "error", "config"))
+        self.assertIn("brief.py pair", out["error"]["message"])
+        self.assertFalse(out["error"]["retryable"])
 
     def test_pair_again_keeps_a_waiting_code(self):
         self.pair()
-        posts = lambda: sum(1 for m, path in self.fake.calls if m == "POST")
+
+        def posts():
+            return sum(1 for m, path in self.endpoints.calls if m == "POST")
+
         out = self.pair()
         self.assertEqual((out["status"], out["stage"], out["expires_in_min"]), ("code_pending", "code_issued", 10))
         self.assertNotIn("code", out)
-        self.assertIn("--new", out["next_step"])
+        self.assertIn("--new", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
         self.assertEqual(posts(), 1)
         out = self.pair("--new")
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
@@ -225,18 +286,18 @@ class PairFlowTest(unittest.TestCase):
 
     def test_pair_again_after_the_watch_claimed_follows_it(self):
         self.pair()
-        self.fake.stage = "watch_claimed"
+        self.endpoints.stage = "watch_claimed"
         out = self.pair()
         self.assertEqual((out["stage"], out["setup_card"]), ("watch_claimed", "sent"))
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
-        self.assertEqual(sum(1 for m, path in self.fake.calls if m == "POST"), 1)
+        self.assertEqual(sum(1 for m, path in self.endpoints.calls if m == "POST"), 1)
 
     def test_pair_again_after_expiry_gets_a_new_code(self):
         self.pair()
-        self.fake.stage = "expired"
+        self.endpoints.stage = "expired"
         out = self.pair()
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
-        self.assertEqual(sum(1 for m, path in self.fake.calls if m == "POST"), 2)
+        self.assertEqual(sum(1 for m, path in self.endpoints.calls if m == "POST"), 2)
 
     def test_print_token_for_hosts_without_files(self):
         out = self.pair("--print-token")
@@ -245,26 +306,27 @@ class PairFlowTest(unittest.TestCase):
 
     def test_wait_reads_a_token_kept_in_secrets(self):
         self.pair()
-        self.token_file.with_name("wrist-bridge-token.pending").unlink()
+        self.pending.unlink()
         os.environ["WRIST_BRIDGE_TOKEN"] = TOKEN
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "code_issued")
-        self.fake.stage = "watch_synced"
+        self.endpoints.stage = "watch_synced"
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["setup_card"], out["paired"]), ("watch_synced", "sent", True))
         self.assertFalse(self.token_file.exists(), "a Secrets token is not copied to a file")
-        self.fake.stage = "gone"  # Bridge dropped the code row after the first sync.
+        self.endpoints.stage = "gone"  # Bridge dropped the code row after the first sync.
         self.agent.views = 1
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "test_card_seen")
 
     def test_default_wait_fits_short_tool_timeouts(self):
-        args = brief.parse_args(["pair", "--wait"])
+        args = cli.parse_args(["pair", "--wait"])
         self.assertLessEqual(args.wait, 90)
 
-    def test_code_and_wait_are_exclusive(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            brief.parse_args(["pair", "--code", "AP3HMEXQ", "--wait"])
+    def test_new_and_wait_are_exclusive(self):
+        code, out = self.call("pair", "--new", "--wait")
+        self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+        self.assertIn("not allowed with", out["error"]["message"])
 
 
 if __name__ == "__main__":

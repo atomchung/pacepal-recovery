@@ -14,14 +14,12 @@ import re
 import sys
 from typing import Any
 
-MAX_HEADLINE = 18
-MAX_SUB = 26
-MAX_DETAIL = 120
-MAX_PLAN = 72
+import userdata
+from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
+
 # One 4-line reader page on the watch: text with Chinese fits 41 characters, text without fits 80.
 READER_LIMIT_CHINESE = 41
 READER_LIMIT_OTHER = 80
-MAX_NOTIFY_BODY = 80
 PLAN_CARD_EXPIRES_MIN = 960  # 16h (within Bridge's 18h max TTL) so evening long-press recalls today's plan
 
 VALID_SPORTS = frozenset({"run", "strength", "cross", "rest"})
@@ -249,11 +247,6 @@ def fit_reader_text(text: Any, wire_max: int) -> str:
     if len(cleaned) <= limit:
         return cleaned
     return truncate_watch_text(cleaned, limit)
-
-
-def ascii_clean(text: Any, max_len: int, uppercase: bool = False) -> str:
-    """Backward-compatible watch text sanitizer preserving printable UTF-8 BMP."""
-    return clean_watch_text(text, max_len, uppercase=uppercase)
 
 
 def format_pace(sec_per_km: int | float) -> str:
@@ -486,11 +479,20 @@ def _render_session_watch_plan(session: dict[str, Any], lang: str) -> str:
 
 # ---------- deterministic plan loader & validator ----------
 
+PLAN_SCHEMA_VERSION = 1
+
+
 def load_plan_file(path: str | pathlib.Path) -> dict[str, Any]:
-    raw = pathlib.Path(path).expanduser().read_text(encoding="utf-8")
-    data = json.loads(raw)
+    """Read plan.json; a plan written before versioning gets schema_version 1 once (.bak kept)."""
+    path = pathlib.Path(path).expanduser()
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("plan file must contain a JSON object")
+    if "schema_version" not in data:
+        data = {"schema_version": PLAN_SCHEMA_VERSION, **data}
+        userdata.rewrite_once(path, data)
+    if data.get("schema_version") != PLAN_SCHEMA_VERSION or type(data["schema_version"]) is not int:
+        raise ValueError(f"plan file needs \"schema_version\": {PLAN_SCHEMA_VERSION}")
     return data
 
 
@@ -652,7 +654,7 @@ def validate_plan(plan: Any) -> dict[str, Any]:
             "date": day.isoformat(),
             "sport": sport,
             "intensity": intensity,
-            "title": ascii_clean(title or "", 40),
+            "title": clean_watch_text(title or "", 40),
             "watch_plan": rendered_wp,
         }
         by_date.setdefault(day, []).append(validated_session)
@@ -834,7 +836,7 @@ def reconcile_plan(
             "date": date_str,
             "sport": sport,
             "intensity": str(sess.get("intensity") or "").strip().lower(),
-            "title": ascii_clean(sess.get("title") or "", 40),
+            "title": clean_watch_text(sess.get("title") or "", 40),
             "watch_plan": render_session_watch_plan(sess),
             "planned_minutes": planned_min,
             "actual_minutes": actual_min,

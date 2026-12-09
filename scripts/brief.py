@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""PacePal assistant entry point: Garmin recovery readings, watch cards and scheduled runs.
+"""PacePal assistant: Garmin recovery readings, watch cards and the host jobs that send them.
 
-The code lives in the modules next to this file; see cli.py for the commands.
+Run `python3 scripts/brief.py --help`. Every command prints one JSON object; exit codes and the
+error shape are documented in errors.py. The code lives in the modules next to this file.
 """
+import json
 import pathlib
 import sys
 
-_SCRIPT_DIR = str(pathlib.Path(__file__).resolve().parent)
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import cli  # noqa: E402
+try:
+    import cli
+except Exception as exc:  # an incomplete install still answers in the documented shape
+    kind, code = "internal", 1
+    if type(exc).__name__ == "BriefError":
+        kind, code = exc.kind, exc.code
+    print(json.dumps({"status": "error", "error": {"kind": kind, "message": f"cannot load brief.py: {exc}",
+                                                   "retryable": False}}))
+    sys.exit(code)
 
-# Phase 1 of the module split: the names tests used on this module stay reachable here.
-for _module in ("errors", "state", "garmin_client", "evidence", "cards", "bridge_client", "pairing",
-                "orchestrator", "commands", "cli"):
-    _mod = sys.modules[_module]
-    globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 main = cli.main
 
 if __name__ == "__main__":

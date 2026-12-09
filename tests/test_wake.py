@@ -1,5 +1,4 @@
 """Wake configuration and redaction checks using an in-memory Bridge transport."""
-import contextlib
 import io
 import json
 import os
@@ -10,49 +9,54 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-# Never send anonymous failure reports to the real Wrist Bridge from tests.
-os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+import support
+import errors
+from bridge_client import BridgeClient
 
-import test_brief as fixtures
-
-brief = fixtures.brief
 ENDPOINT = "https://wake.example.net/private-fixture-path"
 AUTH = "Bearer synthetic-target-credential"
 SIGNING = "synthetic-signing-value"
 BRIDGE_TOKEN = "synthetic-bridge-token"
+SECRETS = (ENDPOINT, AUTH, SIGNING, BRIDGE_TOKEN)
 
 
-class WakeTest(unittest.TestCase):
+def watch_status_reply(**fields):
+    """A paired Bridge status as /v1/agent/status returns it."""
+    return {"paired": True, "card_contract": 2, "cards": {"day": None}, "checkins": {},
+            "slot_revisions": {"morning": 0, "day": 0, "bedtime": 0}, "activity_receipts": [], **fields}
+
+
+class WakeTest(support.CliCase):
     def setUp(self):
+        super().setUp()
         env = patch.dict(os.environ, {"PACEPAL_WAKE_URL": ENDPOINT, "PACEPAL_WAKE_AUTHORIZATION": AUTH,
-                                      "PACEPAL_WAKE_SIGNING_SECRET_FILE": ""}, clear=True)
+                                      "PACEPAL_WAKE_SIGNING_SECRET_FILE": ""})
         env.start()
         self.addCleanup(env.stop)
         self.requests = []
         self.reply = {"configured": True, "url": ENDPOINT, "signing_secret": SIGNING}
         self.http_error = None
 
-    def call(self, *argv, bridge_url="https://bridge.example.net"):
+    def wake(self, *argv, bridge_url="https://bridge.example.net"):
+        """Run a command against a BridgeClient whose transport records requests; no output may leak secrets."""
         def transport(req, timeout):
             self.requests.append(req)
             body = json.dumps(self.reply).encode()
             if self.http_error is not None:
                 raise urllib.error.HTTPError(req.full_url, self.http_error, "fixture", {}, io.BytesIO(body))
             return io.BytesIO(body)
-        bridge = brief.BridgeClient(bridge_url, BRIDGE_TOKEN, opener=transport)
-        stream = io.StringIO()
-        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
-            code = brief.main(list(argv), bridge_factory=lambda: bridge)
-        raw = stream.getvalue()
-        for secret in (ENDPOINT, AUTH, SIGNING, BRIDGE_TOKEN):
+        client = BridgeClient(bridge_url, BRIDGE_TOKEN, opener=transport, sleep=lambda seconds: None)
+        code, out = self.call(*argv, bridge=lambda: client)
+        raw = json.dumps(out)
+        for secret in SECRETS:
             self.assertNotIn(secret, raw)
-        return code, json.loads(raw)
+        return code, out
 
     def test_register_uses_only_paired_bridge_and_secret_environment(self):
         for header in (AUTH, "Authorization: " + AUTH):
             with self.subTest(full_line=header.startswith("Authorization")):
                 os.environ["PACEPAL_WAKE_AUTHORIZATION"] = header
-                code, output = self.call("wake", "register")
+                code, output = self.wake("wake", "register")
                 self.assertEqual((code, output), (0, {"kind": "wake", "webhook_configured": True}))
                 request = self.requests[-1]
                 self.assertEqual((request.method, request.full_url), ("PUT", "https://bridge.example.net/v1/agent/webhook"))
@@ -63,18 +67,18 @@ class WakeTest(unittest.TestCase):
         for url in ("http://bridge.example.net", "http://127.0.0.1.example.net",
                     "http://localhost@bridge.example.net", "http://0.0.0.0", "ftp://localhost"):
             with self.subTest(url=url):
-                self.assertEqual(self.call("wake", "register", bridge_url=url)[0], brief.EXIT_CONFIG)
+                self.assertEqual(self.wake("wake", "register", bridge_url=url)[0], errors.exit_code(errors.CONFIG))
         self.assertFalse(self.requests)
         for url in ("http://localhost:8000", "http://127.0.0.2:8000", "http://[::1]:8000"):
             with self.subTest(url=url):
-                self.assertEqual(self.call("wake", "register", bridge_url=url)[0], 0)
+                self.assertEqual(self.wake("wake", "register", bridge_url=url)[0], 0)
         self.assertEqual(len(self.requests), 3)
 
     def test_colons_in_credential_are_transmitted_in_explicit_authorization_header(self):
         value = "Custom fixture-part:with:colons"
         for secret in (value, "authorization: " + value):
             with patch.dict(os.environ, {"PACEPAL_WAKE_AUTHORIZATION": secret}):
-                self.assertEqual(self.call("wake", "register")[0], 0)
+                self.assertEqual(self.wake("wake", "register")[0], 0)
                 header = json.loads(self.requests[-1].data)["auth_header"]
                 self.assertEqual(header.split(":", 1), ["Authorization", " " + value])
 
@@ -82,45 +86,55 @@ class WakeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             destination = Path(root) / "receiver" / "hook-signing-key"
             os.environ["PACEPAL_WAKE_SIGNING_SECRET_FILE"] = str(destination)
-            code, result = self.call("wake", "register")
+            code, result = self.wake("wake", "register")
             self.assertEqual((code, result["signing_secret_saved"]), (0, True))
             self.assertEqual(destination.read_text().strip(), SIGNING)
             self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+            # The registration went through, the secret could not be kept: the error says both.
             os.environ["PACEPAL_WAKE_SIGNING_SECRET_FILE"] = root
-            code, result = self.call("wake", "register")
-            self.assertEqual((code, result["status"]), (brief.EXIT_CONFIG, "partial"))
+            code, result = self.wake("wake", "register")
+            self.assertEqual((code, result["status"], result["error"]["kind"], result["webhook_configured"]),
+                             (errors.exit_code(errors.CONFIG), "error", errors.CONFIG, True))
+            # Bridge registered the wake but sent no signing secret to keep.
+            self.reply = {"configured": True}
+            os.environ["PACEPAL_WAKE_SIGNING_SECRET_FILE"] = str(destination)
+            code, result = self.wake("wake", "register")
+            self.assertEqual((code, result["webhook_configured"], result["error"]["retryable"]),
+                             (errors.exit_code(errors.TRANSIENT), True, True))
 
     def test_missing_invalid_or_accidentally_passed_secrets_do_not_print_or_register(self):
         for raw in ("", "token-only", "Authorization: ", AUTH + "\nX-Leak: anything"):
             with patch.dict(os.environ, {"PACEPAL_WAKE_AUTHORIZATION": raw}):
-                self.assertEqual(self.call("wake", "register")[0], brief.EXIT_CONFIG)
+                self.assertEqual(self.wake("wake", "register")[0], errors.exit_code(errors.CONFIG))
         with patch.dict(os.environ, {"PACEPAL_WAKE_URL": ""}):
-            self.assertEqual(self.call("wake", "register")[0], brief.EXIT_CONFIG)
-        stream = io.StringIO()
-        with contextlib.redirect_stderr(stream), self.assertRaises(SystemExit):
-            brief.main(["wake", "register", "--url", ENDPOINT, "--auth-header", AUTH])
-        self.assertNotIn(ENDPOINT, stream.getvalue())
-        self.assertNotIn(AUTH, stream.getvalue())
+            self.assertEqual(self.wake("wake", "register")[0], errors.exit_code(errors.CONFIG))
+        # Secrets on the command line are refused without repeating them.
+        for argv in (("wake", "register", "--url", ENDPOINT, "--auth-header", AUTH),
+                     ("wake", f"--url={ENDPOINT}", "register"), ("wake", ENDPOINT)):
+            with self.subTest(argv=argv[1]):
+                code, out = self.wake(*argv)
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
         self.assertFalse(self.requests)
 
     def test_registration_masks_echoing_error_and_does_not_rotate_key_by_retrying(self):
-        self.reply = {"error": " ".join((ENDPOINT, AUTH, SIGNING, BRIDGE_TOKEN))}
-        for status, exit_code in [(401, brief.EXIT_REFUSED), (422, brief.EXIT_CONFIG),
-                                  (429, brief.EXIT_RATE), (503, brief.EXIT_NETWORK)]:
+        self.reply = {"error": " ".join(SECRETS)}
+        for status, kind in [(401, errors.AUTH), (422, errors.CONFIG), (429, errors.RATE_LIMIT),
+                             (503, errors.TRANSIENT)]:
             self.http_error = status
             with self.subTest(http_status=status):
-                code, output = self.call("wake", "register")
-                self.assertEqual(code, exit_code)
-                self.assertIn(str(status), output["reason"])
+                code, output = self.wake("wake", "register")
+                self.assertEqual((code, output["error"]["kind"]), (errors.exit_code(kind), kind))
+                self.assertIn(str(status), output["error"]["message"])
+        # Each registration rotates the signing secret: never repeated, even when retryable.
         self.assertEqual(len(self.requests), 4)
         self.http_error = None
         self.reply = {"configured": "true", "detail": AUTH}
-        self.assertEqual(self.call("wake", "register")[0], brief.EXIT_NETWORK)
+        self.assertEqual(self.wake("wake", "register")[0], errors.exit_code(errors.TRANSIENT))
 
     def test_remove_is_explicit_and_does_not_read_endpoint_secrets(self):
         self.reply = {"configured": False}
         with patch.dict(os.environ, {"PACEPAL_WAKE_URL": "", "PACEPAL_WAKE_AUTHORIZATION": ""}):
-            code, output = self.call("wake", "remove")
+            code, output = self.wake("wake", "remove")
         self.assertEqual((code, output["webhook_configured"]), (0, False))
         self.assertEqual(json.loads(self.requests[-1].data), {"url": "", "auth_header": None})
 
@@ -131,32 +145,42 @@ class WakeTest(unittest.TestCase):
         ] + [{"at": 100, "result": "http_accepted", "http_status": 202},
              {"at": 100, "result": "http_error", "http_status": 302}]
         for receipt in examples:
-            self.reply = {"paired": True, "webhook_configured": True, "webhook_delivery": dict(receipt, detail=AUTH),
-                          "cards": {"day": SIGNING}, "url": ENDPOINT}
-            code, output = self.call("watch-status")
+            self.reply = watch_status_reply(webhook_configured=True, webhook_delivery=dict(receipt, detail=AUTH),
+                                            cards={"day": {"ver": 2, "detail": SIGNING}}, url=ENDPOINT)
+            code, output = self.wake("watch-status")
             self.assertEqual((code, output["webhook_delivery"], output["webhook_delivery_supported"]),
                              (0, receipt, True))
         self.reply["webhook_delivery"] = {"at": 100, "result": "http_accepted", "http_status": 500}
-        self.assertEqual(self.call("watch-status")[0], brief.EXIT_NETWORK)
+        self.assertEqual(self.wake("watch-status")[0], errors.exit_code(errors.TRANSIENT))
         self.assertTrue(all(r.method == "GET" and r.data is None for r in self.requests))
 
     def test_watch_status_exposes_event_separately_from_delivery(self):
-        self.reply = {"paired": True, "webhook_configured": True,
-                      "webhook_event": {"at": 200, "result": "cooldown"},
-                      "webhook_delivery": {"at": 100, "result": "http_accepted", "http_status": 200}}
-        code, output = self.call("watch-status")
+        self.reply = watch_status_reply(webhook_configured=True, webhook_event={"at": 200, "result": "cooldown"},
+                                        webhook_delivery={"at": 100, "result": "http_accepted", "http_status": 200})
+        code, output = self.wake("watch-status")
         self.assertEqual(code, 0)
         self.assertEqual(output["webhook_event"], {"at": 200, "result": "cooldown"})
         self.assertEqual(output["webhook_delivery"]["at"], 100)
 
-    def test_legacy_registration_status_is_distinct_from_no_delivery(self):
-        self.reply = {"paired": True, "webhook_configured": False}
-        _, old = self.call("watch-status")
-        self.assertIs(old["webhook_configured"], False)
-        self.assertIs(old["webhook_delivery_supported"], False)
-        self.assertIsNone(old["webhook_delivery"])
+    def test_registration_without_delivery_evidence_is_distinct_from_no_delivery(self):
+        self.reply = watch_status_reply(webhook_configured=False)
+        _, without = self.wake("watch-status")
+        self.assertIs(without["webhook_configured"], False)
+        self.assertIs(without["webhook_delivery_supported"], False)
+        self.assertIsNone(without["webhook_delivery"])
         self.reply.update(webhook_configured=True, webhook_delivery=None)
-        _, modern = self.call("watch-status")
-        self.assertIs(modern["webhook_configured"], True)
-        self.assertIs(modern["webhook_delivery_supported"], True)
-        self.assertIsNone(modern["webhook_delivery"])
+        _, none_yet = self.wake("watch-status")
+        self.assertIs(none_yet["webhook_configured"], True)
+        self.assertIs(none_yet["webhook_delivery_supported"], True)
+        self.assertIsNone(none_yet["webhook_delivery"])
+
+    def test_watch_status_refuses_an_unpaired_or_malformed_status(self):
+        for reply in (dict(watch_status_reply(), paired=False), dict(watch_status_reply(), cards=[]),
+                      dict(watch_status_reply(), activity_receipts=[{"for_date": 1}])):
+            self.reply = reply
+            with self.subTest(reply=sorted(reply)):
+                self.assertEqual(self.wake("watch-status")[0], errors.exit_code(errors.TRANSIENT))
+
+
+if __name__ == "__main__":
+    unittest.main()

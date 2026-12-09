@@ -1,21 +1,17 @@
-import contextlib
 import datetime as dt
 import io
 import json
 import os
-import pathlib
-import sys
-import tempfile
 import unittest
 from unittest import mock
 
-# Never send anonymous failure reports to the real Wrist Bridge from tests.
-os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+import support
+import cli
+import coach
+import errors
+import evidence
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import brief  # noqa: E402
-import coach  # noqa: E402
+ROOT = support.ROOT
 
 LIMITS = json.loads((ROOT / "bridge/contracts/limits.json").read_text(encoding="utf-8"))
 
@@ -268,7 +264,7 @@ class CoachCoreTests(unittest.TestCase):
         lift["start_time"] = "08:00"
         self.assertIs(coach.pick_primary_session([run, lift]), lift)
         timed = dict(facts, checked_at="18:30", timezone="Asia/Taipei")
-        offset = brief.timezone(brief.parse_args(["activity", "--tz", "+08:00"]))
+        offset = evidence.timezone("+08:00")
         card = coach.build_planned_activity_card(timed, plan, lang="zht", coach_plan="輕鬆跑", morning_card=morning, timezone=offset)
         self.assertIn("下一堂 19:00", card["plan"])
         self.assertEqual(card["next_plan_until"], int(dt.datetime.fromisoformat(date + "T19:00:00+08:00").timestamp()))
@@ -399,163 +395,169 @@ class CjkSpacingTests(unittest.TestCase):
         self.assertLessEqual(len(coach.clean_watch_text("睡6小時" * 10, 26)), 26)
 
 
-class CoachCliIntegrationTests(unittest.TestCase):
-    def _run_cli(self, argv, env_overrides=None, garmin_factory=None, bridge_factory=None):
-        buf = io.StringIO()
-        env = dict(os.environ)
-        env.pop("GARMIN_COACH_PLAN", None)
-        if env_overrides:
-            env.update(env_overrides)
-        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(buf):
-            code = brief.main(argv, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-        return code, json.loads(buf.getvalue())
+class CoachCliIntegrationTests(support.CliCase):
+    def _run_cli(self, argv, env_overrides=None, bridge=None):
+        with mock.patch.dict(os.environ, env_overrides or {}):
+            return self.call(*argv, bridge=bridge, factories=False) if bridge is None else \
+                self._with_bridge(argv, bridge)
+
+    def _with_bridge(self, argv, bridge):
+        """Garmin from GARMIN_BRIEF_FIXTURE, Wrist Bridge from the fake."""
+        bridge.clock = support.epoch(argv[argv.index("--now") + 1][:19]) if "--now" in argv else None
+        out = io.StringIO()
+        code = cli.main(list(argv), bridge_factory=bridge, stdout=out, stdin=io.StringIO(""))
+        return code, json.loads(out.getvalue())
+
+    def _submit(self, task, answer, env_overrides, bridge, now):
+        bridge.clock = support.epoch(now[:19])
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env_overrides):
+            code = cli.main(["submit", "--task", task["task_id"], "--now", now], bridge_factory=bridge, stdout=out,
+                            stdin=io.StringIO(json.dumps(answer)))
+        return code, json.loads(out.getvalue())
 
     def test_cli_validate_reports_malformed_steps(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "plan.json"
-            for step, field in (
-                ({"duration_min": "ten"}, "duration_min"),
-                ({"kind": "repeat", "repetitions": "two", "steps": [{"duration_sec": 30}]}, "repetitions"),
-                ({"distance_m": 400, "target": {"kind": "pace", "low_sec_per_km": "fast", "high_sec_per_km": 300}}, "target.low_sec_per_km"),
-            ):
-                with self.subTest(step=step):
-                    session = {"date": "2026-12-01", "sport": "run", "title": "Run", "intensity": "easy", "steps": [step]}
-                    path.write_text(json.dumps({"sessions": [session]}), encoding="utf-8")
-                    code, out = self._run_cli(["coach", "validate", "--plan", str(path)])
-                    self.assertEqual(code, 2)
-                    self.assertEqual(out["status"], "invalid_plan")
-                    self.assertIn(f"sessions[0].steps[0].{field}", out["reason"])
+        path = self.root / "plan.json"
+        for step, field in (
+            ({"duration_min": "ten"}, "duration_min"),
+            ({"kind": "repeat", "repetitions": "two", "steps": [{"duration_sec": 30}]}, "repetitions"),
+            ({"distance_m": 400, "target": {"kind": "pace", "low_sec_per_km": "fast", "high_sec_per_km": 300}}, "target.low_sec_per_km"),
+        ):
+            with self.subTest(step=step):
+                session = {"date": "2026-12-01", "sport": "run", "title": "Run", "intensity": "easy", "steps": [step]}
+                path.write_text(json.dumps({"schema_version": 1, "sessions": [session]}), encoding="utf-8")
+                code, out = self._run_cli(["coach", "validate", "--plan", str(path)])
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+                self.assertIn(f"sessions[0].steps[0].{field}", out["error"]["message"])
+                self.assertTrue(any(f"sessions[0].steps[0].{field}" in e for e in out["plan_errors"]))
+
+    def test_plan_without_schema_version_is_versioned_once_with_backup(self):
+        path = self.root / "plan.json"
+        raw = json.dumps(make_sample_plan())
+        path.write_text(raw, encoding="utf-8")
+        code, out = self._run_cli(["coach", "validate", "--plan", str(path)])
+        self.assertEqual((code, out["status"]), (0, "ok"))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                         {"schema_version": coach.PLAN_SCHEMA_VERSION, **make_sample_plan()})
+        backup = path.with_name("plan.json.bak")
+        self.assertEqual(backup.read_text(encoding="utf-8"), raw)
+        path.write_text(json.dumps({"sessions": []}), encoding="utf-8")
+        self._run_cli(["coach", "validate", "--plan", str(path)])
+        self.assertEqual(backup.read_text(encoding="utf-8"), raw, "the first backup is never overwritten")
+
+    def test_plan_with_an_unknown_schema_version_is_a_config_error(self):
+        path = self.root / "plan.json"
+        path.write_text(json.dumps(dict(make_sample_plan(), schema_version=2)), encoding="utf-8")
+        sample_date = json.loads(support.SAMPLE_FIXTURE.read_text(encoding="utf-8"))["hrv"]["hrvSummary"]["calendarDate"]
+        for argv in (["coach", "validate", "--plan", str(path)],
+                     ["morning", "--channel", "watch", "--plan", str(path), "--tz", support.TZ,
+                      "--now", f"{sample_date}T08:00:00"]):
+            with self.subTest(command=argv[0]):
+                code, out = self._run_cli(argv, {"GARMIN_BRIEF_FIXTURE": str(support.SAMPLE_FIXTURE)}, bridge=support.FakeBridge())
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+                self.assertIn("schema_version", out["error"]["message"])
+        self.assertFalse(path.with_name("plan.json.bak").exists())
 
     def test_cli_coach_validate_history_and_reconcile(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            plan_path = pathlib.Path(tmp) / "plan.json"
-            plan_path.write_text(json.dumps(make_sample_plan()), encoding="utf-8")
+        plan_path = self.root / "plan.json"
+        plan_path.write_text(json.dumps(make_sample_plan()), encoding="utf-8")
 
-            # Offline validate needs no Garmin key or TZ
-            code, out = self._run_cli(["coach", "validate", "--plan", str(plan_path)])
-            self.assertEqual(code, 0)
-            self.assertEqual(out["status"], "ok")
-            self.assertEqual(len(out["sessions"]), 5)
+        # Offline validate needs no Garmin key or TZ
+        code, out = self._run_cli(["coach", "validate", "--plan", str(plan_path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(len(out["sessions"]), 5)
 
-            # History + reconcile using FixtureGarmin
-            fixture_path = pathlib.Path(tmp) / "fixture.json"
-            fixture_path.write_text(json.dumps({
-                "activities": [
-                    {"activityId": 1, "startTimeLocal": "2026-11-30 07:00:00", "activityType": {"typeKey": "running"}, "duration": 2100, "distance": 6000, "averageHR": 138, "activityTrainingLoad": 48},
-                    {"activityId": 2, "startTimeLocal": "2026-12-01 19:00:00", "activityType": {"typeKey": "strength_training"}, "duration": 2400, "averageHR": 118, "activityTrainingLoad": 40},
-                ]
-            }), encoding="utf-8")
-
-            code_h, out_h = self._run_cli(
-                ["coach", "history", "--days", "14", "--tz", "Asia/Taipei", "--now", "2026-12-02T08:00:00+08:00"],
-                env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture_path)},
-            )
-            self.assertEqual(code_h, 0)
-            self.assertEqual(out_h["kind"], "coach_history")
-            self.assertEqual(out_h["weeks"][0]["run_km"], 6.0)
-            self.assertEqual(out_h["weeks"][0]["strength_count"], 1)
-
-            code_r, out_r = self._run_cli(
-                ["coach", "reconcile", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", "2026-12-02T08:00:00+08:00"],
-                env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture_path)},
-            )
-            self.assertEqual(code_r, 0)
-            self.assertEqual(out_r["kind"], "coach_reconcile")
-            self.assertEqual(out_r["summary"]["completed"], 2)
-            self.assertEqual(out_r["summary"]["missed"], 0)
-
-    def test_morning_post_with_and_without_plan(self):
-        class FakeBridge:
-            token = "synthetic"
-
-            def __init__(self):
-                self.posted = []
-
-            def status(self):
-                return {"slot_revisions": {"day": 0, "morning": 0, "bedtime": 0}, "card_contract": 2, "activity_receipts": [], "paired": True, "cards": {}, "checkins": {}}
-
-            def put_card(self, slot, card):
-                self.posted.append((slot, card))
-                return {"ver": len(self.posted)}
-
-            def check_in(self, slot, for_date, result, reason=None):
-                return {"ok": True}
-
-        fixture = ROOT / "tests/fixture_sample.json"
-        with tempfile.TemporaryDirectory() as tmp:
-            # Build a plan matching fixture_sample.json's morning date
-            sample_data = json.loads(fixture.read_text(encoding="utf-8"))
-            sample_date = sample_data["hrv"]["hrvSummary"]["calendarDate"]
-            plan = make_sample_plan()
-            plan["sessions"] = [
-                {
-                    "date": sample_date,
-                    "sport": "run",
-                    "intensity": "quality",
-                    "title": "Tempo 20m",
-                    "duration_min": 40,
-                    "watch_plan": "10m WU + 20m @ 4:40-4:50 + 10m CD",
-                    "easy_fallback": "35m easy <142 bpm",
-                }
+        # History + reconcile using FixtureGarmin
+        fixture_path = self.root / "fixture.json"
+        fixture_path.write_text(json.dumps({
+            "activities": [
+                {"activityId": 1, "startTimeLocal": "2026-11-30 07:00:00", "activityType": {"typeKey": "running"}, "duration": 2100, "distance": 6000, "averageHR": 138, "activityTrainingLoad": 48},
+                {"activityId": 2, "startTimeLocal": "2026-12-01 19:00:00", "activityType": {"typeKey": "strength_training"}, "duration": 2400, "averageHR": 118, "activityTrainingLoad": 40},
             ]
-            plan_path = pathlib.Path(tmp) / "plan.json"
-            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        }), encoding="utf-8")
 
-            # 1. With --plan -> card carries 'plan' and today_plan is attached
-            fb1 = FakeBridge()
-            code1, out1 = self._run_cli(
-                ["morning", "--post", "--coach-detail", "Run easy today.", "--sub", "Easy 35min", "--headline", "RUN EASY", "--coach-plan", "35m easy", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
-                env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture)},
-                bridge_factory=lambda: fb1,
-            )
-            self.assertEqual(code1, 0)
-            self.assertEqual(out1["planned_sessions"], plan["sessions"])
-            self.assertEqual(len(fb1.posted), 1)
-            self.assertIn("plan", fb1.posted[0][1])
-            assert_card_matches_contract(self, fb1.posted[0][1])
+        code_h, out_h = self._run_cli(
+            ["coach", "history", "--days", "14", "--tz", "Asia/Taipei", "--now", "2026-12-02T08:00:00+08:00"],
+            env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture_path)},
+        )
+        self.assertEqual(code_h, 0)
+        self.assertEqual(out_h["kind"], "coach_history")
+        self.assertEqual(out_h["weeks"][0]["run_km"], 6.0)
+        self.assertEqual(out_h["weeks"][0]["strength_count"], 1)
 
-            # 2. Without --plan (and GARMIN_COACH_PLAN pointing to non-existent file) -> recovery-only card, no 'plan'
-            fb2 = FakeBridge()
-            code2, out2 = self._run_cli(
-                ["morning", "--post", "--coach-detail", "Walk after lunch.", "--sub", "Walk 20min", "--headline", "WALK TODAY", "--tz", "Asia/Taipei", "--now", f"{sample_date}T08:00:00+08:00"],
-                env_overrides={
-                    "GARMIN_BRIEF_FIXTURE": str(fixture),
-                    "GARMIN_COACH_PLAN": str(pathlib.Path(tmp) / "missing.json"),
-                },
-                bridge_factory=lambda: fb2,
-            )
-            self.assertEqual(code2, 0)
-            self.assertNotIn("today_plan", out2)
-            self.assertNotIn("plan", fb2.posted[0][1])
+        code_r, out_r = self._run_cli(
+            ["coach", "reconcile", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", "2026-12-02T08:00:00+08:00"],
+            env_overrides={"GARMIN_BRIEF_FIXTURE": str(fixture_path)},
+        )
+        self.assertEqual(code_r, 0)
+        self.assertEqual(out_r["kind"], "coach_reconcile")
+        self.assertEqual(out_r["summary"]["completed"], 2)
+        self.assertEqual(out_r["summary"]["missed"], 0)
 
-            # 3. Activity --post --plan produces planned post-workout card
-            fb3 = FakeBridge()
-            act_fixture = pathlib.Path(tmp) / "act_fixture.json"
-            act_fixture.write_text(json.dumps({
-                "activities": [
-                    {
-                        "activityId": 99,
-                        "activityName": "Tempo Run",
-                        "startTimeLocal": f"{sample_date} 18:30:00",
-                        "activityType": {"typeKey": "running"},
-                        "duration": 2520,
-                        "elapsedDuration": 2520,
-                        "distance": 8200,
-                        "averageHR": 164,
-                        "activityTrainingLoad": 98,
-                    }
-                ]
-            }), encoding="utf-8")
-            code3, out3 = self._run_cli(
-                ["activity", "--post", "--activity-id", "99", "--coach-detail", "Cool down.", "--plan", str(plan_path), "--tz", "Asia/Taipei", "--now", f"{sample_date}T19:20:00+08:00"],
-                env_overrides={"GARMIN_BRIEF_FIXTURE": str(act_fixture)},
-                bridge_factory=lambda: fb3,
-            )
-            self.assertEqual(code3, 0)
-            self.assertIn("planned_session", out3)
-            self.assertEqual(fb3.posted[0][1]["headline"], "RUN LOGGED")
-            self.assertIn("42min vs 40min plan", fb3.posted[0][1]["sub"])
-            assert_card_matches_contract(self, fb3.posted[0][1])
+    def test_morning_card_with_and_without_plan(self):
+        fixture = support.SAMPLE_FIXTURE
+        sample_data = json.loads(fixture.read_text(encoding="utf-8"))
+        sample_date = sample_data["hrv"]["hrvSummary"]["calendarDate"]
+        plan = make_sample_plan()
+        plan["sessions"] = [{
+            "date": sample_date, "sport": "run", "intensity": "quality", "title": "Tempo 20m",
+            "duration_min": 40, "watch_plan": "10m WU + 20m @ 4:40-4:50 + 10m CD", "easy_fallback": "35m easy <142 bpm",
+        }]
+        plan_path = self.root / "plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        env = {"GARMIN_BRIEF_FIXTURE": str(fixture)}
+        now = f"{sample_date}T08:00:00"
+
+        # 1. With --plan: the task shows today's sessions and the card carries the plan line.
+        fb1 = support.FakeBridge()
+        code, out = self._run_cli(["morning", "--channel", "watch", "--plan", str(plan_path), "--tz", "Asia/Taipei",
+                                   "--now", now], env, bridge=fb1)
+        self.assertEqual(code, 0, out)
+        task = self.task(out, "morning_card")
+        self.assertEqual(task["evidence"]["planned_sessions"], plan["sessions"])
+        answer = {"detail": "Run easy today.", "sub": "Easy 35min", "headline": "RUN EASY", "plan": "35m easy"}
+        code, res = self._submit(task, answer, env, fb1, now)
+        self.assertEqual(code, 0, res)
+        self.assertEqual(len([c for s, c in fb1.put_calls if s == "morning"]), 1)
+        card = self.sent("morning", fb1)
+        self.assertIn("plan", card)
+        assert_card_matches_contract(self, card)
+
+        # 2. Without a plan (GARMIN_COACH_PLAN names a missing file): no sessions, and a plan line is refused.
+        fb2 = support.FakeBridge()
+        env2 = dict(env, GARMIN_COACH_PLAN=str(self.root / "missing.json"))
+        code, out = self._run_cli(["morning", "--channel", "watch", "--tz", "Asia/Taipei", "--now", now], env2, bridge=fb2)
+        task = self.task(out, "morning_card")
+        self.assertFalse(task["evidence"]["planned_sessions"])
+        code, res = self._submit(task, dict(answer, plan="35m easy"), env2, fb2, now)
+        self.assertEqual((code, res["field"]), (errors.exit_code(errors.CONFIG), "plan"))
+        self.assertEqual(fb2.put_calls, [])
+        code, res = self._submit(task, {"detail": "Walk after lunch.", "sub": "Walk 20min", "headline": "WALK TODAY"},
+                                 env2, fb2, now)
+        self.assertEqual(code, 0, res)
+        self.assertNotIn("plan", self.sent("morning", fb2))
+
+        # 3. A workout with --plan gets the planned post-workout card.
+        fb3 = support.FakeBridge()
+        act_fixture = self.root / "act_fixture.json"
+        act_fixture.write_text(json.dumps({"activities": [{
+            "activityId": 99, "activityName": "Tempo Run", "startTimeLocal": f"{sample_date} 18:30:00",
+            "activityType": {"typeKey": "running"}, "duration": 2520, "elapsedDuration": 2520, "distance": 8200,
+            "averageHR": 164, "activityTrainingLoad": 98,
+        }]}), encoding="utf-8")
+        env3 = {"GARMIN_BRIEF_FIXTURE": str(act_fixture)}
+        later = f"{sample_date}T19:20:00"
+        code, out = self._run_cli(["activity", "--channel", "watch", "--activity-id", "99", "--plan", str(plan_path),
+                                   "--tz", "Asia/Taipei", "--now", later], env3, bridge=fb3)
+        self.assertEqual(code, 0, out)
+        task = self.task(out, "activity_card")
+        code, res = self._submit(task, {"detail": "Cool down."}, env3, fb3, later)
+        self.assertEqual(code, 0, res)
+        card = self.sent("day", fb3)
+        self.assertEqual(card["headline"], "RUN LOGGED")
+        self.assertIn("42min vs 40min plan", card["sub"])
+        assert_card_matches_contract(self, card)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import test_brief as fixtures
+import support
+import cli
+import errors
+import onboarding
+import pairing
+import state
 
-brief = fixtures.brief
 TZ = "Asia/Taipei"
 NOW = "2026-12-09T09:00"
 NOW_TS = 1796778000  # 2026-12-09T09:00+08:00
@@ -24,6 +28,9 @@ class StatusBridge:
         self.payload = {"paired": True, "paired_at": PAIRED_AT, "last_sync_at": None, "watch_lang": "zht",
                         "cards": {"morning": None, "day": None, "bedtime": None},
                         "checkins": {"morning": None, "day": None, "bedtime": None}, **status}
+
+    def __call__(self):
+        return self
 
     def status(self):
         return json.loads(json.dumps(self.payload))
@@ -39,7 +46,8 @@ class OnboardingTest(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
-        env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name, "GARMIN_BRIEF_TZ": TZ}, clear=True)
+        env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name, "GARMIN_BRIEF_TZ": TZ,
+                                      "PACEPAL_FAILURE_REPORT": "0"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
         self.token_file = self.root / "bridge-token"
@@ -51,12 +59,16 @@ class OnboardingTest(unittest.TestCase):
             path = self.root / "jobs.json"
             path.write_text(json.dumps(jobs), encoding="utf-8")
             argv += ["--jobs", str(path)]
-        return brief.run(brief.parse_args(argv),
-                         garmin_factory=(lambda: None) if garmin else None,
-                         bridge_factory=(lambda: bridge) if bridge is not None else None, opener=opener)
+        return self.run_cmd(argv, garmin_factory=(lambda: None) if garmin else None,
+                            bridge_factory=bridge, opener=opener)
+
+    @staticmethod
+    def run_cmd(argv, **factories):
+        """Dispatch like the CLI does, letting errors propagate."""
+        return cli.dispatch(cli.parse_args(argv), **factories)
 
     def mark(self, **marks):
-        brief.onboarding.record(self.root, brief.write_private, **marks)
+        state.mark_onboarding(**marks)
 
     def stages(self, result):
         return {stage["key"]: stage["state"] for stage in result["stages"]}
@@ -70,8 +82,8 @@ class OnboardingTest(unittest.TestCase):
 
     def watch_setup(self):
         self.token_file.write_text("fixture", encoding="utf-8")
-        brief.run(brief.parse_args(["setup", "--channel", "watch", "--trigger", "cron", "--wake", "07:00",
-                                    "--now", "2026-12-08T21:00"]))
+        self.run_cmd(["setup", "--channel", "watch", "--trigger", "cron", "--wake", "07:00",
+                      "--now", "2026-12-08T21:00"])
 
     def test_chat_path_without_key_starts_at_garmin_with_full_steps(self):
         result = self.progress(garmin=False)
@@ -88,13 +100,25 @@ class OnboardingTest(unittest.TestCase):
         self.assertTrue(all("steps" not in s for s in result["stages"] if s["state"] != "current"))
 
     def test_single_chat_reading_completes_after_first_summary(self):
-        os.environ["GARMIN_BRIEF_FIXTURE"] = str(fixtures.SAMPLE_FIXTURE)
-        self.assertEqual(brief.run(brief.parse_args(["check", "--now", NOW]))["status"], "ok")
+        garmin = support.FakeGarmin()
         self.assertEqual(self.progress("--once")["current_stage"], "first_advice")
-        brief.run(brief.parse_args(["morning", "--preview", "--now", NOW]))
+        self.run_cmd(["morning", "--preview", "--now", "2026-01-10T09:00"], garmin_factory=garmin)
         result = self.progress("--once")
         self.assertTrue(result["complete"])
         self.assertEqual((result["done"], result["total"]), (2, 2))
+
+    def test_fixture_data_never_counts_as_a_verified_key(self):
+        os.environ["GARMIN_BRIEF_FIXTURE"] = str(support.SAMPLE_FIXTURE)
+        checked = self.run_cmd(["check", "--now", NOW])
+        self.assertEqual((checked["status"], checked["key_source"], checked["key_verified"]), ("ok", "fixture", False))
+        self.assertNotIn("garmin_verified_at", onboarding.load_marks(self.root))
+        for garmin in (True, False):
+            with self.subTest(injected_garmin=garmin):
+                result = self.progress("--once", garmin=garmin)
+                self.assertEqual(self.stages(result)["garmin"], "current")
+                step = self.steps(result)["verify_key"]
+                self.assertEqual((step["state"], step["problem"]), ("blocked", "garmin_fixture"))
+                self.assertFalse(result["complete"])
 
     def test_watch_path_starts_with_installing_the_face(self):
         result = self.progress("--channel", "watch", garmin=False)
@@ -103,7 +127,7 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(result["current_stage"], "install")
         steps = self.steps(result)
         self.assertEqual(list(steps), ["garmin_connect_app", "connect_iq_app", "install_face", "select_face"])
-        self.assertEqual(steps["install_face"]["url"], brief.onboarding.STORE_URL)
+        self.assertEqual(steps["install_face"]["url"], onboarding.STORE_URL)
 
     def test_users_word_moves_past_install_but_never_ticks_it(self):
         result = self.progress("--channel", "watch", "--user-reports", "face_installed", garmin=False)
@@ -225,8 +249,8 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(done["stages"][-1]["next_run"], "2026-12-10T07:15+08:00")
 
     def test_scheduled_run_marks_daily_delivery_done(self):
-        brief.run(brief.parse_args(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00",
-                                    "--services", "morning", "--now", "2026-12-08T21:00"]))
+        self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00",
+                      "--services", "morning", "--now", "2026-12-08T21:00"])
         self.mark(first_summary_at=NOW_TS)
         self.assertEqual(self.steps(self.progress(jobs=[]))["first_auto_run"]["state"], "waiting")
         self.mark(auto_run_at=NOW_TS)
@@ -242,8 +266,11 @@ class OnboardingTest(unittest.TestCase):
         self.paired()
 
         class Down:
+            def __call__(self):
+                return self
+
             def status(self):
-                raise brief.Outcome(brief.EXIT_NETWORK, "error", "down")
+                raise errors.BriefError(errors.TRANSIENT, "down")
 
         result = self.progress(bridge=Down())
         self.assertEqual((self.steps(result)["get_code"]["problem"], result["bridge_problem"]),
@@ -257,14 +284,26 @@ class OnboardingTest(unittest.TestCase):
         def opener(req, timeout=None):
             return contextlib.closing(io.BytesIO(json.dumps({"stage": "watch_claimed"}).encode()))
 
-        bridge = fixtures.FakeBridge(last_sync_at=None)
-        args = brief.parse_args(["pair", "--wait", "0", "--bridge-url", "https://bridge.test",
-                                 "--token-file", str(self.token_file), "--now", NOW])
-        brief.run(args, bridge_factory=lambda: bridge, opener=opener)
-        marks = brief.onboarding.load_marks(self.root)
+        bridge = support.FakeBridge(last_sync_at=None)
+        conn = pairing.connection("https://bridge.test", str(self.token_file), opener)
+        pairing.wait(conn, 0, now=NOW, bridge_factory=bridge)
+        marks = onboarding.load_marks(self.root)
         self.assertIn("paired_at", marks)
         self.assertNotIn("test_card_seen_at", marks)
         self.assertNotIn("first_card_seen_at", marks)
+
+
+class WatchLinkedTest(unittest.TestCase):
+    """A sync counts as the watch linking only when it came after this pairing's paired_at."""
+
+    def test_sync_must_follow_the_pairing(self):
+        self.assertTrue(onboarding.watch_linked({"paired_at": PAIRED_AT, "last_sync_at": PAIRED_AT + 1}))
+        self.assertFalse(onboarding.watch_linked({"paired_at": PAIRED_AT, "last_sync_at": PAIRED_AT - 1}))
+        self.assertFalse(onboarding.watch_linked({"paired_at": PAIRED_AT, "last_sync_at": None}))
+
+    def test_status_without_paired_at_never_counts_as_linked(self):
+        self.assertFalse(onboarding.watch_linked({"last_sync_at": PAIRED_AT}))
+        self.assertFalse(onboarding.watch_linked({"paired_at": None, "last_sync_at": PAIRED_AT}))
 
 
 if __name__ == "__main__":

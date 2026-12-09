@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 import sys
 
+SCHEMA_VERSION = 1
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
 TRIGGER_TIERS = ("webhook", "timer", "cron", "none")
@@ -78,11 +79,14 @@ def preference(data):
 
 
 def load_preference(path):
-    """Return validated saved service preferences, or None if not saved yet."""
+    """Validated saved service preferences, or None when none are saved under this schema version."""
     try:
-        return preference(json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+        return None  # a setup saved before versioning: run setup again
+    return {"schema_version": SCHEMA_VERSION, **preference(data)}
 
 
 def cron_morning_checkpoints(wake):
@@ -106,7 +110,8 @@ def cron_morning_checkpoints(wake):
 
 def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
                 trigger_tier=None, enabled_services=None):
-    """`brief.py run` command line that carries the saved choices, for hosts that start each run fresh."""
+    """The `brief.py run` command of a host job. It carries every choice, so a job never depends on
+    files kept between runs; `run webhook` reads Bridge's event JSON on stdin."""
     parts = ["python3 scripts/brief.py run", slot, "--channel", channel]
     if trigger_tier:
         parts += ["--trigger", trigger_tier]
@@ -122,8 +127,6 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--lead", str(lead_min)]
     if plan:
         parts += ["--plan", shlex.quote(str(plan))]
-    if slot == "webhook":
-        parts += ["--payload", "-"]
     return " ".join(parts)
 
 
@@ -181,6 +184,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                                         ("activity_completed", "activity"))
                        if svc in enabled] + ["ping"],
             "command": command("webhook"),
+            "stdin": "the webhook request body (Bridge's event JSON)",
             "register_command": "python3 scripts/brief.py wake register",
         })
     return triggers
@@ -265,9 +269,9 @@ def service_gaps(selected, jobs):
                        and job["trigger"] == trigger and job["enabled"] for job in jobs)]
 
 
-def read_host_jobs(path):
+def read_host_jobs(path, stdin=None):
     """Host job rows from a JSON file (or - for stdin), validated like `services status --jobs`."""
-    raw = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    raw = (stdin or sys.stdin).read() if path == "-" else Path(path).read_text(encoding="utf-8")
     rows = json.loads(raw)
     if not isinstance(rows, list):
         raise ValueError("host job listing must be a JSON array")
@@ -289,13 +293,10 @@ def next_host_morning_run(jobs, now_ts, until):
     return min(times) if times else None
 
 
-def run(args, path, write_private, timezone):
+def run(args, path):
     """Reading never schedules, pairs, posts, or verifies a host run."""
-    try:
-        selected = preference(json.loads(path.read_text(encoding="utf-8")))
-    except FileNotFoundError:
-        selected = None
+    selected = load_preference(path)
     jobs = None
     if args.jobs:
-        jobs = read_host_jobs(args.jobs)
+        jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
     return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
