@@ -8,6 +8,7 @@ import pathlib
 import tempfile
 import unittest
 import urllib.error
+from unittest import mock
 
 os.environ["PACEPAL_FAILURE_REPORT"] = "0"
 
@@ -76,6 +77,10 @@ class PairFlowTest(unittest.TestCase):
         self.fake = FakeBridge()
         self.agent = FakeAgentBridge(self.fake)
         self.clock = [0.0]
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("WRIST_BRIDGE_TOKEN", None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -169,6 +174,57 @@ class PairFlowTest(unittest.TestCase):
             self.pair("--wait", "0")
         self.assertEqual(caught.exception.code, brief.EXIT_CONFIG)
         self.assertIn("brief.py pair", caught.exception.reason)
+
+    def test_pair_again_keeps_a_waiting_code(self):
+        self.pair()
+        posts = lambda: sum(1 for m, path in self.fake.calls if m == "POST")
+        out = self.pair()
+        self.assertEqual((out["status"], out["stage"], out["expires_in_min"]), ("code_pending", "code_issued", 10))
+        self.assertNotIn("code", out)
+        self.assertIn("--new", out["next_step"])
+        self.assertEqual(posts(), 1)
+        out = self.pair("--new")
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertEqual(posts(), 2)
+
+    def test_pair_again_after_the_watch_claimed_follows_it(self):
+        self.pair()
+        self.fake.stage = "watch_claimed"
+        out = self.pair()
+        self.assertEqual((out["stage"], out["setup_card"]), ("watch_claimed", "sent"))
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+        self.assertEqual(sum(1 for m, path in self.fake.calls if m == "POST"), 1)
+
+    def test_pair_again_after_expiry_gets_a_new_code(self):
+        self.pair()
+        self.fake.stage = "expired"
+        out = self.pair()
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertEqual(sum(1 for m, path in self.fake.calls if m == "POST"), 2)
+
+    def test_print_token_for_hosts_without_files(self):
+        out = self.pair("--print-token")
+        self.assertEqual(out["token"], TOKEN)
+        self.assertIn("token_persistence", out)
+
+    def test_wait_reads_a_token_kept_in_secrets(self):
+        self.pair()
+        self.token_file.with_name("wrist-bridge-token.pending").unlink()
+        os.environ["WRIST_BRIDGE_TOKEN"] = TOKEN
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "code_issued")
+        self.fake.stage = "watch_synced"
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["stage"], out["setup_card"], out["paired"]), ("watch_synced", "sent", True))
+        self.assertFalse(self.token_file.exists(), "a Secrets token is not copied to a file")
+        self.fake.stage = "gone"  # Bridge dropped the code row after the first sync.
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+
+    def test_default_wait_fits_short_tool_timeouts(self):
+        args = brief.parse_args(["pair", "--wait"])
+        self.assertLessEqual(args.wait, 90)
 
     def test_code_and_wait_are_exclusive(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
