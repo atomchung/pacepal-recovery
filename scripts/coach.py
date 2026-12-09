@@ -201,6 +201,35 @@ def reader_limit(text: Any) -> int:
     return READER_LIMIT_CHINESE if _CHINESE_CHARS.search(str(text or "")) else READER_LIMIT_OTHER
 
 
+# The main watch face shows headline and sub on one line each. With Chinese, 9 headline and 12 sub
+# characters keep the full font on a Forerunner 570 42mm; longer lines shrink or end in "…".
+FACE_HEADLINE_CHINESE = 9
+FACE_SUB_CHINESE = 12
+# Headlines that name the day but carry no conclusion; the face line must say what to do.
+EMPTY_HEADLINES = frozenset({"今日", "今天", "今日建議", "今天建議", "今日建议", "今天建议", "TODAY", "TODAY'S PLAN"})
+
+
+def face_limit(text: Any, max_len: int) -> int:
+    """Return the face line limit for text: max_len without Chinese, the full-font count with it."""
+    if not _CHINESE_CHARS.search(str(text or "")):
+        return max_len
+    return FACE_HEADLINE_CHINESE if max_len == MAX_HEADLINE else FACE_SUB_CHINESE
+
+
+def face_line_error(name: str, text: Any, max_len: int) -> str | None:
+    """Return an error when a headline or sub line is empty of meaning or too long for the face."""
+    stripped = " ".join(str(text or "").split())
+    if max_len == MAX_HEADLINE and stripped.upper() in EMPTY_HEADLINES:
+        return f"{name} '{stripped}' names the day without a conclusion; say what to do today"
+    limit = face_limit(stripped, max_len)
+    if len(stripped) <= limit:
+        return None
+    if limit == max_len:
+        return f"{name} requires 1–{max_len} printable BMP characters"
+    return (f"{name} has {len(stripped)} characters; with Chinese the watch face shows {limit} at full size, "
+            f"rewrite it shorter")
+
+
 def reader_limit_error(name: str, text: Any) -> str | None:
     """Return an error message when stripped text exceeds its one-page reader limit, else None."""
     stripped = str(text or "").strip()
@@ -940,7 +969,7 @@ def build_planned_activity_card(
         "state": "payoff",
         "tone": "payoff",
         "headline": headline,
-        "sub": clean_watch_text(sub, MAX_SUB),
+        "sub": clean_watch_text(sub, face_limit(sub, MAX_SUB)),
         "detail": fit_reader_text(detail, MAX_DETAIL),
         "show_in_min": 0,
         "expires_in_min": 180,

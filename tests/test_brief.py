@@ -1230,7 +1230,7 @@ class CloudAndMetricsTest(unittest.TestCase):
                               garmin=FullFakeGarmin(), bridge=bridge)
         self.assertEqual(code, brief.EXIT_OK)
         card = out["bridge"]["card"]
-        self.assertEqual((card["headline"], card["detail"]), ("TODAY", "Take a short walk today."))
+        self.assertEqual((card["headline"], card["detail"]), ("KEEP IT EASY", "Take a short walk today."))
         self.assertNotIn("notify", card)
         assert_card_valid(self, "morning", card)
 
@@ -1536,7 +1536,7 @@ class BridgeHttpTest(unittest.TestCase):
 
         code_m, out_m = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zht)
         self.assertEqual((code_m, out_m["bridge"]["card_lang"]), (brief.EXIT_OK, "zht"))
-        self.assertEqual(b_zht.cards["morning"]["headline"], "今日")
+        self.assertEqual(b_zht.cards["morning"]["headline"], "今天輕鬆練")
         assert_card_valid(self, "morning", b_zht.cards["morning"])
 
         code_b, out_b = self.call("bedtime", "--post", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zht)
@@ -1555,7 +1555,7 @@ class BridgeHttpTest(unittest.TestCase):
         b_zhs.watch_lang = "zhs"
         code_s, out_s = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_zhs)
         self.assertEqual((code_s, out_s["bridge"]["card_lang"]), (brief.EXIT_OK, "zhs"))
-        self.assertEqual(b_zhs.cards["morning"]["headline"], "今日")
+        self.assertEqual(b_zhs.cards["morning"]["headline"], "今天轻松练")
         assert_card_valid(self, "morning", b_zhs.cards["morning"])
 
         # 3. Unsupported watch_lang="other" or None -> English fallback
@@ -1564,13 +1564,13 @@ class BridgeHttpTest(unittest.TestCase):
             b_fb.watch_lang = wl
             code_f, out_f = self.call("morning", "--post", "--coach-detail", "Walk today.", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_fb)
             self.assertEqual((code_f, out_f["bridge"]["card_lang"]), (brief.EXIT_OK, "en"))
-            self.assertEqual(b_fb.cards["morning"]["headline"], "TODAY")
+            self.assertEqual(b_fb.cards["morning"]["headline"], "KEEP IT EASY")
 
         # 4. Explicit --lang overrides watch_lang; invalid --lang fails with EXIT_CONFIG
         b_ovr = FakeBridge()
         b_ovr.watch_lang = "eng"
         code_o, out_o = self.call("morning", "--post", "--coach-detail", "Walk today.", "--lang", "zh-TW", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=b_ovr)
-        self.assertEqual((code_o, out_o["bridge"]["card_lang"], b_ovr.cards["morning"]["headline"]), (brief.EXIT_OK, "zht", "今日"))
+        self.assertEqual((code_o, out_o["bridge"]["card_lang"], b_ovr.cards["morning"]["headline"]), (brief.EXIT_OK, "zht", "今天輕鬆練"))
 
         code_bad, _ = self.call("morning", "--post", "--coach-detail", "Walk today.", "--lang", "klingon", "--tz", TZ, "--now", "2026-12-01T09:00", bridge=FakeBridge())
         self.assertEqual(code_bad, brief.EXIT_CONFIG)

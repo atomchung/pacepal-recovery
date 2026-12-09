@@ -1157,7 +1157,11 @@ def local_activity(args, garmin, tz, now):
 # ---------- Wrist Bridge client & rule cards ----------
 
 def ascii_clean(text, max_len, uppercase=False):
-    """Sanitize watch card text preserving printable UTF-8 BMP chars and trimming to max_len."""
+    """Sanitize watch card text preserving printable UTF-8 BMP chars and trimming to max_len.
+
+    A headline or sub with Chinese is trimmed to what the face shows at full size."""
+    if max_len in (MAX_HEADLINE, MAX_SUB):
+        max_len = coach.face_limit(text, max_len)
     return coach.clean_watch_text(text, max_len, uppercase=uppercase)
 
 
@@ -1984,7 +1988,7 @@ def default_morning_headline(state, card_lang, recovery_score):
     defaults = {
         "push": {"en": "GOOD TO PUSH", "zht": "今天可推進", "zhs": "今天可推进"},
         "rest": {"en": "REST TODAY", "zht": "今天先休息", "zhs": "今天先休息"},
-        "easy": {"en": "TODAY", "zht": "今日", "zhs": "今日"},
+        "easy": {"en": "KEEP IT EASY", "zht": "今天輕鬆練", "zhs": "今天轻松练"},
     }
     return defaults.get(state, defaults["easy"])[card_lang]
 
@@ -2398,7 +2402,8 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
         state, tone = resolve_morning_card_style(args.state, args.recovery_score)
     if args.headline is not None:
         headline = ascii_clean(args.headline.strip(), MAX_HEADLINE, uppercase=True)
-    elif current is not None and args.recovery_score is None and current.get("headline"):
+    elif (current is not None and args.recovery_score is None and current.get("headline")
+          and str(current["headline"]).strip().upper() not in coach.EMPTY_HEADLINES):
         headline = current["headline"]
     else:
         headline = default_morning_headline(state, card_lang, args.recovery_score)
@@ -2407,7 +2412,7 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
     elif args.suggest is not None:
         sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
     else:
-        sub_text = coach.truncate_watch_text(args.coach_detail, MAX_SUB)
+        sub_text = coach.truncate_watch_text(args.coach_detail, coach.face_limit(args.coach_detail, MAX_SUB))
     card = {"for_date": target_date, "state": state, "tone": tone,
             "headline": headline,
             "sub": sub_text,
@@ -3946,6 +3951,11 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                     or len(suggestion_sub(activity_text, minutes, "en")) > MAX_SUB):
                 raise Outcome(EXIT_CONFIG, "error",
                               f"--suggest ACTIVITY and MINUTES must fit {MAX_SUB} printable BMP characters with the unit")
+            zh_sub = suggestion_sub(activity_text, minutes, "zht")
+            if coach._CHINESE_CHARS.search(activity_text) and len(zh_sub) > coach.face_limit(zh_sub, MAX_SUB):
+                raise Outcome(EXIT_CONFIG, "error",
+                              f"--suggest '{zh_sub}' is longer than {coach.FACE_SUB_CHINESE} characters, "
+                              "the most the watch face shows at full size with Chinese; shorten ACTIVITY")
         if (args.recovery_score is not None or args.target_load is not None or args.suggest is not None
                 or args.state is not None or args.headline is not None or args.sub is not None) and not args.coach_detail:
             raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and suggestion alongside the agent's final --coach-detail")
@@ -3958,6 +3968,10 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 raise Outcome(EXIT_CONFIG, "error", f"{name} requires 1–{limit} printable BMP characters")
             if text is not None and name in ("--coach-detail", "--coach-plan"):
                 over = coach.reader_limit_error(name, text)
+                if over:
+                    raise Outcome(EXIT_CONFIG, "error", over)
+            if text is not None and name in ("--headline", "--sub"):
+                over = coach.face_line_error(name, text, limit)
                 if over:
                     raise Outcome(EXIT_CONFIG, "error", over)
         if args.coach_detail is not None and (not args.post or args.hold or args.preview or args.text):

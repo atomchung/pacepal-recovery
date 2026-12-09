@@ -177,6 +177,14 @@ class DayRefreshTest(unittest.TestCase):
         fixtures.assert_card_valid(self, "morning", {k: v for k, v in payload.items()
                                                      if k not in ("replace", "quiet", "expected_slot_ver")})
 
+    def test_refresh_post_replaces_a_headline_that_only_names_the_day(self):
+        bridge = RefreshBridge(cards={"morning": morning_card(state="easy", tone="easy", headline="今日")})
+        self.refresh("18:00", "--post", "--coach-detail", "肌力課練完了，今晚 23:00 前睡。", "--lang", "zht",
+                     bridge=bridge, garmin=LoadGarmin())
+        _, payload = bridge.put_calls[0]
+        self.assertEqual(payload["headline"], "今天輕鬆練")
+        self.assertLessEqual(len(payload["sub"]), brief.coach.FACE_SUB_CHINESE)
+
     def test_refresh_post_accepts_the_morning_style_options(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
         self.refresh("15:00", "--post", "--coach-detail", "Legs are heavy; walk 20 min instead.", "--state", "rest",
