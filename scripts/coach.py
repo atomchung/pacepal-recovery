@@ -218,7 +218,8 @@ def face_limit(text: Any, max_len: int) -> int:
 
 def face_line_error(name: str, text: Any, max_len: int) -> str | None:
     """Return an error when a headline or sub line is empty of meaning or too long for the face."""
-    stripped = " ".join(str(text or "").split())
+    # Measure the line as it is sent: spaces go in between Chinese and Latin letters or digits.
+    stripped = " ".join(cjk_spacing(str(text or "")).split())
     if max_len == MAX_HEADLINE and stripped.upper() in EMPTY_HEADLINES:
         return f"{name} '{stripped}' names the day without a conclusion; say what to do today"
     limit = face_limit(stripped, max_len)

@@ -255,3 +255,13 @@ class FaceLineTest(unittest.TestCase):
                     self.post(*extra)
                 self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
                 self.assertIn(message, err.exception.reason)
+
+    def test_lines_are_measured_as_sent(self):
+        # Spaces go in around Z2 and 30, so 9 typed characters become 12 on the card.
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--headline", "今天Z2慢跑30分", "--sub", "散步 20分鐘")
+        self.assertIn("rewrite it shorter", err.exception.reason)
+        # An English activity on a Chinese watch gets the Chinese unit and the Chinese limit.
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--headline", "今天輕鬆跑", "--suggest", "Easy run", "30-45")
+        self.assertIn("rewrite it shorter", err.exception.reason)

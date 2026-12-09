@@ -2411,8 +2411,13 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
         sub_text = args.sub.strip()
     elif args.suggest is not None:
         sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
+        # Checked here, where the card language that adds the unit is known.
+        over = coach.face_line_error("--suggest", sub_text, MAX_SUB)
+        if over:
+            raise Outcome(EXIT_CONFIG, "error", over)
     else:
-        sub_text = coach.truncate_watch_text(args.coach_detail, coach.face_limit(args.coach_detail, MAX_SUB))
+        raise Outcome(EXIT_CONFIG, "error",
+                      "morning --post needs the face's second line: --sub TEXT or --suggest ACTIVITY MINUTES")
     card = {"for_date": target_date, "state": state, "tone": tone,
             "headline": headline,
             "sub": sub_text,
@@ -2448,8 +2453,8 @@ REFRESH_NEXT_STEP = (
     "Rewrite today's advice for the rest of the day per SKILL.md: subtract what today_activities shows is done "
     "and say what is left for today; steps alone never cancel training. Keep the morning's recovery assessment "
     "and any hold or rest decision. When the advice changes, publish it with "
-    "morning --refresh --post --coach-detail TEXT (add --state, --recovery-score, --suggest, --sub, --headline "
-    "or --coach-plan only when they change); it replaces the long-press text without popping up on the watch. "
+    "morning --refresh --post --coach-detail TEXT plus --sub TEXT or --suggest ACTIVITY MINUTES for what is left "
+    "today (add --state, --recovery-score, --headline or --coach-plan only when they change); it replaces the long-press text without popping up on the watch. "
     "When nothing changes, end without posting. Scheduled and webhook runs stay silent."
 )
 ACTIVITY_REFRESH_NEXT_STEP = (
@@ -2580,7 +2585,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "Without an accepted session, suggest an option using recorded_days_by_activity "
                 "and available recovery evidence. Omit --coach-plan. "
                 "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
-                "Include --recovery-score N and --suggest ACTIVITY MINUTES only when supported. "
+                "The face needs both lines: --headline TEXT (today's conclusion) or --recovery-score N when "
+                "supported, and --sub TEXT or --suggest ACTIVITY MINUTES. "
                 "Scheduled runs stay silent."
             )
             facts["bridge"] = {"action": "none", "slot": slot}
@@ -3951,11 +3957,6 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                     or len(suggestion_sub(activity_text, minutes, "en")) > MAX_SUB):
                 raise Outcome(EXIT_CONFIG, "error",
                               f"--suggest ACTIVITY and MINUTES must fit {MAX_SUB} printable BMP characters with the unit")
-            zh_sub = suggestion_sub(activity_text, minutes, "zht")
-            if coach._CHINESE_CHARS.search(activity_text) and len(zh_sub) > coach.face_limit(zh_sub, MAX_SUB):
-                raise Outcome(EXIT_CONFIG, "error",
-                              f"--suggest '{zh_sub}' is longer than {coach.FACE_SUB_CHINESE} characters, "
-                              "the most the watch face shows at full size with Chinese; shorten ACTIVITY")
         if (args.recovery_score is not None or args.target_load is not None or args.suggest is not None
                 or args.state is not None or args.headline is not None or args.sub is not None) and not args.coach_detail:
             raise Outcome(EXIT_CONFIG, "error", "publish score, state, headline, subtitle, and suggestion alongside the agent's final --coach-detail")
