@@ -55,7 +55,8 @@ class CardPayloadTest(unittest.TestCase):
         return slot, card
 
     def morning(self, *extra):
-        return self.sent_card("morning", "--post", "--coach-detail", "Keep today easy.", "--tz", TZ,
+        return self.sent_card("morning", "--post", "--coach-detail", "Keep today easy.",
+                              "--sub", "Easy 30min", "--tz", TZ,
                               "--now", "2026-01-10T09:00", *extra)
 
     def test_morning_state_follows_the_recovery_score_thresholds(self):
@@ -72,8 +73,20 @@ class CardPayloadTest(unittest.TestCase):
                 self.assertEqual(card["tone"], LIMITS["default_tone_by_state"][state])
 
     def test_morning_without_a_score_is_a_neutral_easy_card(self):
-        _, card = self.morning()
+        _, card = self.morning("--headline", "KEEP IT EASY")
         self.assertEqual((card["state"], card["tone"]), ("easy", "neutral"))
+        self.assertEqual((card["headline"], card["sub"]), ("KEEP IT EASY", "Easy 30min"))
+
+    def test_morning_without_a_score_or_headline_is_refused(self):
+        bridge = fixtures.FakeBridge()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = brief.main(["morning", "--post", "--coach-detail", "Keep today easy.", "--sub", "Easy 30min",
+                               "--tz", TZ, "--now", "2026-01-10T09:00"],
+                              garmin_factory=lambda: fixtures.FullFakeGarmin(), bridge_factory=lambda: bridge)
+        self.assertEqual(code, brief.EXIT_CONFIG)
+        self.assertIn("needs the face headline", out.getvalue())
+        self.assertEqual(bridge.put_calls, [])
 
     def test_bedtime_card(self):
         slot, card = self.sent_card("bedtime", "--post", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-10T08:30")

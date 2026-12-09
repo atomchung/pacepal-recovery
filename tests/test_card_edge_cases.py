@@ -154,8 +154,8 @@ class CardEdgeCaseTest(unittest.TestCase):
         # or a maximal 120-char CJK detail + 26-char CJK sub + 18-char CJK headline.
         long_detail = "昨夜睡眠不足且心率偏高建議今天改為輕鬆恢復跑並提早休息保持身體狀態穩定" * 3
         long_detail = long_detail[:41]
-        long_sub = "今天建議輕鬆恢復跑三十分鐘並提早休息調整節奏避免過勞"[:26]
-        long_headline = "恢復分數偏低建議今天輕鬆活動休息調整"[:18]
+        long_sub = "今天建議輕鬆恢復跑三十分鐘並提早休息調整節奏避免過勞"[:coach.FACE_SUB_CHINESE]
+        long_headline = "恢復分數偏低建議今天輕鬆活動休息調整"[:coach.FACE_HEADLINE_CHINESE]
         with patch.object(brief, "bridge_limits", return_value=200):
             with self.assertRaises(brief.Outcome) as err:
                 brief.run(
@@ -209,3 +209,59 @@ class CardEdgeCaseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FaceLineTest(unittest.TestCase):
+    """Headline and sub lines must say something and fit the main watch face at full size."""
+
+    def post(self, *extra, detail="昨晚睡了 7小時，肌力課照練，今晚 23:00 前睡。"):
+        bridge = FakeBridge(lang="zht")
+        return brief.run(
+            brief.parse_args(["morning", "--post", "--tz", fixtures.TZ, "--now", "2026-01-10T08:00:00+08:00",
+                              "--coach-detail", detail, *extra]),
+            garmin_factory=fixtures.FullFakeGarmin, bridge_factory=bridge), bridge
+
+    def test_headline_naming_only_the_day_is_rejected(self):
+        for empty in ("今日", "今天", "Today"):
+            with self.assertRaises(brief.Outcome) as err:
+                self.post("--headline", empty)
+            self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+            self.assertIn("without a conclusion", err.exception.reason)
+
+    def test_chinese_lines_longer_than_the_face_shows_are_rejected(self):
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--sub", "強度穩定，昨日已睡完，今晚睡")
+        self.assertIn("rewrite it shorter", err.exception.reason)
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--headline", "練完肌力今晚記得早點睡")
+        self.assertIn("rewrite it shorter", err.exception.reason)
+        # English keeps the wire limits.
+        self.assertIsNone(coach.face_line_error("--sub", "Recharged, go for quality", brief.MAX_SUB))
+
+    def test_agent_lines_fit_and_carry_a_conclusion(self):
+        _, bridge = self.post("--headline", "今天輕鬆練", "--sub", "23:00 前睡")
+        card = bridge.cards["morning"]
+        self.assertEqual((card["headline"], card["sub"]), ("今天輕鬆練", "23:00 前睡"))
+        self.assertLessEqual(len(card["headline"]), coach.FACE_HEADLINE_CHINESE)
+        self.assertLessEqual(len(card["sub"]), coach.FACE_SUB_CHINESE)
+        self.assertNotIn(card["headline"].upper(), coach.EMPTY_HEADLINES)
+
+    def test_a_morning_post_without_its_face_lines_is_refused(self):
+        for extra, message in (((), "needs the face's second line"),
+                               (("--headline", "今天輕鬆練"), "needs the face's second line"),
+                               (("--sub", "23:00 前睡"), "needs the face headline")):
+            with self.subTest(extra=extra):
+                with self.assertRaises(brief.Outcome) as err:
+                    self.post(*extra)
+                self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
+                self.assertIn(message, err.exception.reason)
+
+    def test_lines_are_measured_as_sent(self):
+        # Spaces go in around Z2 and 30, so 9 typed characters become 12 on the card.
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--headline", "今天Z2慢跑30分", "--sub", "散步 20分鐘")
+        self.assertIn("rewrite it shorter", err.exception.reason)
+        # An English activity on a Chinese watch gets the Chinese unit and the Chinese limit.
+        with self.assertRaises(brief.Outcome) as err:
+            self.post("--headline", "今天輕鬆跑", "--suggest", "Easy run", "30-45")
+        self.assertIn("rewrite it shorter", err.exception.reason)

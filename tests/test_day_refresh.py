@@ -136,7 +136,7 @@ class DayRefreshTest(unittest.TestCase):
         for cards in ({}, {"morning": morning_card(for_date="2026-01-09")}):
             with self.subTest(cards=cards):
                 bridge = fixtures.FakeBridge(cards=cards)
-                for extra in ((), ("--post", "--coach-detail", "Walk 20 min tonight.")):
+                for extra in ((), ("--post", "--coach-detail", "Walk 20 min tonight.", "--sub", "Walk 20min")):
                     with self.assertRaises(brief.Outcome) as err:
                         brief.run(brief.parse_args(["morning", "--refresh", *extra, "--tz", TZ,
                                                     "--now", f"{DAY}T12:00"]),
@@ -164,7 +164,7 @@ class DayRefreshTest(unittest.TestCase):
     def test_refresh_post_replaces_quietly_and_keeps_the_mornings_pose(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
         out = self.refresh("12:00", "--post", "--coach-detail", "已跑完四十分鐘，今天剩下伸展與早睡。",
-                           bridge=bridge, garmin=LoadGarmin())
+                           "--sub", "晚上伸展早睡", bridge=bridge, garmin=LoadGarmin())
         slot, payload = bridge.put_calls[0]
         self.assertEqual(slot, "morning")
         self.assertEqual((payload["replace"], payload["quiet"], payload["expected_slot_ver"]), (True, True, 0))
@@ -176,6 +176,14 @@ class DayRefreshTest(unittest.TestCase):
         self.assertEqual(out["previous_card"]["ver"], 5)
         fixtures.assert_card_valid(self, "morning", {k: v for k, v in payload.items()
                                                      if k not in ("replace", "quiet", "expected_slot_ver")})
+
+    def test_refresh_post_replaces_a_headline_that_only_names_the_day(self):
+        bridge = RefreshBridge(cards={"morning": morning_card(state="easy", tone="easy", headline="今日")})
+        self.refresh("18:00", "--post", "--coach-detail", "肌力課練完了，今晚 23:00 前睡。", "--sub", "23:00 前睡", "--lang", "zht",
+                     bridge=bridge, garmin=LoadGarmin())
+        _, payload = bridge.put_calls[0]
+        self.assertEqual(payload["headline"], "今天輕鬆練")
+        self.assertLessEqual(len(payload["sub"]), brief.coach.FACE_SUB_CHINESE)
 
     def test_refresh_post_accepts_the_morning_style_options(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
@@ -190,20 +198,20 @@ class DayRefreshTest(unittest.TestCase):
         payload = bridge.put_calls[0][1]
         self.assertEqual((payload["state"], payload["headline"], payload["sub"]), ("rest", "EASY NOW", "Stretch only"))
         with self.assertRaises(brief.Outcome) as err:
-            self.refresh("15:00", "--post", "--coach-detail", "x" * 81, bridge=RefreshBridge(cards={"morning": morning_card()}))
+            self.refresh("15:00", "--post", "--coach-detail", "x" * 81, "--sub", "Walk 20min", bridge=RefreshBridge(cards={"morning": morning_card()}))
         self.assertEqual(err.exception.code, brief.EXIT_CONFIG)
 
     def test_refresh_post_keeps_the_mornings_numbers_and_takes_a_new_score(self):
         numbers = {"score": 72, "hrv_ms": 61, "rhr_bpm": 52, "sleep_min": 455}
         bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
-        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", bridge=bridge)
+        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", "--sub", "Stretch tonight", bridge=bridge)
         self.assertEqual(bridge.put_calls[0][1]["recovery_data"], numbers)
         bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
-        self.refresh("12:00", "--post", "--coach-detail", "Legs heavy; rest.", "--recovery-score", "40",
+        self.refresh("12:00", "--post", "--coach-detail", "Legs heavy; rest.", "--recovery-score", "40", "--sub", "Rest today",
                      bridge=bridge)
         self.assertEqual(bridge.put_calls[0][1]["recovery_data"], dict(numbers, score=40))
         bridge = RefreshBridge(cards={"morning": morning_card()})
-        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", bridge=bridge)
+        self.refresh("12:00", "--post", "--coach-detail", "Run done; stretch tonight.", "--sub", "Stretch tonight", bridge=bridge)
         self.assertNotIn("recovery_data", bridge.put_calls[0][1])
 
     def test_refresh_post_sizes_the_card_with_the_recall_decay(self):
@@ -222,11 +230,11 @@ class DayRefreshTest(unittest.TestCase):
     def test_refresh_post_on_a_held_day_or_without_a_card_on_bridge_ends_quietly(self):
         bridge = RefreshBridge(held=True, cards={"morning": morning_card()})
         with self.assertRaises(brief.Outcome) as err:
-            self.refresh("12:00", "--post", "--coach-detail", "Walk.", bridge=bridge)
+            self.refresh("12:00", "--post", "--coach-detail", "Walk.", "--sub", "Walk 20min", bridge=bridge)
         self.assertEqual((err.exception.code, err.exception.status), (brief.EXIT_DONE, "held"))
         bridge = RefreshBridge(reject_quiet=True, cards={"morning": morning_card()})
         with self.assertRaises(brief.Outcome) as err:
-            self.refresh("12:00", "--post", "--coach-detail", "Walk.", bridge=bridge)
+            self.refresh("12:00", "--post", "--coach-detail", "Walk.", "--sub", "Walk 20min", bridge=bridge)
         self.assertEqual((err.exception.code, err.exception.status), (brief.EXIT_DONE, "no_morning_card"))
         other = bridge.outcome_maps[0][422]("text is too long [field=detail]")
         self.assertEqual(other.code, brief.EXIT_CONFIG)

@@ -1157,7 +1157,11 @@ def local_activity(args, garmin, tz, now):
 # ---------- Wrist Bridge client & rule cards ----------
 
 def ascii_clean(text, max_len, uppercase=False):
-    """Sanitize watch card text preserving printable UTF-8 BMP chars and trimming to max_len."""
+    """Sanitize watch card text preserving printable UTF-8 BMP chars and trimming to max_len.
+
+    A headline or sub with Chinese is trimmed to what the face shows at full size."""
+    if max_len in (MAX_HEADLINE, MAX_SUB):
+        max_len = coach.face_limit(text, max_len)
     return coach.clean_watch_text(text, max_len, uppercase=uppercase)
 
 
@@ -1984,7 +1988,7 @@ def default_morning_headline(state, card_lang, recovery_score):
     defaults = {
         "push": {"en": "GOOD TO PUSH", "zht": "今天可推進", "zhs": "今天可推进"},
         "rest": {"en": "REST TODAY", "zht": "今天先休息", "zhs": "今天先休息"},
-        "easy": {"en": "TODAY", "zht": "今日", "zhs": "今日"},
+        "easy": {"en": "KEEP IT EASY", "zht": "今天輕鬆練", "zhs": "今天轻松练"},
     }
     return defaults.get(state, defaults["easy"])[card_lang]
 
@@ -2137,8 +2141,8 @@ def parse_args(argv):
     sub.choices["morning"].add_argument("--coach-detail", help="final Today recommendation: at most 41 characters with Chinese, 80 otherwise (one watch page)")
     sub.choices["morning"].add_argument("--state", choices=("push", "easy", "rest"),
                                         help="watch card pose and tone override (defaults from --recovery-score when provided)")
-    sub.choices["morning"].add_argument("--headline", help="optional watch card headline override, up to 18 printable BMP characters")
-    sub.choices["morning"].add_argument("--sub", help="optional watch card subtitle override, up to 26 printable BMP characters")
+    sub.choices["morning"].add_argument("--headline", help="watch face headline: today's conclusion, up to 18 characters (9 with Chinese); required unless --recovery-score or --refresh")
+    sub.choices["morning"].add_argument("--sub", help="watch face second line, up to 26 characters (12 with Chinese); --sub or --suggest is required with --coach-detail")
     sub.choices["morning"].add_argument("--recovery-score", type=int, help="agent-assessed recovery, 0–100")
     sub.choices["morning"].add_argument("--suggest", nargs=2, metavar=("ACTIVITY", "MINUTES"),
                                         help="today's suggested activity and minutes (N or LOW-HIGH), "
@@ -2398,7 +2402,8 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
         state, tone = resolve_morning_card_style(args.state, args.recovery_score)
     if args.headline is not None:
         headline = ascii_clean(args.headline.strip(), MAX_HEADLINE, uppercase=True)
-    elif current is not None and args.recovery_score is None and current.get("headline"):
+    elif (current is not None and args.recovery_score is None and current.get("headline")
+          and str(current["headline"]).strip().upper() not in coach.EMPTY_HEADLINES):
         headline = current["headline"]
     else:
         headline = default_morning_headline(state, card_lang, args.recovery_score)
@@ -2406,8 +2411,13 @@ def build_morning_card(args, card_lang, tz, now, target_date, sessions, *, curre
         sub_text = args.sub.strip()
     elif args.suggest is not None:
         sub_text = suggestion_sub(args.suggest[0], args.suggest[1], card_lang)
+        # Checked here, where the card language that adds the unit is known.
+        over = coach.face_line_error("--suggest", sub_text, MAX_SUB)
+        if over:
+            raise Outcome(EXIT_CONFIG, "error", over)
     else:
-        sub_text = coach.truncate_watch_text(args.coach_detail, MAX_SUB)
+        raise Outcome(EXIT_CONFIG, "error",
+                      "morning --post needs the face's second line: --sub TEXT or --suggest ACTIVITY MINUTES")
     card = {"for_date": target_date, "state": state, "tone": tone,
             "headline": headline,
             "sub": sub_text,
@@ -2443,8 +2453,8 @@ REFRESH_NEXT_STEP = (
     "Rewrite today's advice for the rest of the day per SKILL.md: subtract what today_activities shows is done "
     "and say what is left for today; steps alone never cancel training. Keep the morning's recovery assessment "
     "and any hold or rest decision. When the advice changes, publish it with "
-    "morning --refresh --post --coach-detail TEXT (add --state, --recovery-score, --suggest, --sub, --headline "
-    "or --coach-plan only when they change); it replaces the long-press text without popping up on the watch. "
+    "morning --refresh --post --coach-detail TEXT plus --sub TEXT or --suggest ACTIVITY MINUTES for what is left "
+    "today (add --state, --recovery-score, --headline or --coach-plan only when they change); it replaces the long-press text without popping up on the watch. "
     "When nothing changes, end without posting. Scheduled and webhook runs stay silent."
 )
 ACTIVITY_REFRESH_NEXT_STEP = (
@@ -2575,7 +2585,8 @@ def run_post(args, tz, now, garmin_factory=None, bridge_factory=None):
                 "Without an accepted session, suggest an option using recorded_days_by_activity "
                 "and available recovery evidence. Omit --coach-plan. "
                 "Use morning --post --coach-detail TEXT for the final card, preserving job options. "
-                "Include --recovery-score N and --suggest ACTIVITY MINUTES only when supported. "
+                "The face needs both lines: --headline TEXT (today's conclusion) or --recovery-score N when "
+                "supported, and --sub TEXT or --suggest ACTIVITY MINUTES. "
                 "Scheduled runs stay silent."
             )
             facts["bridge"] = {"action": "none", "slot": slot}
@@ -3465,7 +3476,7 @@ def _run_refresh_step(args, tz, now, channel, plan_path, garmin_factory, bridge_
         "command": "python3 scripts/brief.py morning --refresh",
         "evidence": facts,
         "submit_hint": ("python3 scripts/brief.py morning --refresh --post --coach-detail <TEXT> "
-                        "[--state push|easy|rest] [--suggest ACTIVITY MINUTES]"),
+                        "(--sub <TEXT> | --suggest ACTIVITY MINUTES) [--headline <TEXT>] [--state push|easy|rest]"),
     }
     return {"step": "morning_refresh", "result": "awaiting_agent"}, task
 
@@ -3533,7 +3544,7 @@ def _run_morning_flow(args, tz, now, *, slot_label, reason, channel, enabled, tr
             "evidence": facts,
             "submit_hint": (
                 "python3 scripts/brief.py morning --post --coach-detail <TEXT> "
-                "[--recovery-score N] [--suggest ACTIVITY MINUTES]"
+                "(--headline <TEXT> | --recovery-score N) (--sub <TEXT> | --suggest ACTIVITY MINUTES)"
             ),
         }
         return {
@@ -3960,8 +3971,21 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
                 over = coach.reader_limit_error(name, text)
                 if over:
                     raise Outcome(EXIT_CONFIG, "error", over)
+            if text is not None and name in ("--headline", "--sub"):
+                over = coach.face_line_error(name, text, limit)
+                if over:
+                    raise Outcome(EXIT_CONFIG, "error", over)
         if args.coach_detail is not None and (not args.post or args.hold or args.preview or args.text):
             raise Outcome(EXIT_CONFIG, "error", "--coach-detail requires a final morning --post")
+        # The agent writes both face lines itself; the script never fills them from the detail.
+        if args.coach_detail is not None and args.sub is None and args.suggest is None:
+            raise Outcome(EXIT_CONFIG, "error",
+                          "morning --post needs the face's second line: --sub TEXT or --suggest ACTIVITY MINUTES")
+        if (args.coach_detail is not None and not args.refresh and args.headline is None
+                and args.recovery_score is None):
+            raise Outcome(EXIT_CONFIG, "error",
+                          "morning --post needs the face headline: --headline TEXT (today's conclusion) "
+                          "or --recovery-score N")
         if args.coach_plan is not None and not args.coach_detail:
             raise Outcome(EXIT_CONFIG, "error", "--coach-plan requires --coach-detail")
     if args.command == "activity" and args.coach_plan is not None:
