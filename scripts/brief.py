@@ -1364,6 +1364,27 @@ def _bridge_json(url, method, *, token=None, opener=urllib.request.urlopen, user
             raise Outcome(EXIT_NETWORK, "error", f"Wrist Bridge returned invalid JSON while {what}") from None
 
 
+def unpair_previous(url, old_token, new_token, *, opener=urllib.request.urlopen, user_agent=None):
+    """Delete the pairing an older token belongs to once a new one replaces it.
+
+    Deleting the watch face first never tells Bridge, so the old pairing would keep its cards
+    until the inactivity sweep. Returns None when there was no different older token.
+    """
+    if not old_token or old_token == new_token:
+        return None
+    try:
+        _bridge_json(url + "/v1/agent/pair", "DELETE", token=old_token, opener=opener,
+                     user_agent=user_agent, what="removing the previous pairing")
+    except Outcome as err:
+        return "already_removed" if err.code == EXIT_CONFIG else "remove_failed"
+    return "removed"
+
+
+def previous_token(args):
+    """The token in use before a new pairing: the token file, else WRIST_BRIDGE_TOKEN."""
+    return _read_private(bridge_token_file(args)) or os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
+
+
 PAIR_CODE_NEXT_STEP = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(Garmin Connect has no settings button for Beta apps) → the watch → My Watch Faces → PacePal → Settings; "
@@ -1424,6 +1445,9 @@ def _pair_stage(args, url, opener, bridge_factory, user_agent):
             else:
                 result["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
             return stage, result
+        previous = unpair_previous(url, previous_token(args), token, opener=opener, user_agent=user_agent)
+        if previous is not None:
+            result["previous_pairing"] = previous
         saved = write_private_text(bridge_token_file(args), token)
         pending.unlink(missing_ok=True)
         setup_card_file(args).unlink(missing_ok=True)
@@ -1651,6 +1675,10 @@ class BridgeClient:
 
     def status(self):
         return self.request("GET", "/v1/agent/status", private_response=True)
+
+    def unpair(self):
+        """Delete this pairing on Bridge with its cards, webhook and readings."""
+        return self.request("DELETE", "/v1/agent/pair", retry=False)
 
     def set_wake(self, url, authorization):
         # The payload contains the receiver credential, and the request header contains the Bridge token.
@@ -2065,6 +2093,8 @@ def parse_args(argv):
     teardown_cmd.add_argument("--all", action="store_true", help="remove all saved services and unregister webhook")
     teardown_cmd.add_argument("--service", action="append", choices=services.NAMES, default=[],
                               help="service to disable (repeat for multiple)")
+    teardown_cmd.add_argument("--keep-pairing", action="store_true",
+                              help="with --all, keep the watch paired and this machine's pairing files")
     teardown_cmd.add_argument("--keep-bridge-wake", action="store_true",
                               help="do not call Bridge to delete the webhook even if no service needs it")
     teardown_cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
@@ -3718,7 +3748,7 @@ def run_teardown(args, bridge_factory=None):
             webhook_action = "remove_skipped"
     elif not plan["webhook_still_needed"] and args.keep_bridge_wake:
         webhook_action = "remove_needed"
-    return {
+    result = {
         "kind": "teardown",
         "status": "ok",
         "removed_services": plan["removed_services"],
@@ -3728,6 +3758,35 @@ def run_teardown(args, bridge_factory=None):
         "host_slots_to_remove": plan["slots_to_remove"],
         "required_triggers": triggers,
     }
+    if args.all and not getattr(args, "keep_pairing", False):
+        result.update(remove_pairing(args, bridge_factory))
+    return result
+
+
+def remove_pairing(args, bridge_factory=None):
+    """Unpair on Bridge and delete this machine's pairing and setup progress; the Garmin key stays."""
+    try:
+        make_bridge(args, bridge_factory).unpair()
+        pairing = "removed"
+    except Outcome as err:
+        if err.code == EXIT_CONFIG:
+            pairing = "no_token"
+        elif err.code == EXIT_REFUSED:
+            pairing = "already_removed"
+        else:
+            # Keep the local token so a later `teardown --all` can retry the unpair.
+            return {"pairing": "remove_failed", "local_files_removed": [],
+                    "pairing_error": err.reason}
+    removed = []
+    for path in (bridge_token_file(args), pending_token_file(args), setup_card_file(args),
+                 state_dir() / onboarding.MARKS_FILE):
+        if path.exists():
+            path.unlink()
+            removed.append(path.name)
+    out = {"pairing": pairing, "local_files_removed": removed}
+    if os.environ.get("WRIST_BRIDGE_TOKEN", "").strip():
+        out["secret_to_remove"] = "WRIST_BRIDGE_TOKEN"
+    return out
 
 
 def run(args, garmin_factory=None, bridge_factory=None, opener=None):
@@ -3772,6 +3831,8 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
         url = bridge_url_only(args)
         token = claim_pairing_code(url, args.code, opener=opener or urllib.request.urlopen,
                                    user_agent=bridge_user_agent(args))
+        previous = unpair_previous(url, previous_token(args), token, opener=opener or urllib.request.urlopen,
+                                   user_agent=bridge_user_agent(args))
         saved_path = write_private_text(bridge_token_file(args), token)
         setup_card_file(args).unlink(missing_ok=True)
         pending_token_file(args).unlink(missing_ok=True)
@@ -3784,6 +3845,8 @@ def run(args, garmin_factory=None, bridge_factory=None, opener=None):
             "token_file": str(saved_path),
             "token_persistence": PAIR_PERSISTENCE_NOTE,
         }
+        if previous is not None:
+            result["previous_pairing"] = previous
         if getattr(args, "host", None):
             write_private_text(DEFAULT_AGENT_HOST_FILE, args.host)
             result["agent_host"] = args.host

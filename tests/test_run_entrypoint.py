@@ -29,6 +29,8 @@ class FakeBridge:
         self.morning_wait = morning_wait
         self.checkins = []
         self.wake_calls = []
+        self.unpair_calls = 0
+        self.unpair_error = None
         self.ver = 1
 
     def __call__(self):
@@ -57,6 +59,12 @@ class FakeBridge:
         self.checkins.append({"slot": slot, "for_date": for_date, "result": result, "reason": reason, **kwargs})
         return {"ok": True}
 
+    def unpair(self):
+        self.unpair_calls += 1
+        if self.unpair_error is not None:
+            raise self.unpair_error
+        return {"unpaired": True}
+
     def set_wake(self, url, auth):
         self.wake_calls.append((url, auth))
         return {"configured": bool(url)}
@@ -76,7 +84,9 @@ class RunEntrypointTest(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
-        env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name}, clear=True)
+        # teardown --all deletes the token file: keep it inside the temporary directory.
+        env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name,
+                                      "WRIST_BRIDGE_TOKEN_FILE": str(self.root / "wrist-bridge-token")}, clear=True)
         env.start()
         self.addCleanup(env.stop)
 
@@ -414,6 +424,61 @@ class RunEntrypointTest(unittest.TestCase):
         full = self._call(["teardown", "--all"], bridge=bridge)
         self.assertEqual((full["required_triggers"], full["host_slots_to_remove"]),
                          ([], ["morning", "evening", "webhook"]))
+
+    def _pairing_files(self):
+        token = self.root / "wrist-bridge-token"
+        files = [token, token.with_name(token.name + ".pending"), token.with_name(token.name + ".setup-card"),
+                 self.root / "onboarding.json"]
+        for f in files:
+            f.write_text("x\n")
+        return files
+
+    def test_teardown_all_unpairs_and_clears_local_pairing_state(self):
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
+        files = self._pairing_files()
+        bridge = FakeBridge()
+        full = self._call(["teardown", "--all", "--token-file", str(files[0])], bridge=bridge)
+        self.assertEqual(full["pairing"], "removed")
+        self.assertEqual(bridge.unpair_calls, 1)
+        self.assertEqual(sorted(full["local_files_removed"]), sorted(f.name for f in files))
+        self.assertFalse(any(f.exists() for f in files))
+        self.assertNotIn("secret_to_remove", full)
+
+    def test_teardown_all_names_the_secret_the_host_must_delete(self):
+        os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_secret"
+        full = self._call(["teardown", "--all"], bridge=FakeBridge())
+        self.assertEqual((full["pairing"], full["secret_to_remove"]), ("removed", "WRIST_BRIDGE_TOKEN"))
+
+    def test_teardown_all_keeps_the_token_when_bridge_cannot_be_reached(self):
+        files = self._pairing_files()
+        bridge = FakeBridge()
+        bridge.unpair_error = brief.Outcome(brief.EXIT_NETWORK, "error", "network error reaching Wrist Bridge")
+        full = self._call(["teardown", "--all", "--token-file", str(files[0])], bridge=bridge)
+        self.assertEqual((full["pairing"], full["local_files_removed"]), ("remove_failed", []))
+        self.assertTrue(all(f.exists() for f in files))
+
+    def test_teardown_all_treats_a_rejected_token_as_already_unpaired(self):
+        files = self._pairing_files()
+        bridge = FakeBridge()
+        bridge.unpair_error = brief.Outcome(brief.EXIT_REFUSED, "error", "Wrist Bridge refused token (HTTP 401)")
+        full = self._call(["teardown", "--all", "--token-file", str(files[0])], bridge=bridge)
+        self.assertEqual(full["pairing"], "already_removed")
+        self.assertFalse(any(f.exists() for f in files))
+
+    def test_teardown_all_keep_pairing_leaves_the_watch_paired(self):
+        files = self._pairing_files()
+        bridge = FakeBridge()
+        full = self._call(["teardown", "--all", "--keep-pairing", "--token-file", str(files[0])], bridge=bridge)
+        self.assertNotIn("pairing", full)
+        self.assertEqual(bridge.unpair_calls, 0)
+        self.assertTrue(all(f.exists() for f in files))
+
+    def test_teardown_of_one_service_keeps_the_pairing(self):
+        self._call(["setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00"])
+        bridge = FakeBridge()
+        partial = self._call(["teardown", "--service", "activity"], bridge=bridge)
+        self.assertNotIn("pairing", partial)
+        self.assertEqual(bridge.unpair_calls, 0)
 
 
 if __name__ == "__main__":
