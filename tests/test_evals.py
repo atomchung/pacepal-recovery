@@ -180,6 +180,13 @@ class JudgeAndReportTests(unittest.TestCase):
         self.assertEqual(good["items"]["J1"]["verdict"], "VERIFIED")
         self.assertEqual(bad["items"]["J1"]["verdict"], "INCONCLUSIVE")
 
+    def test_a_quote_of_text_shown_inside_json_counts_as_found(self):
+        material = judgemod.build_material([("Workspace", {"context.md": {"after": '- 12-09: "胸悶" (no end)\n'}})])
+        with tempfile.TemporaryDirectory() as tmp:
+            res = judgemod.run_judge(FakeJudge('- 12-09: "胸悶" (no end)'), cwd=tmp, env_file=None,
+                                     items=[{"id": "J1", "text": "x"}], material=material, out_prefix=f"{tmp}/j")
+        self.assertEqual(res["items"]["J1"]["verdict"], "VERIFIED")
+
     def test_compare_flags_regressions_and_safety(self):
         def result(root, verdict, safety_status):
             d = pathlib.Path(root) / "m" / "04-x" / "r1"

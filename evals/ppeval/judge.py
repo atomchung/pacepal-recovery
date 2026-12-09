@@ -62,7 +62,9 @@ context, set receipt to MATERIAL_NOT_RECEIVED and every verdict to INCONCLUSIVE.
 
 
 def _norm(text):
-    return re.sub(r"\s+", " ", str(text)).strip()
+    """Collapse whitespace and undo JSON string escapes, so a quote of a value shown inside JSON matches."""
+    text = str(text).replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def build_material(sections):
