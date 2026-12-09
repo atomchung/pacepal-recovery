@@ -25,6 +25,8 @@ SAMPLE_FIXTURE = ROOT / "tests" / "fixture_sample.json"
 spec = importlib.util.spec_from_file_location("brief", ROOT / "scripts" / "brief.py")
 brief = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(brief)
+import cli as brief_cli  # noqa: E402
+import state as brief_state  # noqa: E402
 
 TZ = "Asia/Taipei"
 
@@ -1727,7 +1729,7 @@ class AgentHostAndFailureReportTests(unittest.TestCase):
         self.env.start()
         for name in ("PACEPAL_AGENT_HOST", "WRIST_BRIDGE_TOKEN", "WRIST_BRIDGE_URL"):
             os.environ.pop(name, None)
-        self.host_patch = patch.object(brief, "DEFAULT_AGENT_HOST_FILE", self.host_file)
+        self.host_patch = patch.object(brief_state, "DEFAULT_AGENT_HOST_FILE", self.host_file)
         self.host_patch.start()
 
     def tearDown(self):
@@ -1775,7 +1777,7 @@ class AgentHostAndFailureReportTests(unittest.TestCase):
         os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
         reported = []
         buf = io.StringIO()
-        with patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+        with patch.object(brief_cli, "report_failure", lambda args, kind: reported.append(kind)), \
                 contextlib.redirect_stdout(buf):
             code = brief.main(["check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00"])
         self.assertEqual(code, brief.EXIT_CONFIG)
@@ -1788,8 +1790,8 @@ class AgentHostAndFailureReportTests(unittest.TestCase):
         os.environ.pop("GARMIN_BRIEF_FIXTURE", None)
         os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
         reported = []
-        with patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
-                patch.object(brief, "DEFAULT_KEY_FILE", pathlib.Path(self.tmp.name) / "no-key"), \
+        with patch.object(brief_cli, "report_failure", lambda args, kind: reported.append(kind)), \
+                patch.object(brief_state, "DEFAULT_KEY_FILE", pathlib.Path(self.tmp.name) / "no-key"), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = brief.main(["check", "--tz", TZ])
         self.assertEqual(code, brief.EXIT_CONFIG)

@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 import test_brief as fixtures
 import test_morning_sleep as morning_fixtures
+import cards  # noqa: E402
+import orchestrator  # noqa: E402
 
 brief = fixtures.brief
 coach = brief.coach
@@ -156,7 +158,8 @@ class CardEdgeCaseTest(unittest.TestCase):
         long_detail = long_detail[:41]
         long_sub = "今天建議輕鬆恢復跑三十分鐘並提早休息調整節奏避免過勞"[:coach.FACE_SUB_CHINESE]
         long_headline = "恢復分數偏低建議今天輕鬆活動休息調整"[:coach.FACE_HEADLINE_CHINESE]
-        with patch.object(brief, "bridge_limits", return_value=200):
+        with patch.object(cards, "bridge_limits", return_value=200), \
+                patch.object(orchestrator, "bridge_limits", return_value=200):
             with self.assertRaises(brief.Outcome) as err:
                 brief.run(
                     brief.parse_args([

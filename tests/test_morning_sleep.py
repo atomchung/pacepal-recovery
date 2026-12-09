@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -479,7 +480,7 @@ class MorningWaitTest(unittest.TestCase):
         limits["morning_wait"].update(max_rechecks=2, max_until_ahead_seconds=10 * 3600)
         path = self.state / "limits.json"
         path.write_text(json.dumps(limits))
-        with patch.object(brief, "LIMITS_PATH", path):
+        with patch.object(sys.modules["cards"], "LIMITS_PATH", path):
             bridge = WaitBridge()
             code, out = self.run_brief(bridge, WaitGarmin(), "07:20")
             self.assertEqual((code, out["recheck_local"], out["bridge"]["action"]), (brief.EXIT_LATER, ["07:50", "08:15"], "none"))

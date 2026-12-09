@@ -13,6 +13,10 @@ from zoneinfo import ZoneInfo
 import test_brief as fixtures
 import services
 import test_morning_sleep as morning_fixtures
+import pairing  # noqa: E402
+import cli  # noqa: E402
+import orchestrator  # noqa: E402
+import state as brief_state  # noqa: E402
 
 brief = fixtures.brief
 TZ = fixtures.TZ
@@ -179,7 +183,7 @@ class RunEntrypointTest(unittest.TestCase):
         failure = brief.Outcome(brief.EXIT_CONFIG, "error", "Garmin gave no optimal sleep window")
         garmin = EveningGarmin(sleep_at="06:30", activities=[act])
         garmin.now = "20:00"
-        with patch.object(brief, "_run_bedtime_step", side_effect=failure):
+        with patch.object(orchestrator, "_run_bedtime_step", side_effect=failure):
             res = self._call(["run", "evening", "--now", "2026-01-10T20:00:00+08:00"],
                              garmin=garmin, bridge=FakeBridge())
         self.assertEqual(res["status"], "needs_agent")
@@ -191,7 +195,7 @@ class RunEntrypointTest(unittest.TestCase):
         # With no activity left for the agent, the run exits with the bedtime failure.
         quiet = EveningGarmin(sleep_at="06:30", activities=[])
         quiet.now = "20:00"
-        with patch.object(brief, "_run_bedtime_step", side_effect=failure), \
+        with patch.object(orchestrator, "_run_bedtime_step", side_effect=failure), \
                 self.assertRaises(brief.Outcome) as raised:
             self._call(["run", "evening", "--now", "2026-01-10T20:00:00+08:00"], garmin=quiet, bridge=FakeBridge())
         self.assertEqual(raised.exception.code, brief.EXIT_CONFIG)
@@ -205,8 +209,8 @@ class RunEntrypointTest(unittest.TestCase):
             self._call(["setup", "--channel", channel, "--tz", TZ, "--trigger", "cron", "--wake", "07:00"])
             self.assertEqual(brief.uses_bridge(brief.parse_args(["run", "morning"])), channel == "watch")
             with patch.dict(os.environ, {"WRIST_BRIDGE_TOKEN_FILE": str(self.root / "no-token")}), \
-                    patch.object(brief, "DEFAULT_KEY_FILE", self.root / "no-key"), \
-                    patch.object(brief, "report_failure", lambda args, kind: reported.append(kind)), \
+                    patch.object(brief_state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
+                    patch.object(cli, "report_failure", lambda args, kind: reported.append(kind)), \
                     patch("sys.stdout", io.StringIO()):
                 code = brief.main(["run", "morning", "--now", "2026-01-10T08:00:00+08:00"])
             self.assertEqual(code, brief.EXIT_CONFIG)
@@ -483,7 +487,7 @@ class RunEntrypointTest(unittest.TestCase):
                     raise brief.Outcome(brief.EXIT_REFUSED, "error", "Wrist Bridge refused token (HTTP 401)")
                 return {"unpaired": True}
 
-        with patch.object(brief, "BridgeClient", Client):
+        with patch.object(pairing, "BridgeClient", Client):
             full = brief.remove_pairing(brief.parse_args(["teardown", "--all"]))
         self.assertEqual(sent, ["wb_agt_stale", "wb_agt_current", "wb_agt_claimed"])
         self.assertEqual(full["pairing"], "removed")
