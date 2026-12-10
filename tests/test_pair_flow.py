@@ -356,6 +356,22 @@ class PairFlowTest(support.CliCase):
         self.endpoints.replaced = "muse"
         self.assertIn("also with Meta Muse", self.see_test_card()["next"]["say"])
 
+    def test_pairing_done_names_the_replaced_assistant_once(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.endpoints.replaced = "grok"
+        self.assertIn("Grok Bot", self.see_test_card()["next"]["say"])
+        self.assertNotIn("Grok Bot", self.pair("--wait", "0")["next"]["say"])
+
+    def test_a_host_keeping_the_token_in_secrets_names_the_replaced_assistant(self):
+        os.environ.update(PACEPAL_AGENT_HOST="muse", WRIST_BRIDGE_TOKEN=TOKEN)
+        self.endpoints.replaced = "grok"
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0")
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        self.assertIn("paired with Grok Bot before", out["next"]["say"])
+
     def test_pairing_again_on_the_same_machine_names_no_one(self):
         os.environ["PACEPAL_AGENT_HOST"] = "muse"
         self.token_file.write_text("wb_agt_old_live\n")

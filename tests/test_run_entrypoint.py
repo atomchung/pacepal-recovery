@@ -73,17 +73,24 @@ class TeardownBridge(support.FakeBridge):
 
 
 class ReplacedBridge(support.FakeBridge):
-    """A Bridge whose watch another assistant took over: every call is refused with the notice."""
+    """A Bridge whose watch another assistant took over: every call is refused with the notice until
+    this assistant unpairs its token, which records that the user was told."""
 
-    def __init__(self, first_notice):
+    def __init__(self):
         super().__init__()
-        self.notice = {"replaced_by": "muse", "replaced_at": 1796083500, "first_notice": first_notice}
+        self.notice = {"replaced_by": "muse", "replaced_at": 1796083500, "notified": False}
+        self.calls = 0
 
     def refuse(self, *args, **kwargs):
+        self.calls += 1
         raise errors.BriefError(errors.AUTH, "Wrist Bridge refused the credentials (HTTP 401)",
-                                details={"replaced": self.notice})
+                                details={"replaced": dict(self.notice)})
 
     status = put_card = checkin = clear_card = refuse
+
+    def unpair(self):
+        self.notice["notified"] = True
+        return {"unpaired": True}
 
 
 class RunEntrypointTest(support.CliCase):
@@ -368,23 +375,36 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(steps["bedtime"]["result"], "published")
         self.assertIsNotNone(self.sent("bedtime"))
 
+    def replaced_run(self, slot, services, now, bridge):
+        return self.call("run", slot, *support.JOB, "--channel", "watch", "--trigger", "cron", "--tz", TZ,
+                         "--services", *services, "--now", now, bridge=bridge)
+
     def test_a_job_whose_watch_another_assistant_took_over_tells_the_user_once(self):
+        bridge = ReplacedBridge()
         reported = []
         with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
-            code, first = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
-                                    "--tz", TZ, "--services", "morning", "--now", "2026-01-10T08:00:00+08:00",
-                                    bridge=ReplacedBridge(first_notice=True))
-            self.assertEqual(code, 0, first)
-            task = self.task(first, "pairing_replaced")
+            # Reads before the run (a chat command, a lost answer) leave the notice for the run.
+            for _ in range(2):
+                code, first = self.replaced_run("morning", ["morning"], "2026-01-10T08:00:00+08:00", bridge)
+                self.assertEqual(code, 0, first)
+                task = self.task(first, "pairing_replaced")
             self.assertEqual((task["guide"], task["evidence"]["assistant"], task["evidence"]["replaced_on"]),
                              ("references/chat.md", "Meta Muse", "2026-12-01"))
-            self.assertEqual(self.submit(task, {"decision": "delivered"})[0], 0)
-            code, later = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
-                                    "--tz", TZ, "--services", "morning", "--now", "2026-01-11T08:00:00+08:00",
-                                    bridge=ReplacedBridge(first_notice=False))
+            self.assertEqual(self.submit(task, {"decision": "delivered"}, bridge=bridge)[0], 0)
+            self.assertIs(bridge.notice["notified"], True)
+            code, later = self.replaced_run("morning", ["morning"], "2026-01-11T08:00:00+08:00", bridge)
         self.assertEqual((code, later["status"], later["tasks"], later["actions_taken"][0]["result"]),
                          (0, "done", [], "pairing_replaced"), later)
         self.assertEqual(reported, [])
+
+    def test_the_evening_job_tells_the_user_when_another_assistant_has_the_watch(self):
+        for services in (["bedtime", "activity"], ["bedtime"]):
+            with self.subTest(services=services):
+                bridge = ReplacedBridge()
+                code, out = self.replaced_run("evening", services, "2026-01-10T20:00:00+08:00", bridge)
+                self.assertEqual(code, 0, out)
+                self.task(out, "pairing_replaced")
+                self.assertEqual(bridge.calls, 1, "the run stops at the first refusal")
 
     def test_bridge_names_the_new_assistant_on_a_replaced_token(self):
         body = json.dumps({"error": "pairing_replaced", "message": "x", "replaced_by": "muse",

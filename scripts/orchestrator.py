@@ -500,6 +500,8 @@ def evening_flow(ctx):
         try:
             steps.append(bedtime_watch(ctx) if watch else bedtime_chat(ctx))
         except errors.BriefError as err:
+            if err.details.get("replaced") is not None:
+                raise  # another assistant has the watch: `run` turns this into the user's notice
             failure = err
             steps.append(Step([action("bedtime", "error", kind=err.kind, reason=err.message)]))
     if "activity" in ctx.options.services:
@@ -569,13 +571,14 @@ def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
 
 
 def pairing_replaced(slot, notice, *, tz_name=None, now=None):
-    """A job whose watch another assistant took over: a chat task on Wrist Bridge's first notice, then quiet.
+    """A job whose watch another assistant took over: a chat task until the user was told, then quiet.
 
-    Wrist Bridge marks the first answer for the old token, so the user hears it once on any host,
-    including one whose runs start on a fresh machine. notice: http_client.replaced_notice."""
-    if not notice.get("first_notice"):
-        step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant, and the "
-                                          "user was told; this job no longer reaches it"))
+    Submitting the task unpairs the old token, which Wrist Bridge records as `notified`, so the user
+    hears it once on any host, including one whose runs start on a fresh machine.
+    notice: http_client.replaced_notice."""
+    if notice.get("notified"):
+        step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant and this "
+                                          "assistant already told the user; this job no longer reaches it"))
         return run_result(f"run {slot}", [step])
     try:
         tz = ev.timezone(tz_name) if tz_name or os.environ.get("GARMIN_BRIEF_TZ") else None

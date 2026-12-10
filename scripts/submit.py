@@ -20,6 +20,7 @@ import orchestrator as orch
 import state
 from cards import (MORNING_STATES, SUGGEST_MINUTES, build_morning_card, check_sync_size, default_morning_headline,
                    fit_plan_to_watch, morning_recovery_data, resolve_morning_card_style, suggestion_sub)
+from bridge_client import make_bridge
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
 from protocol import TASK_KINDS, Step, action, run_result
@@ -240,7 +241,12 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     decision, data = parse_input(raw, task["kind"])
     kind = task["kind"]
     if kind == orch.REPLACED:
-        # Wrist Bridge already counted its first notice; nothing else to record.
+        # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet.
+        try:
+            make_bridge(factory=bridge_factory).unpair()
+        except errors.BriefError as err:
+            if err.kind != errors.AUTH:  # AUTH: the notice was already swept
+                raise
         primary = Step([action("setup", decision)])
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id)

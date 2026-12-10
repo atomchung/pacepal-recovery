@@ -260,7 +260,7 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if overdue_since is not None:
         say += SYNC_OVERDUE.format(since=overdue_since)
     if stage == "test_card_seen":
-        say += replaced_note()
+        say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":
         step = nxt(say, PAIR_COMMAND)
     elif stage == "watch_synced":
@@ -302,14 +302,19 @@ def first_cards(options, now, garmin_factory, bridge_factory, command="pair --wa
         return err.payload()
 
 
-def replaced_note():
-    """The sentence about the assistant this pairing took the watch from, or "" when there was none."""
-    try:
-        replaced = onboarding.load_marks(state.state_dir()).get("replaced_assistant")
-    except OSError:
-        return ""
+def replaced_note(replaced=None):
+    """The sentence about the assistant this pairing took the watch from, said once, or "" when there was none.
+
+    replaced: the kind Bridge reported in this call (a host that keeps the token in Secrets), else the
+    one saved when this machine moved the token over."""
     if not replaced:
-        return ""
+        try:
+            replaced = onboarding.load_marks(state.state_dir()).get("replaced_assistant")
+        except OSError:
+            return ""
+        if not replaced:
+            return ""
+        state.mark_onboarding(reset=("replaced_assistant",))
     template = REPLACED_SAME if replaced == agent_host() else REPLACED_ANOTHER
     return template.format(assistant=assistant_name(replaced))
 

@@ -74,7 +74,7 @@ def error_detail(raw):
     return message, field
 
 
-REPLACED_FIELDS = ("replaced_by", "replaced_at", "first_notice")
+REPLACED_FIELDS = ("replaced_by", "replaced_at", "notified")
 
 
 def replaced_notice(raw):
