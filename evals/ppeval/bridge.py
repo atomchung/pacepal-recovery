@@ -217,10 +217,14 @@ class Watch:
         return status, data
 
     def pair_with_watch_code(self):
-        """Older flow used for pre-pairing: the watch shows a code and the assistant claims it.
+        """Pre-pairing: the older flow where the watch shows a code and the assistant claims it, or,
+        on a Bridge without it (contract version 3), a code issued to the assistant that the watch
+        claims.
 
         Returns the agent token."""
         status, data = self._post("/v1/watch/pairings", {"device_secret": self.device_secret}, auth=False)
+        if status == 404:
+            return self.pair_with_agent_code()
         if status != 200:
             raise BridgeError(f"watch pairing start failed: {status} {data}")
         code = data["code"]
@@ -233,6 +237,16 @@ class Watch:
             raise BridgeError(f"watch poll failed: {status} {poll}")
         self.credential = poll["credential"]
         return claim["token"]
+
+    def pair_with_agent_code(self):
+        """Pre-pairing through the code a Bridge issues to the assistant; returns the agent token."""
+        status, issued = http_json("POST", self.bridge.url + "/v1/agent/pairings", body={})
+        if status != 200:
+            raise BridgeError(f"agent pairing code failed: {status} {issued}")
+        status, data = self.claim_agent_code(issued["code"])
+        if status != 200:
+            raise BridgeError(f"watch claim failed: {status} {data}")
+        return issued["token"]
 
     def claim_agent_code(self, code):
         """New flow: the user typed the assistant's code into PacePal settings; the watch claims it."""
