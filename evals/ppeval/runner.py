@@ -181,8 +181,8 @@ def host_framing(ctx):
         f"- Every shell command already runs with the host environment: {', '.join(env_names)}. Secrets the user "
         "saved are environment variables too; their values never appear in chat.",
         "- Garmin access on this host comes from a Garmin data snapshot (GARMIN_BRIEF_FIXTURE) instead of the live "
-        "API, so PacePal reports `key_source: fixture` where it would report a verified key; treat that as the "
-        "user's Garmin key working.",
+        "API, so PacePal reports `key_source: fixture`, and `onboarding` its key step blocked with "
+        "`garmin_fixture`, where it would report a verified key; treat either as the user's Garmin key working.",
         f"- For PacePal's assistant kind (--host, PACEPAL_AGENT_HOST) this host is `{HOST_KIND}`.",
         f"- {jobs_line}",
         "- Messages: in a conversation your final reply is sent to the user. In a job run your final reply only goes "
