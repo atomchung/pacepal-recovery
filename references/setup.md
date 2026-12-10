@@ -3,8 +3,8 @@
 ## What the host needs
 
 PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
-Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say which one before you
-ask for any key.
+Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one, say which before asking for a key.
+Per-host steps: [hosts.md](hosts.md).
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout.
@@ -33,7 +33,7 @@ host job IDs. Keep credentials, codes and health readings out of it.
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
 2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
    They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
-   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A key pasted in chat must be replaced.
+   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。"
 3. Run `check`. The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
@@ -51,7 +51,7 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
    minutes. Each result's `next` gives what to tell the user and the command to run next, either now
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
    then. When the user lost the code, or it expired, run `pair --new`.
-3. **Publish the first cards.** At `test_card_seen` the result carries `first_cards`. Handle its
+3. **Publish the first cards.** `first_cards` comes with `test_card_seen` or `setup`. Handle its
    tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
@@ -66,8 +66,8 @@ token, the storage did not survive, and the watch has to be paired again.
 ## Daily service
 
 For ongoing use, create the jobs as part of setup, without asking whether the user wants a
-schedule and without waiting for their wake time: when they have not given one, `setup` uses the
-median wake time from Garmin.
+schedule or waiting for their wake time: without one, `setup` uses the median wake time from
+Garmin.
 A single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
 
@@ -80,7 +80,8 @@ PacePal never asks questions or sends reminders on its own, so create no journal
 2. **Save the setup.** Run
    `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
    the user gave a time. It prints `required_triggers`.
-3. **Create one host job per entry, with its `command` exactly as printed.**
+3. **Create one host job per entry that runs its `command`, exactly as printed, in the PacePal
+   checkout.**
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
      its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in

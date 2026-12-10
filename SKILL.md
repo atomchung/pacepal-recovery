@@ -58,6 +58,7 @@ work needs them:
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
 - [references/journal.md](references/journal.md): the private daily questions.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [references/hosts.md](references/hosts.md): steps that differ by host, such as the Garmin key on Meta Muse.
 
 ## Replying in chat
 
@@ -93,8 +94,10 @@ symptom's details out of watch text. While the hold lasts, workouts are recorded
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when the user asks.
-- **Leave out what Garmin did not measure.** Skip a null value without remarking on its absence;
-  a null SpO2 is not "0%". Do not guess why a night has no data.
+- **Name missing readings in chat.** When last night's sleep, HRV or resting HR is missing, a
+  chat reply names each one as missing, with no value; a card leaves them out. Skip a metric the
+  watch does not record, such as a null SpO2, which is not "0%". Do not guess why a night has no
+  data.
   - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest
     syncing Garmin Connect.
   - When the watch was not worn, that night has no data, and syncing will not bring it back.
