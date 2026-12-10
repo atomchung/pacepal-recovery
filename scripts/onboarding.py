@@ -17,6 +17,9 @@ import pathlib
 
 
 MARKS_FILE = "onboarding.json"
+# Connect IQ runs a watch face's background service at most once every 5 minutes, and the watch
+# reaches Wrist Bridge only from it: each step that waits on the watch takes up to one interval.
+WATCH_SYNC_MINUTES = 5
 STORE_URL = "https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b"
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
@@ -197,7 +200,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
     if stage == "code_issued":
         mark_done(1)
         steps[1].update(state="current", expires_in_min=pairing.get("expires_in_min"))
-        steps[2]["state"] = "waiting"
+        steps[2].update(state="waiting", wait_min=WATCH_SYNC_MINUTES)
         return _stage("pair", "todo", steps), False
     if stage in ("expired", "unknown_code"):
         steps[0].update(state="blocked", problem="code_expired")
@@ -205,7 +208,8 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
     if stage == "watch_claimed":
         # The watch has the credential; `pair --wait` moves the token over and sends SETUP OK.
         mark_done(3)
-        steps[3].update(state="waiting", command="python3 scripts/brief.py pair --wait", by="assistant")
+        steps[3].update(state="waiting", command="python3 scripts/brief.py pair --wait", by="assistant",
+                        wait_min=WATCH_SYNC_MINUTES)
         return _stage("pair", "todo", steps), True
     if stage == "unreachable" or problem == "unreachable":
         steps[0].update(state="unknown", problem="bridge_unreachable")
@@ -227,7 +231,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
     if watch_linked(status) or setup_seen or real_seen:
         steps[3]["state"] = "done"
     else:
-        steps[3]["state"] = "waiting"
+        steps[3].update(state="waiting", wait_min=WATCH_SYNC_MINUTES)
         return _stage("pair", "todo", steps), True
     if setup_seen or real_seen:
         steps[4]["state"] = "done"

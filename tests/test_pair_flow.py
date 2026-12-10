@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -12,6 +13,7 @@ import cli
 import errors
 import pairing
 import protocol
+import state
 
 TOKEN = "wb_agt_fixture_pending"
 URL = "https://bridge.test"
@@ -57,11 +59,12 @@ class AgentBridge(support.FakeBridge):
         super().__init__(lang="zht", last_sync_at=None)
         self.endpoints = endpoints
         self.views = 0
+        self.synced_at = 1796083800
         self.clock = support.epoch(NOW)
 
     def status(self):
         out = super().status()
-        out["last_sync_at"] = 1796083800 if self.endpoints.stage == "watch_synced" else None
+        out["last_sync_at"] = self.synced_at if self.endpoints.stage == "watch_synced" else None
         if out["cards"]["day"] is not None:
             out["cards"]["day"] = dict(out["cards"]["day"], views=self.views)
         return out
@@ -156,6 +159,37 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"]), ("test_card_seen", True))
         self.assertIn("first_cards", out)
+
+    def test_wait_says_how_long_each_watch_step_takes(self):
+        self.pair()
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["wait_min"], 5)
+        self.assertIn("within about 5 minutes", out["next"]["say"])
+
+        self.endpoints.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["wait_min"], 5)
+        self.assertIn("Updating", out["next"]["say"])
+        self.assertNotIn("Garmin Connect app", out["next"]["say"])
+
+        # Ten minutes after the claim without a sync, waiting longer will not help.
+        state.mark_onboarding(reset=("paired_at",), paired_at=int(time.time()) - 11 * 60)
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "watch_claimed")
+        self.assertIn("11 minutes", out["next"]["say"])
+        self.assertIn("Garmin Connect app", out["next"]["say"])
+
+        # The SETUP OK card was written after the last sync: it comes with the next one.
+        self.endpoints.stage = "watch_synced"
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["setup_card_on_watch"], out["wait_min"]), (False, 30))
+        self.assertIn("within about 30 minutes", out["next"]["say"])
+
+        # A sync after the card was written carried it to the watch.
+        self.agent.synced_at = support.epoch(NOW) + 60
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["setup_card_on_watch"], out["wait_min"]), (True, 0))
+        self.assertIn("already on the watch", out["next"]["say"])
 
     def test_seen_test_card_prepares_todays_first_cards(self):
         # 09:00: a workout that ended 30 minutes ago gets a card; one that ended 3.5 hours ago is only recorded.

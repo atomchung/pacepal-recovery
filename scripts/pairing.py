@@ -36,23 +36,64 @@ SHOW_CODE = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(Garmin Connect has no settings button for Beta apps) → the watch → My Watch Faces → PacePal → Settings; "
     "turn on Agent Mode, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
-    "current watch face. The code works once and expires in {minutes} minutes."
+    "current watch face. The code works once and expires in {minutes} minutes. After Save the watch connects "
+    "within about 5 minutes and the face shows Updating until then."
 )
 CODE_PENDING = (
     "A code from an earlier `pair` is still waiting for the watch; it was not replaced, because the user may "
     "already have typed it in. Run `pair --new` only if the user never saved that code or no longer has it."
 )
+WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
+# After this long without the first sync, waiting longer will not help: the user checks the phone link.
+SYNC_OVERDUE_MINUTES = 10
 STAGE_SAY = {
-    "code_issued": "The watch has not claimed the code yet. Check the user saved the code in PacePal settings and "
-                   "that PacePal is the current face; the watch connects within about 5 minutes.",
+    "code_issued": "The watch has not claimed the code yet. After the user taps Save it connects within about "
+                   "{wait} minutes. Check the user saved the code in PacePal settings and that PacePal is the "
+                   "current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch accepted the code. Pairing is not done until the watch syncs: ask the user to "
-                     "keep the phone near the watch.",
+    "watch_claimed": "The watch accepted the code. Its first sync comes in about {wait} minutes: a watch face "
+                     "may sync only once every 5 minutes, so pressing the face does not speed it up. Until then "
+                     "the face shows Updating, and PacePal settings on the phone show Paired only after that "
+                     "sync. Ask the user to keep the phone near the watch.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears. Send no "
                     "health data before they confirm.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
+SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
+SETUP_CARD_NEXT_SYNC = " If it is not there yet, it comes with the next sync, within about {wait} minutes."
+SYNC_OVERDUE = (
+    " The watch has not synced in the {since} minutes since it claimed the code. It reaches the internet "
+    "through the phone: ask the user to open the Garmin Connect app with Bluetooth on, keep PacePal as the "
+    "current face and update PacePal in Connect IQ if an update is offered."
+)
+
+
+def minutes_since_claim():
+    """Whole minutes since this copy saw the watch claim its code, or None when unknown."""
+    try:
+        paired_at = onboarding.load_marks(state.state_dir()).get("paired_at")
+    except OSError:
+        return None
+    return int(max(0, time.time() - paired_at) // 60) if type(paired_at) is int else None
+
+
+def expected_wait(stage, details, now):
+    """(minutes the watch still needs, minutes since the claim when the first sync is overdue, else None)."""
+    if stage == "code_issued":
+        return WATCH_SYNC_MINUTES, None
+    if stage == "watch_synced":
+        if details.get("setup_card_on_watch"):
+            return 0, None
+        return expected_watch_sync_within_min(now, details.get("last_sync_at")), None
+    if stage != "watch_claimed":
+        return None, None
+    since = minutes_since_claim()
+    if since is None:
+        return WATCH_SYNC_MINUTES, None
+    if since >= SYNC_OVERDUE_MINUTES:
+        return WATCH_SYNC_MINUTES, since
+    return max(1, WATCH_SYNC_MINUTES - since), None
 
 
 def nxt(say, command=None, *, when="now"):
@@ -151,6 +192,9 @@ def _stage(conn, now, lang, bridge_factory):
         return stage, details
     day = status["cards"].get("day") or {}
     details["test_card_ver"] = int(ver)
+    synced = status.get("last_sync_at")
+    details["setup_card_on_watch"] = (day.get("ver") == int(ver) and type(synced) is int
+                                      and type(day.get("show_at")) is int and synced >= day["show_at"])
     if day.get("ver") == int(ver) and type(day.get("views")) is int and day["views"] > 0:
         stage = "test_card_seen"
     details["test_card_headline"] = setup_card_headline(card_lang(lang, status))
@@ -200,7 +244,13 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if stage != "code_issued":
         details.pop("expires_in_min", None)
     headline = details.get("test_card_headline") or setup_card_headline(lang or "en")
-    say = STAGE_SAY[stage].format(headline=headline)
+    wait_min, overdue_since = expected_wait(stage, details, when)
+    say = STAGE_SAY[stage].format(headline=headline, wait=wait_min)
+    if stage == "watch_synced":
+        say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
+                                                                                      wait=wait_min)
+    if overdue_since is not None:
+        say += SYNC_OVERDUE.format(since=overdue_since)
     if stage == "expired":
         step = nxt(say, PAIR_COMMAND)
     elif stage == "watch_synced":
@@ -214,6 +264,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         step.update(command=WAIT_COMMAND, run="now")
     result = {"kind": "pair", "status": stage, "stage": stage, "bridge_url": conn["url"], **details,
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}
+    if wait_min is not None:
+        result["wait_min"] = wait_min
     if stage == "test_card_seen":
         result["first_cards"] = first_cards(conn, tz_name, plan, lang, key_file, now, garmin_factory,
                                             bridge_factory)

@@ -181,6 +181,7 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
         self.assertEqual([(w["stage"], w["key"]) for w in result["while_waiting"]],
                          [("first_advice", "chat_summary"), ("daily", "schedule")])
+        self.assertEqual(self.steps(result)["watch_claims"]["wait_min"], 5)
 
     def test_nothing_runs_ahead_when_nothing_waits_on_the_watch(self):
         result = self.progress("--channel", "watch", garmin=False)

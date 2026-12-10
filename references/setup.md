@@ -21,7 +21,7 @@ Show the user where they are and what happens next, in their own words and langu
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request.
-- `next_by: watch`: say when to look. Meanwhile, do the steps listed in `while_waiting`.
+- `next_by: watch`: say when to look, from `wait_min`. Meanwhile, do the steps in `while_waiting`.
 
 Mark a stage done only when `onboarding` says `done`. Neither your memory nor the user's word counts
 as proof. When the user says the face is installed, run `onboarding --user-reports face_installed`.
@@ -34,7 +34,7 @@ host job IDs. Keep credentials, codes and health readings out of it.
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
 2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
    They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
-   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A pasted key is exposed and has to be replaced.
+   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A key pasted in chat must be replaced.
 3. Run `check`. The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
