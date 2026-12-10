@@ -31,10 +31,13 @@ class UpdateTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def publish(self, text):
+        self.publish_to("main", text)
+
+    def publish_to(self, branch, text):
         (self.publisher / "SKILL.md").write_text(text)
         git(self.publisher, "add", "SKILL.md")
         git(self.publisher, "commit", "-qm", text)
-        git(self.publisher, "push", "-q", "origin", "HEAD:main")
+        git(self.publisher, "push", "-q", "origin", f"HEAD:{branch}")
 
     def test_fast_forwards_to_the_published_main(self):
         self.assertFalse(update.run()["updated"])
@@ -42,6 +45,15 @@ class UpdateTest(unittest.TestCase):
         result = update.run()
         self.assertTrue(result["updated"])
         self.assertEqual((self.checkout / "SKILL.md").read_text(), "v2")
+
+    def test_a_test_install_follows_its_own_branch(self):
+        git(self.publisher, "switch", "-qc", "pr")
+        self.publish_to("pr", "pr v1")
+        git(self.checkout, "fetch", "-q", "origin")
+        git(self.checkout, "switch", "-q", "pr")
+        self.publish_to("pr", "pr v2")
+        result = update.run()
+        self.assertEqual((result["branch"], (self.checkout / "SKILL.md").read_text()), ("pr", "pr v2"))
 
     def test_refuses_local_edits_to_tracked_files(self):
         (self.checkout / "SKILL.md").write_text("edited")

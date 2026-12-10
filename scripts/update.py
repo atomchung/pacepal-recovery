@@ -1,6 +1,7 @@
-"""`brief.py update`: bring this checkout to the published main before a host job runs.
+"""`brief.py update`: bring this checkout to its published branch before a host job runs.
 
-Host jobs run `brief.py update && brief.py run ...`, so every run uses the published assistant.
+Host jobs run `brief.py update && brief.py run ...`, so every run uses the published assistant. A
+checkout follows the branch it is on: `main` for users, a pull request's branch for a test install.
 The update refuses to run over local edits to tracked files or local commits: a job must not run
 code that differs from what was published.
 """
@@ -29,11 +30,14 @@ def _git(*args):
 
 
 def run():
-    """Fast-forward the checkout to origin/main; return what changed."""
+    """Fast-forward the checkout to its branch on origin (main when detached); return what changed."""
     before = _git("rev-parse", "HEAD")
     if before.returncode != 0:
         raise errors.BriefError(errors.CONFIG, f"{REPO} is not a git checkout of the assistant")
-    fetch = _git("fetch", "--quiet", REMOTE, BRANCH)
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if branch in ("", "HEAD"):
+        branch = BRANCH
+    fetch = _git("fetch", "--quiet", REMOTE, branch)
     if fetch.returncode != 0:
         raise errors.BriefError(errors.TRANSIENT, f"git fetch failed: {fetch.stderr.strip()[:200]}")
     dirty = _git("status", "--porcelain", "--untracked-files=no").stdout.strip()
@@ -44,6 +48,6 @@ def run():
     head = _git("rev-parse", "HEAD").stdout.strip()
     fetched = _git("rev-parse", "FETCH_HEAD").stdout.strip()
     if merge.returncode != 0 or head != fetched:
-        raise errors.BriefError(errors.CONFIG, "the checkout has local commits that are not on origin/main; "
-                                f"reset it with `git reset --hard {REMOTE}/{BRANCH}` and run again")
-    return {"kind": "update", "status": "ok", "head": head, "updated": head != before.stdout.strip()}
+        raise errors.BriefError(errors.CONFIG, f"the checkout has local commits that are not on {REMOTE}/{branch}; "
+                                f"reset it with `git reset --hard {REMOTE}/{branch}` and run again")
+    return {"kind": "update", "status": "ok", "head": head, "branch": branch, "updated": head != before.stdout.strip()}
