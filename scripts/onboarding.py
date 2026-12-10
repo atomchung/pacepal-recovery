@@ -204,7 +204,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
     """Pairing from the code the assistant gets to the SETUP OK card on the watch."""
     status, problem = bridge
     steps = [
-        _step("get_code", "assistant", "todo", command="python3 scripts/brief.py pair --host <kind>"),
+        _step("get_code", "assistant", "todo", command="python3 scripts/brief.py pair --host <kind> [--source site|watch]"),
         _step("enter_code", "user", "todo"),
         _step("watch_claims", "watch", "todo"),
         _step("watch_syncs", "watch", "todo"),
