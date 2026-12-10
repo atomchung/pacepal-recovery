@@ -15,6 +15,10 @@ import errors
 import state
 
 SCHEMA_VERSION = 1
+# The shape of the host job commands that `setup` prints (run_command). A `run` whose command
+# carries another version, or lacks one of JOB_FLAGS, only asks the user to set the jobs up again.
+JOBS_VERSION = 1
+JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
 TRIGGER_TIERS = ("webhook", "timer", "cron", "none")
@@ -150,7 +154,8 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
     """The shell command of a host job: update the checkout, then `brief.py run`. It carries every
     choice, so a job never depends on files kept between runs; `run webhook` reads Bridge's event
     JSON on stdin, which `update` leaves unread."""
-    parts = ["python3 scripts/brief.py update && python3 scripts/brief.py run", slot, "--channel", channel]
+    parts = ["python3 scripts/brief.py update && python3 scripts/brief.py run", slot,
+             "--jobs-version", str(JOBS_VERSION), "--channel", channel]
     if trigger_tier:
         parts += ["--trigger", trigger_tier]
     if enabled_services:
@@ -168,6 +173,16 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
     if host:
         parts += ["--host", host]
     return " ".join(parts)
+
+
+def job_mismatch(args):
+    """How a `run` command differs from what this version's `setup` prints, or None when it does not.
+
+    args: the parsed `run` arguments, where a flag the command lacks is None."""
+    missing = [f"--{flag.replace('_', '-')}" for flag in JOB_FLAGS if getattr(args, flag, None) is None]
+    if args.jobs_version == JOBS_VERSION and not missing:
+        return None
+    return {"jobs_version": args.jobs_version, "current_jobs_version": JOBS_VERSION, "missing_flags": missing}
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,

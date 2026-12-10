@@ -25,7 +25,8 @@
         "activity_card",
         "morning_chat",
         "activity_chat",
-        "bedtime_chat"
+        "bedtime_chat",
+        "setup_outdated"
       ]
     },
     "for_date": {
@@ -35,7 +36,8 @@
     "guide": {
       "enum": [
         "references/cards.md",
-        "references/chat.md"
+        "references/chat.md",
+        "references/setup.md"
       ]
     },
     "submit": {
@@ -136,6 +138,29 @@
         "properties": {
           "guide": {
             "const": "references/chat.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "setup_outdated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/setup.md"
           },
           "input": {
             "properties": {

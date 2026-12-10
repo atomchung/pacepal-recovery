@@ -1,8 +1,5 @@
 # Setup, services and status
 
-Read this for a new user, a change to their services, a request to stop, or a question about what
-is running.
-
 ## What the host needs
 
 PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
@@ -116,6 +113,18 @@ send each morning.
 - **Switch to chat only but keep the watch paired:** run `teardown --all --keep-pairing`.
 - **Stop PacePal:** run `teardown --all`, then delete every PacePal host job, and the token in
   Secrets if one is there.
+
+## Set up again after an update
+
+A `setup_outdated` task comes from a job an older PacePal made. Tell the user once, in their
+language, that PacePal was updated and its scheduled jobs have to be set up again, that until then
+no card reaches their watch (on the chat path: no scheduled message), and ask whether to do it now.
+When they agree:
+
+1. List the host's jobs. Delete every PacePal job: each one whose command runs `scripts/brief.py`.
+2. Run `setup` with the choices you know from the task's `job_choices` and the setup note; ask only
+   for what is unknown.
+3. Create the jobs exactly as printed, then check them with `services status --jobs FILE`.
 
 ## Status
 

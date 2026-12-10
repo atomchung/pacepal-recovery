@@ -22,12 +22,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import cli  # noqa: E402
 import garmin_client  # noqa: E402
 import protocol  # noqa: E402
+import services  # noqa: E402
 
 protocol.CHECK_SCHEMAS = True  # every run_result and task the tests produce is checked against schemas/
 
 LIMITS_PATH = ROOT / "bridge" / "contracts" / "limits.json"
 SAMPLE_FIXTURE = ROOT / "tests" / "fixture_sample.json"
 TZ = "Asia/Taipei"
+# The jobs version every command `setup` prints carries; a `run` without it gets the update notice.
+JOB = ("--jobs-version", str(services.JOBS_VERSION))
 DAY = "2026-01-10"
 ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
              "GARMIN_BRIEF_LANG", "GARMIN_BRIEF_JOURNAL", "WRIST_BRIDGE_URL", "WRIST_BRIDGE_TOKEN",

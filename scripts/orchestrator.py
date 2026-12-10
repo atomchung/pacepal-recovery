@@ -10,6 +10,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import hmac
+import os
 
 import coach
 import errors
@@ -25,6 +26,7 @@ from protocol import Step, action, new_task, run_result
 
 ACTIVITY_CARD_HOURS = 3
 NIGHT_ACTION_MINUTES = 30
+OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -509,6 +511,27 @@ def after_activity_card(ctx, published):
     if slot_card(ctx.bridge.status(), "morning", ctx.today) is None:
         return [nxt]
     return [nxt, refresh(ctx)]
+
+
+def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
+    """A host job whose command an older setup made: ask the user to set the jobs up again, once a day.
+
+    Nothing else runs: no card flow, no Garmin read, no Wrist Bridge call. The local date follows
+    the job's --tz (or GARMIN_BRIEF_TZ), else the host clock. Once the notice was delivered on that
+    date, the run ends quietly. mismatch: services.job_mismatch; choices: the job's flags for setup."""
+    try:
+        tz = ev.timezone(tz_name) if tz_name or os.environ.get("GARMIN_BRIEF_TZ") else None
+    except errors.BriefError:
+        tz = None
+    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    if state.chat_delivered(today, OUTDATED):
+        step = Step.stopped("setup", done("already_sent", f"this job's command is from an older PacePal; the user "
+                                          f"was asked on {today} to set the jobs up again"))
+    else:
+        evidence = {"kind": OUTDATED, "date": today, "job": slot, **mismatch, "job_choices": choices}
+        task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
+        step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
+    return run_result(f"run {slot}", [step])
 
 
 def run_job(ctx, slot, event=None, host_jobs=None):

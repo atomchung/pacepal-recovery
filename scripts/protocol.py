@@ -30,6 +30,7 @@ TASK_KINDS = {
     "morning_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "activity_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "bedtime_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
+    "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
 }
 
 _ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
@@ -72,6 +73,12 @@ for _chat in ("morning_chat", "activity_chat", "bedtime_chat"):
         "delivered": {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]},
         "skip": {"required": [], "optional": [], "rules": ["Nothing was sent; it is not offered again today."]},
     }
+_INPUT["setup_outdated"] = {
+    "delivered": {"required": [], "optional": [],
+                  "rules": ['Follow "Set up again after an update" in the guide.',
+                            "Submit after the chat message was sent; the old jobs stay quiet for the rest of the "
+                            "day."]},
+}
 
 
 def input_shape(kind):

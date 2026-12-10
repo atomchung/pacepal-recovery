@@ -236,11 +236,17 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         return done("already_submitted", f"task {task_id} was already submitted", task_id=task_id,
                     previous=task.get("result"))
     decision, data = parse_input(raw, task["kind"])
+    kind = task["kind"]
+    if kind == orch.OUTDATED:
+        # The update notice: record the date so the old jobs stay quiet for the rest of it.
+        state.record_chat(task["for_date"], orch.OUTDATED)
+        primary = Step([action("setup", decision)])
+        state.save_task(dict(task, status="submitted", result=primary.actions))
+        return run_result("submit", [primary], task_id=task_id)
     options = orch.Options.from_dict(task["options"])
     if options.host:
         os.environ["PACEPAL_AGENT_HOST"] = options.host  # as `run --host` did for the run
     ctx = orch.Context(options, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-    kind = task["kind"]
     if kind == "morning_card":
         primary = morning_card(ctx, task, decision, data)
     elif kind == "morning_refresh":

@@ -92,10 +92,13 @@ def parse_args(argv):
     run = sub.add_parser("run", help="a host job: the command `setup` printed for it")
     run.add_argument("slot", choices=("morning", "evening", "webhook"),
                      help="webhook reads the event JSON Wrist Bridge sent on stdin")
-    run.add_argument("--channel", required=True, choices=services.CHANNELS)
-    run.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS)
-    run.add_argument("--tz", required=True, help="IANA timezone of the user")
-    run.add_argument("--services", required=True, nargs="+", choices=services.NAMES)
+    # Not required here: a job an older setup made lacks some of them and gets the update notice instead.
+    run.add_argument("--jobs-version", type=int, metavar="N",
+                     help=f"the job command version setup printed ({services.JOBS_VERSION})")
+    run.add_argument("--channel", choices=services.CHANNELS)
+    run.add_argument("--trigger", choices=services.TRIGGER_TIERS)
+    run.add_argument("--tz", help="IANA timezone of the user")
+    run.add_argument("--services", nargs="+", choices=services.NAMES)
     _schedule_options(run)
     run.add_argument("--plan", help="coach plan.json")
     run.add_argument("--lang", help="watch card language: en, zht, zhs (default: the watch's)")
@@ -216,7 +219,26 @@ def parse_args(argv):
     j_sub.choices["record"].add_argument("--note", help=f"free text, up to {journal.MAX_NOTE_CHARS} characters")
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")
-    return parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    # A job an older setup made may carry flags this version dropped; it only gets the update notice.
+    if unknown and not (args.command == "run" and services.job_mismatch(args)):
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    return args
+
+
+def job_choices(args):
+    """The choices a `run` command carried, as `setup` flags, for setting the jobs up again.
+
+    Older jobs named the assistant in PACEPAL_AGENT_HOST on the command line instead of --host."""
+    host = args.host or os.environ.get("PACEPAL_AGENT_HOST", "").strip().lower() or None
+    carried = {"--channel": args.channel, "--trigger": args.trigger, "--tz": args.tz, "--services": args.services,
+               "--wake": args.wake, "--plan": args.plan,
+               "--host": host if host is None or host in AGENT_HOSTS else "other"}
+    if args.buffer != services.DEFAULT_BUFFER_MIN:
+        carried["--buffer"] = args.buffer
+    if args.lead != services.DEFAULT_LEAD_MIN:
+        carried["--lead"] = args.lead
+    return {flag: value for flag, value in carried.items() if value is not None}
 
 
 def options(args):
@@ -305,6 +327,10 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     if command == "update":
         return update.run()
     if command == "run":
+        mismatch = services.job_mismatch(args)
+        if mismatch is not None:
+            # A job an older setup made: no card flow, Garmin or Bridge until the jobs are set up again.
+            return orch.setup_outdated(args.slot, mismatch, job_choices(args), tz_name=args.tz, now=args.now)
         if args.host:
             os.environ["PACEPAL_AGENT_HOST"] = args.host
         host_jobs = None
@@ -374,6 +400,8 @@ def uses_bridge(args):
     if args.command == "teardown":
         saved = services.saved_setup()
         return saved is None or saved["channel"] == "watch"
+    if args.command == "run" and services.job_mismatch(args):
+        return False  # a job an older setup made reaches neither Garmin nor Bridge
     if args.command in ("run", "morning", "bedtime", "activity"):
         return getattr(args, "channel", None) == "watch" or any(
             getattr(args, flag, False) for flag in ("refresh", "hold", "withdraw"))

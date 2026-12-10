@@ -28,7 +28,8 @@ NOTHING = errors.exit_code(errors.NOTHING_TO_DO)
 ZH_DETAIL = ("昨晚睡眠六小時，比平常少一小時，心率變異在正常範圍。今天保持輕鬆，下午可以散步三十分鐘，"
              "晚上早點上床，明天再看恢復情況決定是否加量。" * 2)[:120]
 ZH_PLAN = ("今日另排：" + "輕鬆跑三十分鐘配速六分半，結束後伸展十分鐘並補充水分與蛋白質" * 3)[:72]
-WATCH_JOB = ("--channel", "watch", "--trigger", "webhook", "--tz", TZ, "--services", "morning", "bedtime", "activity")
+WATCH_JOB = (*support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+             "--services", "morning", "bedtime", "activity")
 
 
 class LoadGarmin(support.FakeGarmin):
@@ -317,11 +318,11 @@ class DayRefreshTest(support.CliCase):
     def test_step_goal_wake_ends_quietly_without_a_card_or_morning_service(self):
         code, res = self.run_webhook(bridge=support.FakeBridge())
         self.assertEqual((code, res["status"], res["actions_taken"][0]["result"]), (0, "done", "no_morning_card"))
-        code, res = self.run_webhook("--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+        code, res = self.run_webhook(*support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
                                      "--services", "bedtime", "activity",
                                      bridge=support.FakeBridge(cards={"morning": morning_card()}))
         self.assertEqual((res["status"], res["actions_taken"]), ("done", [{"step": "morning", "result": "disabled"}]))
-        code, res = self.run_webhook("--channel", "chat", "--trigger", "webhook", "--tz", TZ,
+        code, res = self.run_webhook(*support.JOB, "--channel", "chat", "--trigger", "webhook", "--tz", TZ,
                                      "--services", "morning", "activity", bridge=support.FakeBridge())
         self.assertEqual((code, res["status"], res["actions_taken"][0]["result"]), (0, "done", "ignored"))
 
@@ -341,7 +342,8 @@ class DayRefreshTest(support.CliCase):
         webhook = next(j for j in jobs if j["id"] == "pacepal-webhook")
         self.assertEqual(webhook["events"], ["morning_awaiting_sleep", "step_goal", "activity_completed", "ping"])
         self.assertTrue(webhook["command"].startswith(
-            "python3 scripts/brief.py update && python3 scripts/brief.py run webhook --channel watch"))
+            "python3 scripts/brief.py update && python3 scripts/brief.py run webhook "
+            f"--jobs-version {services.JOBS_VERSION} --channel watch"))
         self.assertNotIn("--payload", webhook["command"])
         jobs = services.build_trigger_plan("watch", ["activity"], "webhook", wake="07:00",
                                            evening_at="21:00", timezone=TZ)
@@ -377,7 +379,7 @@ class DayRefreshTest(support.CliCase):
         # Like the step_goal wake: a stopped morning service's card is left alone.
         garmin = LoadGarmin(acts=[run_workout(101, "15:00")])
         bridge = support.FakeBridge(cards={"morning": morning_card()})
-        code, res = self.run_webhook("--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+        code, res = self.run_webhook(*support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
                                      "--services", "bedtime", "activity",
                                      event={"reason": "activity_completed"}, bridge=bridge, garmin=garmin)
         task = self.task(res, "activity_card")

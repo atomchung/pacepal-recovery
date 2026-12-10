@@ -215,7 +215,7 @@ class MorningWaitTest(support.CliCase):
             day=DAY, tz=TZ):
         """A host job: `run morning` or `run evening`."""
         now = self.at(bridge, garmin, clock, day, tz)
-        return self.call("run", slot, "--channel", "watch", "--trigger", trigger, "--tz", tz,
+        return self.call("run", slot, *support.JOB, "--channel", "watch", "--trigger", trigger, "--tz", tz,
                          "--services", *services_, "--now", now, *extra, garmin=garmin, bridge=bridge)
 
     def host_run(self, bridge, garmin, clock, *extra, services_=("morning",)):
