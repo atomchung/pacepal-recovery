@@ -192,7 +192,7 @@ def _stage(conn, now, lang, bridge_factory):
     return stage, details
 
 
-def issue(conn, *, host=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None):
+def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None):
     """`pair`: a new code, or the code still waiting for the watch."""
     if host:
         state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, host)
@@ -207,7 +207,7 @@ def issue(conn, *, host=None, new=False, print_token=False, lang=None, bridge_fa
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         pending.unlink(missing_ok=True)
-    code, token, expires = issue_pairing(conn["url"], opener=conn["opener"])
+    code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
     state.write_private_text(pending, token)
     minutes = max(1, expires // 60)
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,

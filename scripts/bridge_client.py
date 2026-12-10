@@ -65,6 +65,19 @@ def user_agent(host=None):
     return f"{USER_AGENT} (agent={kind})" if kind else USER_AGENT
 
 
+# Where the user started setup; the start message's guide link carries it as from=site or from=watch.
+PAIRING_SOURCES = ("site", "watch")
+
+
+def base_headers():
+    """User-Agent, plus the maintainer key from PACEPAL_MAINTAINER_KEY so Bridge leaves this copy out of the funnel."""
+    headers = {"User-Agent": user_agent()}
+    key = os.environ.get("PACEPAL_MAINTAINER_KEY", "").strip()
+    if key:
+        headers["X-PacePal-Maintainer"] = key
+    return headers
+
+
 def report_failure(url, kind, *, opener=urllib.request.urlopen):
     """Tell Wrist Bridge, anonymously, that this run failed for ``kind``; never raises.
 
@@ -77,7 +90,7 @@ def report_failure(url, kind, *, opener=urllib.request.urlopen):
         http_client.request("POST", bridge_url(url) + "/v1/agent/failures", service="Wrist Bridge",
                             what="reporting a failure", body=body, opener=opener,
                             timeout=FAILURE_REPORT_TIMEOUT_SECONDS,
-                            headers={"Content-Type": "application/json", "User-Agent": user_agent()})
+                            headers={"Content-Type": "application/json", **base_headers()})
         return True
     except Exception:
         return False
@@ -85,7 +98,7 @@ def report_failure(url, kind, *, opener=urllib.request.urlopen):
 
 def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False):
     """(parsed JSON object, Reply) for one Bridge call."""
-    headers = {"Accept": "application/json", "User-Agent": user_agent()}
+    headers = {"Accept": "application/json", **base_headers()}
     body = None
     if payload is not None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -102,9 +115,12 @@ def bad_answer(what):
     return errors.BriefError(errors.TRANSIENT, f"Wrist Bridge sent an unexpected answer while {what}")
 
 
-def issue_pairing(url, *, opener=urllib.request.urlopen):
-    """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated."""
-    issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload={},
+def issue_pairing(url, *, source=None, opener=urllib.request.urlopen):
+    """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated.
+
+    ``source`` (site or watch) tells Bridge where the user started, for the funnel."""
+    payload = {"source": source} if source in PAIRING_SOURCES else {}
+    issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
                       retry=False, opener=opener)
     code, token = issued.get("code"), issued.get("token")
     if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and code.isalnum() and code.isupper()

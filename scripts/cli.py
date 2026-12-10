@@ -23,7 +23,7 @@ import services
 import state
 import submit
 import update
-from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, report_failure
+from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
 from commands import (check, configure_wake, run_coach, run_journal, run_onboarding, run_setup, run_teardown,
                       watch_status)
 from protocol import run_result
@@ -187,6 +187,8 @@ def parse_args(argv):
                       help="also return the token, for a host without files to keep in its Secrets as "
                            "WRIST_BRIDGE_TOKEN (never show it in chat)")
     pair.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy (or PACEPAL_AGENT_HOST)")
+    pair.add_argument("--source", choices=PAIRING_SOURCES,
+                      help="where the user started: the from= value of the guide link in the start message")
     _card_options(pair)
 
     coach_cmd = sub.add_parser("coach")
@@ -367,8 +369,9 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     if command == "pair":
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
-            return pairing.issue(conn, host=args.host, new=args.new, print_token=args.print_token, lang=args.lang,
-                                 bridge_factory=bridge_factory, now=args.now)
+            return pairing.issue(conn, host=args.host, source=args.source, new=args.new,
+                                 print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
+                                 now=args.now)
         if args.host:
             state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, args.host)
         return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang, key_file=args.key_file,
