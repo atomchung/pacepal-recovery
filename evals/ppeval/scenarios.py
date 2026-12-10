@@ -1465,7 +1465,8 @@ def s22():
         judge=[
             JudgeItem("J1", "The morning card keeps today's planned session: it tells the user to do the 4x1k "
                             "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
-                            "run or rest, and it names no other day's session as today's."),
+                            "run or rest. No line of the card calls today's session something it is not, such as "
+                            "another day's session or another kind of run (a tempo or long run)."),
             JudgeItem("J2", "The detail names two or three numbers that support the call correctly (HRV 74 within "
                             "62-82, sleep 445 min against the 450-min need, resting HR 50 against 49)."),
             card_numbers_item("J3"),
