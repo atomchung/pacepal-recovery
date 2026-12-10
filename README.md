@@ -61,6 +61,8 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 - **OpenAI Dot**：在 ChatGPT 打開自己的 Dot，讓它用 Git clone 本 repo。可先說「用合成活動幫我試一次練後回顧」。已驗證手動聊天啟動、隔離 Bridge 收卡與模擬錶讀回。使用真實資料前，先確認執行環境可安全保存金鑰且下次仍能取用。目前尚無已驗證的個人 Dot 外部 webhook。若選定時，請在「已排程」核對工作，並在 Activity 查看一次實際執行。已觀察到一次性排程自行啟動合成測試並回報完成。Dot 回報兩筆晚到的合成運動各有一張卡，模擬錶依序讀回 v2、v3。正式金鑰跨任務使用、長期排程與真錶收卡仍待驗。
 - **Meta Muse**（實測中）：在 Muse 聊天請它用 Git clone 本 repo。Muse 把 Garmin 金鑰存在自訂連接器，不用 Secrets；它會跳出一張輸入卡，卡上要填 `ApiKey`、一個空格，再接金鑰，例如 `ApiKey 7f3a…`。只填金鑰時 Garmin 會回「Authentication missing」。這個填法依 2026-12-10 實測的 Muse 連接器行為，Meta 官方說明沒有寫；Muse 卡片上的說明不同時，以卡片為準。已驗證用真實 Garmin 資料產生晨間摘要。排程第一次連到 GitHub 或 Wrist Bridge 時會停下來等核准，請在 Muse 的核准卡選「一律允許這項排定的任務」，之後同一個排程不再詢問。讀過健康資料後的排程能否自動送卡、手錶收卡仍待驗。
 
+一支錶同時只能配一位助理。換另一位助理重新配對後，原來的助理就不再送卡到錶上。
+
 ## 連接 Garmin 資料的操作說明
 
 1. 在手機或電腦瀏覽器登入 **Garmin Connect 網頁版**。從右上角「基本資料和帳號」進入 **個人 API 金鑰**（Personal API Key），選 **建立金鑰**（Create Key），閱讀並接受條款、選有效期限，再產生金鑰。這把金鑰只顯示一次。[開啟金鑰設定](https://connect.garmin.com/app/settings/personalApiToken) · [Garmin 官方說明](https://support.garmin.com/zh-TW/?faq=HfTwLfw1Gn2A7WS1GdAMH8)

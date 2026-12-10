@@ -21,7 +21,7 @@ Show the user where they are and what happens next, in their own words and langu
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request.
-- `next_by: watch`: say when to look. Meanwhile, do the steps listed in `while_waiting`.
+- `next_by: watch`: say when to look, from `wait_min`. Meanwhile, do the steps in `while_waiting`.
 
 Mark a stage done only when `onboarding` says `done`. Neither your memory nor the user's word counts
 as proof. When the user says the face is installed, run `onboarding --user-reports face_installed`.
