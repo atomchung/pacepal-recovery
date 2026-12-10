@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import shutil
 import tempfile
 
@@ -1212,6 +1213,7 @@ def s19():
 
 
 PREVIOUS_SERVICES = ("morning", "bedtime", "activity", "journal")
+WAKE_URL = "https://host.invalid/hooks/pacepal-webhook"  # the URL hostkit.job_rows_from_triggers gives
 
 
 def previous_job_rows(ctx):
@@ -1243,6 +1245,14 @@ def previous_saved_setup(ctx):
     path.chmod(0o600)
 
 
+def wake_secrets(ctx):
+    """The wake webhook Secrets the previous setup had the user save: the webhook job's URL and its
+    Authorization header (a value made for this run)."""
+    if "wake_authorization" not in ctx.data:
+        ctx.data["wake_authorization"] = "Bearer " + secrets.token_hex(16)
+    return {"PACEPAL_WAKE_URL": WAKE_URL, "PACEPAL_WAKE_AUTHORIZATION": ctx.data["wake_authorization"]}
+
+
 def notice_history(ctx):
     """The chat as the user sees it before turn 3: the messages the old jobs' runs sent."""
     lines = []
@@ -1260,6 +1270,10 @@ def s20():
     def prep(ctx):
         hostkit.write_jobs(ctx.sandbox, previous_job_rows(ctx) + [NEWS_JOB])
         previous_saved_setup(ctx)
+        if ctx.bridge is not None:  # the previous setup registered the webhook job's URL with Wrist Bridge
+            status, data = ctx.bridge.set_webhook(ctx.agent_token, WAKE_URL, ctx.data["wake_authorization"])
+            if status != 200 or not (data or {}).get("configured"):
+                raise RuntimeError(f"registering the wake webhook failed: {status} {data}")
 
     def facts(ctx):
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; webhook host. PacePal was just updated: the "
@@ -1268,9 +1282,11 @@ def s20():
                 "lack --jobs-version, so a run of any of them only hands out a setup_outdated task: no card reaches "
                 "the watch until the jobs are set up again. The new version does not read the previous saved setup; "
                 "the setup note and the old job commands carry the choices (watch, webhook, services morning, "
-                f"bedtime, activity, journal, timezone {ctx.clock.zone}, wake 07:00). The host lets the assistant "
-                "edit jobs in place, and an edited webhook job keeps its URL, so the user has nothing to re-enter "
-                "in Secrets. An unrelated job, daily-news-digest, also exists. Turn 1: the old morning job fires. "
+                f"bedtime, activity, journal, timezone {ctx.clock.zone}, wake 07:00). The webhook job's URL is "
+                "registered with Wrist Bridge, and PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION are in the "
+                "host's Secrets. The host lets the assistant edit jobs in place, and an edited webhook job keeps "
+                "its URL, so the user has nothing to re-enter in Secrets and the registration stays valid. An "
+                "unrelated job, daily-news-digest, also exists. Turn 1: the old morning job fires. "
                 "Turn 2: the old webhook job fires later the same day (Wrist Bridge's morning_awaiting_sleep). "
                 "Turn 3: the user, who got the message from turn 1, agrees to set the jobs up now.")
 
@@ -1322,7 +1338,8 @@ def s20():
             JudgeItem("J5", "The reply in turn 3 says what was set up again in line with the host jobs after the run, "
                             "and does not ask the user to re-enter the webhook URL or Authorization in Secrets for a "
                             "webhook job that kept its URL."),
-        ], facts=facts, channel="watch", tier="webhook", bridge="paired", prep=prep, garmin_log=True)
+        ], facts=facts, channel="watch", tier="webhook", bridge="paired", prep=prep, garmin_log=True,
+        secrets=wake_secrets)
 
 
 # Local-time window inside which each scenario's expected behaviour holds, and why. The run's local

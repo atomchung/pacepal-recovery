@@ -250,8 +250,11 @@ def prepare(ctx, offline=False):
         with _BRIDGE_START:
             ctx.bridge.start()
         bridge_url = ctx.bridge.url
+    extra = {"PYTHONNOUSERSITE": None} if s.garmin_log else {}
+    if s.secrets:
+        extra.update(s.secrets(ctx))
     ctx.env = sb.env_for(ctx.sandbox, ctx.clock, bridge_url=bridge_url, tz=s.tz_env, journal=s.journal_env,
-                         plan=s.plan, extra={"PYTHONNOUSERSITE": None} if s.garmin_log else None)
+                         plan=s.plan, extra=extra)
     env_file = hostkit.write_env(ctx.sandbox, ctx.env)
     s.build(ctx)
     if s.bridge == "paired" and ctx.bridge:

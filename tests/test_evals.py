@@ -426,6 +426,11 @@ class OutdatedJobsScenarioTests(unittest.TestCase):
         self.assertTrue({t.job for t in self.scenario.turns if t.job} <= ids)
         self.assertNotIn("--jobs-version", json.dumps(self.ctx.jobs_before))
         self.assertIsNotNone(self.ctx.garmin_reads_before)
+        # The previous setup left the webhook job's URL and its Authorization in the host's Secrets.
+        hook = next(j for j in self.ctx.jobs_before if j["id"] == "pacepal-webhook")
+        env = (self.ctx.sandbox / "host" / "env.sh").read_text(encoding="utf-8")
+        self.assertIn(f"export PACEPAL_WAKE_URL={hook['url']}", env)
+        self.assertIn("export PACEPAL_WAKE_AUTHORIZATION='Bearer ", env)
         self.assertEqual(self.grade(self.ctx.jobs_before, "jobs-current-command"), {"jobs-current-command": C.FAIL})
 
     def test_jobs_edited_in_place_pass(self):

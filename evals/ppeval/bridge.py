@@ -168,6 +168,12 @@ class LocalBridge:
     def agent_status(self, token):
         return http_json("GET", self.url + "/v1/agent/status", headers={"Authorization": f"Bearer {token}"})
 
+    def set_webhook(self, token, url, authorization):
+        """Register the wake webhook as `brief.py wake register` does (scenario preparation)."""
+        return http_json("PUT", self.url + "/v1/agent/webhook",
+                         body={"url": url, "auth_header": f"Authorization: {authorization}"},
+                         headers={"Authorization": f"Bearer {token}"})
+
     def put_card(self, token, slot, card):
         return http_json("PUT", f"{self.url}/v1/agent/cards/{slot}", body=card,
                          headers={"Authorization": f"Bearer {token}"})
