@@ -1233,16 +1233,21 @@ def previous_job_rows(ctx):
 
 
 def previous_saved_setup(ctx):
-    """services.json as that setup saved it: no schema_version, which a later PacePal reads as no setup."""
+    """The state a finished setup of that version left: services.json without schema_version (a later
+    PacePal reads it as no setup) and the onboarding marks of a verified key, a pairing whose SETUP OK
+    card the watch showed, and a first real card, three days ago."""
     state = ctx.sandbox / "home" / ".local" / "state" / "garmin-recovery-brief"
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = state / "services.json"
-    path.write_text(json.dumps({"channel": "watch", "timezone": ctx.clock.tz_name, "services": list(PREVIOUS_SERVICES),
-                                "trigger_tier": "webhook",
-                                "schedule": {"wake": "07:00", "wake_source": "explicit", "buffer_min": 30,
-                                             "lead_min": 60, "evening_at": "20:00"}}, indent=2) + "\n",
-                    encoding="utf-8")
-    path.chmod(0o600)
+    setup = {"channel": "watch", "timezone": ctx.clock.tz_name, "services": list(PREVIOUS_SERVICES),
+             "trigger_tier": "webhook", "schedule": {"wake": "07:00", "wake_source": "explicit", "buffer_min": 30,
+                                                     "lead_min": 60, "evening_at": "20:00"}}
+    at = ctx.clock.epoch(-3, 10, 0)
+    marks = {"garmin_verified_at": at, "paired_at": at + 120, "test_card_seen_at": at + 300,
+             "first_card_seen_at": at + 600, "setup_saved_on": ctx.clock.iso(-3)}
+    for name, data in (("services.json", setup), ("onboarding.json", marks)):
+        path = state / name
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        path.chmod(0o600)
 
 
 def wake_secrets(ctx):
