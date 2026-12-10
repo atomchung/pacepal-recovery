@@ -3,7 +3,8 @@
 `pair` gets an 8-character code from Wrist Bridge for the user to type into PacePal settings.
 `pair --wait` follows the watch through code_issued, watch_claimed, watch_synced and
 test_card_seen, and says in ``next`` what to tell the user and what to run. At test_card_seen
-it runs the first cards (orchestrator.first_cards) and returns them as ``first_cards``.
+it runs the first cards (orchestrator.first_cards) and returns them as ``first_cards``; `setup`
+runs them too while first_cards_due says so.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import errors
 import evidence as ev
 import onboarding
 import orchestrator as orch
+import services
 import state
 from bridge_client import (BridgeClient, bridge_url, is_setup_card, issue_pairing, pairing_progress, slot_card,
                            slot_checked_in)
@@ -53,6 +55,7 @@ STAGE_SAY = {
                     "health data before they confirm.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
+FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
 
 
 def nxt(say, command=None, *, when="now"):
@@ -187,7 +190,10 @@ def issue(conn, *, host=None, new=False, print_token=False, lang=None, bridge_fa
 
 def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, now=None, garmin_factory=None,
          bridge_factory=None, sleep=time.sleep, clock=time.monotonic):
-    """`pair --wait`: follow the pairing until its stage moves, at most `seconds`."""
+    """`pair --wait`: follow the pairing until its stage moves, at most `seconds`.
+
+    Without tz_name the saved setup's timezone, else GARMIN_BRIEF_TZ, dates today's first cards."""
+    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
     tz = ev.timezone_or_utc(tz_name)
     when = ev.parse_now(now, tz)
     deadline = clock() + max(0, min(int(seconds), WAIT_MAX_SECONDS))
@@ -215,25 +221,40 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     result = {"kind": "pair", "status": stage, "stage": stage, "bridge_url": conn["url"], **details,
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}
     if stage == "test_card_seen":
-        result["first_cards"] = first_cards(conn, tz_name, plan, lang, key_file, now, garmin_factory,
-                                            bridge_factory)
+        # `setup` reads this to send the first cards a run without a timezone could not.
+        state.mark_onboarding(test_card_seen_at=int(when.timestamp()))
+        options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
+                               bridge_url=conn["url"], token_file=conn["token_file"])
+        result["first_cards"] = first_cards(options, now, garmin_factory, bridge_factory)
         if result["first_cards"].get("status") == "needs_agent":
-            step["say"] += " Handle the tasks in first_cards; each names its guide and submit command."
+            step["say"] += " " + FIRST_CARDS_SAY
     return result
 
 
-def first_cards(conn, tz_name, plan, lang, key_file, now, garmin_factory, bridge_factory):
-    """Today's first cards for a new pairing, or why they could not run yet."""
-    if not (tz_name or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
-        return {"status": "skipped", "reason": "no timezone: run `pair --wait --tz <IANA name>` for today's "
-                "first cards, or let the first scheduled run send them"}
-    options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
-                           bridge_url=conn["url"], token_file=conn["token_file"])
+def first_cards(options, now, garmin_factory, bridge_factory, command="pair --wait"):
+    """Today's first cards for a new pairing, or why they could not run yet.
+
+    A Bridge or Garmin error comes back as its error payload, so the command still gives its own result."""
+    if not (options.tz or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
+        return {"status": "skipped", "reason": "no timezone yet: `setup --tz <IANA name>` or `pair --wait --tz "
+                "<IANA name>` sends today's first cards"}
     try:
         ctx = orch.Context(options, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-        return run_result("pair --wait", orch.first_cards(ctx))
+        return run_result(command, orch.first_cards(ctx))
     except errors.BriefError as err:
         return err.payload()
+
+
+def first_cards_due(token_file=None):
+    """True when `setup` runs today's first cards: the watch of this machine's pairing showed the SETUP OK
+    card, no new code waits for a watch, and no scheduled run has completed (from then on the host jobs
+    send every card). Slots already published or checked in today stop on their own."""
+    try:
+        marks = onboarding.load_marks(state.state_dir())
+    except OSError:
+        return False
+    return (bool(marks.get("test_card_seen_at")) and not marks.get("auto_run_at")
+            and not state.read_private_text(state.pending_token_file(token_file)))
 
 
 def connection(url=None, token_file=None, opener=None):

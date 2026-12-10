@@ -12,6 +12,8 @@ import cli
 import errors
 import pairing
 import protocol
+import services
+import state
 
 TOKEN = "wb_agt_fixture_pending"
 URL = "https://bridge.test"
@@ -90,10 +92,10 @@ class PairFlowTest(support.CliCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def pair(self, *extra, sleep=None):
+    def pair(self, *extra, sleep=None, tz=True):
         """`pair` through the same functions the CLI dispatches to, with a fake clock for --wait."""
         args = cli.parse_args(["pair", "--bridge-url", URL, "--token-file", str(self.token_file),
-                               "--tz", support.TZ, "--now", NOW, *extra])
+                               *(("--tz", support.TZ) if tz else ()), "--now", NOW, *extra])
 
         def tick(seconds):
             self.clock[0] += seconds
@@ -105,6 +107,27 @@ class PairFlowTest(support.CliCase):
         return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang,
                             key_file=args.key_file, now=args.now, garmin_factory=self.garmin,
                             bridge_factory=self.agent, sleep=sleep or tick, clock=lambda: self.clock[0])
+
+    def see_test_card(self, tz=True):
+        """Pair until the watch has shown the SETUP OK card; returns that `pair --wait` result."""
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0", tz=tz)
+        self.agent.views = 1
+        out = self.pair("--wait", "0", tz=tz)
+        self.assertEqual(out["stage"], "test_card_seen")
+        return out
+
+    def setup(self):
+        """`setup --channel watch` through the real command line, on this test's pairing files."""
+        return self.ok("setup", "--channel", "watch", "--trigger", "cron", "--tz", support.TZ, "--wake", "07:00",
+                       "--bridge-url", URL, "--token-file", str(self.token_file), "--now", NOW,
+                       garmin=self.garmin, bridge=self.agent)
+
+    def publish_morning(self, task):
+        code, res = self.submit(task, {"detail": "Keep today easy.", "recovery_score": 60, "sub": "Easy 30min"},
+                                now=NOW, garmin=self.garmin, bridge=self.agent)
+        self.assertEqual((code, res["actions_taken"][0]["result"]), (0, "published"), res)
 
     def cli(self, *extra):
         """The real command line, for exit codes and printed JSON (never with a --wait that sleeps)."""
@@ -197,6 +220,68 @@ class PairFlowTest(support.CliCase):
         out = pairing.wait(conn, 0, now=NOW, garmin_factory=self.garmin, bridge_factory=self.agent)
         self.assertEqual((out["stage"], out["first_cards"]["status"]), ("test_card_seen", "skipped"))
         self.assertIn("--tz", out["first_cards"]["reason"])
+
+    def test_setup_sends_the_first_cards_a_pairing_without_timezone_skipped(self):
+        out = self.see_test_card(tz=False)
+        self.assertEqual(out["first_cards"]["status"], "skipped")
+        res = self.setup()
+        self.assertTrue(res["required_triggers"])
+        first = res["first_cards"]
+        protocol.check(first, "run_result")
+        self.assertEqual((first["command"], first["status"]), ("setup", "needs_agent"))
+        self.assertEqual([t["kind"] for t in first["tasks"]], ["morning_card"])
+        self.assertIn("first_cards", self.assert_next(res, None, None))
+        # The task carries the setup's choices, so submit runs its follow-ups as the host jobs would.
+        task = first["tasks"][0]
+        options = state.load_task(task["task_id"])["options"]
+        self.assertEqual((options["tz"], options["wake"], options["services"]),
+                         (support.TZ, "07:00", list(services.WATCH_DEFAULT_SERVICES)))
+        self.publish_morning(task)
+
+        again = self.setup()
+        self.assertEqual((again["first_cards"]["status"], again["first_cards"]["tasks"]), ("done", []))
+        self.assertNotIn("next", again)
+
+    def test_wait_without_tz_uses_the_saved_setup_timezone(self):
+        self.assertNotIn("first_cards", self.setup())
+        out = self.see_test_card(tz=False)
+        task = self.task(out["first_cards"], "morning_card")
+        self.assertEqual(state.load_task(task["task_id"])["options"]["tz"], support.TZ)
+
+    def test_setup_sends_no_cards_before_the_watch_shows_the_test_card(self):
+        self.assertNotIn("first_cards", self.setup())
+        self.pair()
+        self.assertNotIn("first_cards", self.setup())
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0", tz=False)
+        self.assertNotIn("first_cards", self.setup())
+        self.assertEqual([slot for slot, _ in self.agent.put_calls], ["day"], "only the SETUP OK card")
+
+    def test_setup_after_handled_first_cards_adds_no_task(self):
+        out = self.see_test_card()
+        self.publish_morning(self.task(out["first_cards"], "morning_card"))
+        mornings = sum(1 for slot, _ in self.agent.put_calls if slot == "morning")
+        res = self.setup()
+        self.assertEqual((res["first_cards"]["status"], res["first_cards"]["tasks"]), ("done", []))
+        self.assertEqual(sum(1 for slot, _ in self.agent.put_calls if slot == "morning"), mornings)
+
+    def test_setup_after_a_scheduled_run_leaves_cards_to_the_jobs(self):
+        self.see_test_card(tz=False)
+        state.mark_onboarding(auto_run_at=support.epoch(NOW))
+        self.assertNotIn("first_cards", self.setup())
+
+    def test_bridge_error_during_first_cards_keeps_the_setup(self):
+        self.see_test_card(tz=False)
+
+        def down():
+            raise errors.BriefError(errors.TRANSIENT, "Wrist Bridge is down")
+
+        self.agent.status = down
+        res = self.setup()
+        self.assertEqual((res["first_cards"]["status"], res["first_cards"]["error"]["kind"]), ("error", "transient"))
+        self.assertTrue(res["required_triggers"])
+        self.assertNotIn("next", res)
+        self.assertEqual(services.saved_setup()["timezone"], support.TZ)
 
     def test_new_pairing_removes_the_previous_pairing_on_bridge(self):
         # The face was deleted before Agent Mode was turned off, so Bridge still holds the old pairing.

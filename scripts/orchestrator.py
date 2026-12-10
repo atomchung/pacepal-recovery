@@ -482,14 +482,17 @@ def evening_flow(ctx):
 
 def first_cards(ctx):
     """After pairing: today's workouts (3 h rule), then the morning card before the cutoff,
-    or tonight's bedtime card after it or when last night's sleep never arrived."""
-    steps = [activity_watch(ctx, catch_up=True)]
-    if not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+    or tonight's bedtime card after it or when last night's sleep never arrived. A service the
+    options leave out is skipped; a slot already published or closed today stops on its own."""
+    wanted = ctx.options.services
+    steps = [activity_watch(ctx, catch_up=True)] if "activity" in wanted else []
+    if "morning" in wanted and not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
         morning = morning_watch(ctx)
         steps.append(morning)
         if not (morning.stop and morning.stop.status == "sleep_missing"):
             return steps
-    steps.append(bedtime_watch(ctx))
+    if "bedtime" in wanted:
+        steps.append(bedtime_watch(ctx))
     return steps
 
 
