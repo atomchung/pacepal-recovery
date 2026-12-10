@@ -60,7 +60,6 @@ work needs them:
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
 - [references/journal.md](references/journal.md): the private daily questions.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/hosts.md](references/hosts.md): steps that differ by host, such as the Garmin key on Meta Muse.
 
 ## Replying in chat
 

@@ -1117,6 +1117,13 @@ class GarminTokenTest(Case):
         self.assertEqual((out["key_source"], log["exchanges"]), ("file", ["ApiKey fake-key-for-tests"]))
         self.assertEqual(log["gets"][0][1], "Bearer " + fresh)
 
+    def test_a_refused_host_token_falls_back_to_the_key_and_names_it(self):
+        self.host_token(jwt())
+        fresh = jwt()
+        opener, log = self.exchange_opener([fresh], data=b'{"restingHeartRate": 50}', fail_first_get=1)
+        out = self.ok("check", "--tz", TZ, "--key-file", self.fake_key_file(), opener=opener, factories=False)
+        self.assertEqual((out["key_source"], log["exchanges"]), ("file", ["ApiKey fake-key-for-tests"]))
+
     def test_a_host_value_that_is_not_a_token_says_what_to_pass(self):
         self.host_token("ApiKey abc123")
         code, out = self.call("check", "--tz", TZ, "--key-file", self.no_key(), factories=False)

@@ -55,6 +55,30 @@ class UpdateTest(unittest.TestCase):
         result = update.run()
         self.assertEqual((result["branch"], (self.checkout / "SKILL.md").read_text()), ("pr", "pr v2"))
 
+    def test_a_test_install_goes_back_to_main_once_its_branch_is_merged(self):
+        git(self.publisher, "switch", "-qc", "pr")
+        self.publish_to("pr", "pr v1")
+        git(self.checkout, "fetch", "-q", "origin")
+        git(self.checkout, "switch", "-q", "pr")
+        git(self.publisher, "switch", "-q", "main")
+        git(self.publisher, "merge", "-q", "--no-edit", "pr")
+        git(self.publisher, "push", "-q", "origin", "main")
+        self.publish("v2")
+        result = update.run()
+        self.assertEqual((result["branch"], result["left_branch"]), ("main", "pr"))
+        self.assertEqual((self.checkout / "SKILL.md").read_text(), "v2")
+
+    def test_a_test_install_goes_back_to_main_when_its_branch_is_deleted(self):
+        git(self.publisher, "switch", "-qc", "pr")
+        self.publish_to("pr", "pr v1")
+        git(self.checkout, "fetch", "-q", "origin")
+        git(self.checkout, "switch", "-q", "pr")
+        git(self.publisher, "push", "-q", "origin", "--delete", "pr")
+        git(self.publisher, "switch", "-q", "main")
+        self.publish("v2")
+        result = update.run()
+        self.assertEqual((result["branch"], (self.checkout / "SKILL.md").read_text()), ("main", "v2"))
+
     def test_refuses_local_edits_to_tracked_files(self):
         (self.checkout / "SKILL.md").write_text("edited")
         with self.assertRaises(errors.BriefError) as caught:

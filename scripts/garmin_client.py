@@ -145,6 +145,7 @@ class Garmin:
                 return host
         if self.key is None:
             raise host_token_unusable(refused=force)
+        self.used_host_token = False  # this read goes out with the key's token
         fingerprint = hashlib.sha256(self.key.encode("utf-8")).hexdigest()
         cache = None
         if self.cache:

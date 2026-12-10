@@ -36,7 +36,9 @@ scheduled job, exchange the key for a token with the connector's helper: an empt
 token to `~/.config/garmin/connect-access-token` with mode 600 before calling `brief.py`, and keep it
 out of command lines, environment files and logs. A token lasts about 24 hours. `check` then
 returns `key_source: host_token`. A token that expired or that Garmin refused stops the run with
-exit `config` or `auth`; exchange a new one and run again.
+exit `config` or `auth`; exchange a new one and run again. A scheduled run does not read this file:
+when you create a Muse job, write the exchange and the token file into the job's own instructions,
+before its `command`. To stop PacePal on Muse, also delete the Garmin connector and that file.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
 token in `~/.config/garmin/wrist-bridge-token`, where `pair --wait` saves it; chat and scheduled
