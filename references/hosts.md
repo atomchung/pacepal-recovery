@@ -10,7 +10,7 @@ pass its kind to `pair --host KIND` and `setup`.
 | Bridge token | Secrets: `WRIST_BRIDGE_TOKEN` | Secrets: `WRIST_BRIDGE_TOKEN` | The file `pair --wait` writes |
 | Jobs | Routines | Scheduled tasks | Scheduled tasks |
 | Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The next scheduled check |
-| User approval | None beyond Secrets | None beyond Secrets | Each new site a job reaches, once |
+| User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
 
 On Grok and Dot each run can start on a fresh machine, so store the Bridge token in Secrets with
 `pair --host KIND --print-token`. On Dot, confirm that a later task can read the Secrets before you
@@ -40,14 +40,22 @@ exit `config` or `auth`; exchange a new one and run again.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
 token in `~/.config/garmin/wrist-bridge-token`, where `pair --wait` saves it; chat and scheduled
-jobs share the home directory. Do not use `--print-token` on Muse.
+jobs share the home directory. Do not use `--print-token` on Muse. If a later run finds no token,
+Muse replaced the machine: pair again.
 
-**Approvals.** The first time a scheduled job reaches a site, Muse holds the run on a review card
-until someone approves it: GitHub for `update`, Wrist Bridge, and possibly Garmin. Before the first
-scheduled run, tell the user to choose "Always allow this scheduled task" on each of these cards.
-Only the user can grant it, and nothing reaches the watch until they do. After the first scheduled
-time, check the run in Muse and say which card, if any, is still waiting.
+**Approvals.** Muse holds a request to a site it has not been allowed to reach on a review card,
+which appears in the side panel's shield tab or above the message box as a task that needs review.
+Three sites need it: GitHub (cloning and `update`), `personal.connectapi.garmin.com` and
+`wrist-bridge-production.up.railway.app`. On each card the user picks the option that always allows
+the site (Chinese interface: 「這個網站一律允許」). That covers the chat and every scheduled job,
+including one that has read health data. The option that allows only one scheduled task has to be
+picked again for each job and each site, and a card left unanswered times out and skips that run,
+so do not suggest it. Ask for the three approvals during setup in chat, before any job is created.
+A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
+tell the user where the card is, then run again.
 
-**Not yet verified on Muse.** Whether a scheduled job can use the connector's helper, since its
-sandbox may withhold the credential, and whether a job can still post a card after it has read
-health data. Until both are confirmed, tell the user that Muse's daily watch cards are in testing.
+**Verified on Muse.** A scheduled job exchanged the key with the connector's helper, ran `check`
+and `morning --preview`, and posted to Wrist Bridge after reading health data, with no approval
+waiting. **Not yet verified:** pairing a watch, a real card reaching the watch, and the daily jobs
+that `setup` creates. Until those are confirmed, tell the user that Muse's daily watch cards are in
+testing.
