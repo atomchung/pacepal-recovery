@@ -425,8 +425,11 @@ def copy_transcripts(ctx, run_dir):
     return moved
 
 
-def tool_outputs(run_dir, limit_each=4000, limit_total=24000):
-    """Shell outputs the assistant read that carry data (JSON), in turn order, from the saved transcripts."""
+def tool_outputs(run_dir, limit_each=16000, limit_total=48000):
+    """Shell outputs the assistant read that carry data (JSON), in turn order, from the saved transcripts.
+
+    One `brief.py` result with its task evidence, guide and input runs past 8 KB; each output is kept
+    whole up to `limit_each` so the judge can trace every number the reply states."""
     chunks, total = [], 0
     for path in sorted(pathlib.Path(run_dir).glob("transcript-*.jsonl")):
         bash_ids = set()

@@ -547,6 +547,17 @@ class TranscriptTests(unittest.TestCase):
         self.assertLess(out.index("first"), out.index("second"))
         self.assertEqual(runner.copy_transcripts(Ctx(), run_dir), [])  # already moved
 
+    def test_a_long_brief_result_reaches_the_judge_whole(self):
+        run_dir = self.root / "run-long"
+        run_dir.mkdir()
+        evidence = {"kind": "morning", "padding": "x" * 9000, "training_day_median_load": 70}
+        rows = [{"message": {"content": [{"type": "tool_use", "name": "Bash", "id": "t1"}]}},
+                {"message": {"content": [{"type": "tool_result", "tool_use_id": "t1",
+                                          "content": json.dumps(evidence)}]}}]
+        (run_dir / "transcript-01-aaaa.jsonl").write_text(
+            "\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+        self.assertIn('"training_day_median_load": 70', runner.tool_outputs(run_dir))
+
 
 class CheckoutModuleTests(unittest.TestCase):
     def test_parallel_loads_each_see_their_own_scripts(self):
