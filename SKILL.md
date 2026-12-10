@@ -75,16 +75,16 @@ only when they help. A reported symptom replaces this shape with the one under S
 
 When the user reports pain, illness, chest pain or tightness, or dizziness:
 
-- With a watch paired, run `morning --refresh`: today's card advises no training. After chest pain,
-  tightness or dizziness, it advises only rest and medical care, not even a walk.
+- With a watch paired, run `morning --refresh`: today's card advises no training; after chest pain,
+  tightness or dizziness, only rest and medical care, no walk.
 - Reply in chat:
   1. The first line stops training, including any planned session.
   2. The second line advises medical care and names the warning signs that need urgent care.
   3. Readings may appear only after those lines, and only to say they cannot rule the symptom
      out.
 
-A wearable reading cannot clear a symptom, so reassurance from one could delay care. Keep the
-symptom's details out of watch text.
+A wearable reading cannot clear a symptom, so reassurance from one could delay care. Keep
+symptom details out of watch text.
 
 ## Judging the evidence
 
