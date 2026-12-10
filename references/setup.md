@@ -3,8 +3,8 @@
 ## What the host needs
 
 PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
-Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say which one before you
-ask for any key.
+Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one, say which before asking for a key.
+Per-host steps: [hosts.md](hosts.md).
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout. Then check that
@@ -34,7 +34,7 @@ host job IDs. Keep credentials, codes and health readings out of it.
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
 2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
    They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
-   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A pasted key is exposed and has to be replaced.
+   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。"
 3. Run `check`. The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
