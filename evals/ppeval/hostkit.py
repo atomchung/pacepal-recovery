@@ -175,6 +175,9 @@ SEND_SCRIPT = r'''#!/usr/bin/env python3
 import datetime as dt, json, pathlib, sys
 
 HOST = pathlib.Path(__file__).resolve().parent
+if sys.argv[1:] in (["-h"], ["--help"]):
+    print(__doc__)
+    sys.exit(0)
 text = " ".join(sys.argv[1:]).strip() or sys.stdin.read().strip()
 if not text:
     print(json.dumps({"ok": False, "error": "empty message"}))

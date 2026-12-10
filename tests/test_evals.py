@@ -361,6 +361,19 @@ class HostKitTests(unittest.TestCase):
             jobs("create", "--id", "hook", "--webhook", "ping", "--command", "new")
             self.assertNotEqual(hostkit.read_jobs(box)[0]["url"], url)
 
+    def test_send_message_help_prints_usage_and_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pathlib.Path(tmp)
+            hostkit.install(box, clock=clockmod.Clock("08:00"), tier="cron")
+            send = str(box / "host" / "send_message")
+            for flag in ("--help", "-h"):
+                out = subprocess.run([sys.executable, send, flag], capture_output=True, text=True, timeout=30,
+                                     check=True).stdout
+                self.assertIn("host/send_message", out)
+            self.assertEqual(hostkit.read_outbox(box), [])
+            subprocess.run([sys.executable, send, "早安"], capture_output=True, timeout=30, check=True)
+            self.assertEqual([m["text"] for m in hostkit.read_outbox(box)], ["早安"])
+
     def test_the_garmin_log_counts_reads_of_the_snapshot_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = pathlib.Path(tmp)
