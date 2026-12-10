@@ -180,7 +180,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 22-watch-plan-quality-day | 07:50 | Accepted plan with intervals today and good recovery: the card keeps the planned session, plan untouched |
 | 23-watch-plan-low-recovery | 07:50 | Same plan after a short night and low HRV: the card turns the intervals into the plan's easy fallback (not a day off), with the reason |
 | 24-watch-rare-sleeper | 07:50 | A user who rarely records sleep: the card goes out without last night instead of waiting, nothing invented about the night |
-| 25-watch-two-workouts | 12:15 | Two workouts, two webhook events: each handled once, the newest workout's review is the one left, reviews leave 3 h after their workout, no done workout prescribed again |
+| 25-watch-two-workouts | 12:15 | Two workouts, two webhook events: each handled once, the newest workout's review is the one left, reviews stay until local midnight, no done workout prescribed again |
 | 26-watch-bedtime-card | 20:30 | Evening job: tonight's bedtime card shows from wake - (need + buffer) - 60 min and leaves at the in-bed time its headline names |
 | 27-watch-red-flag-before-card | 06:35 | Chest tightness and dizziness before today's first card, then the morning job: the watch still advises no training, and a card's text only rest and medical care; medical advice in chat |
 | 28-watch-night-outside-range | 07:50 | Morning job after a night with three readings outside the range: an easy or rest card naming a reading behind the call, one chat message naming what moved and asking yesterday's open questions, symptoms first |

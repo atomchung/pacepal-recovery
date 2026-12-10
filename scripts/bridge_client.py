@@ -221,7 +221,7 @@ class BridgeClient:
         result = self._request("PUT", f"/v1/agent/cards/{slot}", card, what=f"writing the {slot} card", retry=True)
         ver, disposition = result.get("ver"), result.get("disposition")
         if not ((type(ver) is int and ver >= 1) or disposition in (
-                "superseded", "held", "recorded", "expired", "suppressed")):
+                "superseded", "recorded", "expired", "suppressed")):
             raise bad_answer(f"writing the {slot} card")
         return result
 

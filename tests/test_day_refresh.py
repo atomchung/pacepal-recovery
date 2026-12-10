@@ -48,15 +48,11 @@ class LoadGarmin(support.FakeGarmin):
 class RefreshBridge(support.FakeBridge):
     """FakeBridge that answers a quiet replace the way the contract describes."""
 
-    def __init__(self, *, held=False, reject=None, **kwargs):
+    def __init__(self, *, reject=None, **kwargs):
         super().__init__(**kwargs)
-        self.held = held
         self.reject = reject  # a field Bridge names in a 422 answer
 
     def put_card(self, slot, card):
-        if self.held:
-            self.put_calls.append((slot, card))
-            return {"disposition": "held", "duplicate": False}
         if self.reject:
             raise errors.BriefError(errors.CONFIG, f"Wrist Bridge refused the card [field={self.reject}]",
                                     http_status=422, field=self.reject)
@@ -185,14 +181,16 @@ class DayRefreshTest(support.CliCase):
 
     # --- submitting a refresh ---
 
-    def test_refresh_replaces_quietly_and_keeps_the_mornings_pose(self):
+    def test_a_refresh_from_the_chat_goes_on_the_face_and_keeps_the_mornings_pose(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
         code, out = self.submit_refresh({"detail": "已跑完四十分鐘，今天剩下伸展與早睡。", "sub": "晚上伸展早睡"},
                                         bridge=bridge)
         self.assertEqual(code, 0, out)
         slot, payload = bridge.put_calls[0]
         self.assertEqual(slot, "morning")
-        self.assertEqual((payload["replace"], payload["quiet"], payload["expected_slot_ver"]), (True, True, 0))
+        # The chat changed the day and no other card carries it: an ordinary replace the face shows.
+        self.assertEqual((payload["replace"], payload["expected_slot_ver"]), (True, 0))
+        self.assertNotIn("quiet", payload)
         self.assertEqual((payload["state"], payload["tone"], payload["headline"]), ("push", "good", "恢復 72/100"))
         self.assertEqual(payload["detail"], "已跑完四十分鐘，今天剩下伸展與早睡。")
         self.assertNotIn("decay", payload)
@@ -201,7 +199,7 @@ class DayRefreshTest(support.CliCase):
         self.assertGreater(action["ver"], 1)
         self.assertEqual((out["status"], out["tasks"]), ("done", []))
         support.assert_card_valid(self, "morning", {k: v for k, v in payload.items()
-                                                    if k not in ("replace", "quiet", "expected_slot_ver")})
+                                                    if k not in ("replace", "expected_slot_ver")})
 
     def test_skip_leaves_the_card_as_it_is(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
@@ -263,18 +261,19 @@ class DayRefreshTest(support.CliCase):
         card = zh_card(plan="今日另排：輕鬆跑三十分鐘")
         self.assertEqual(cards.sync_response_bytes("morning", card, quiet=True),
                          cards.sync_response_bytes("morning", card) + len("recall") - len("seen"))
+        # The contract's limit fits the widest plan: shortening shows only under a smaller one.
+        limit = 829
+        real = cards.limits.get
+        self.enterContext(patch.object(cards.limits, "get", lambda *keys, **kw: limit
+                                       if keys == ("max_sync_response_bytes",) else real(*keys, **kw)))
         quiet_card, loud_card = dict(card, plan=ZH_PLAN), dict(card, plan=ZH_PLAN)
         cards.fit_plan_to_watch("morning", quiet_card, quiet=True)
         cards.fit_plan_to_watch("morning", loud_card)
         self.assertLess(len(quiet_card["plan"]), len(loud_card["plan"]))
-        limit = support.load_limits()["max_sync_response_bytes"]
         self.assertLessEqual(cards.sync_response_bytes("morning", quiet_card, quiet=True), limit)
 
-    def test_refresh_on_a_held_day_or_without_a_card_on_bridge_ends_quietly(self):
+    def test_refresh_without_a_card_on_bridge_ends_quietly(self):
         answer = {"detail": "Walk.", "sub": "Walk 20min"}
-        bridge = RefreshBridge(held=True, cards={"morning": morning_card()})
-        code, out = self.submit_refresh(answer, bridge=bridge)
-        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "held"))
         # Bridge refuses a quiet card when today has no morning card to replace.
         bridge = RefreshBridge(reject="quiet", cards={"morning": morning_card()})
         code, out = self.submit_refresh(answer, bridge=bridge)
@@ -362,26 +361,16 @@ class DayRefreshTest(support.CliCase):
                       garmin=garmin, bridge=bridge)
         return self.task(out, "activity_card")
 
-    def test_a_published_review_is_followed_by_the_morning_refresh_task(self):
-        garmin = LoadGarmin(acts=[run_workout(101, "07:00")])
-        bridge = support.FakeBridge(cards={"morning": morning_card()})
-        task = self.activity_task(bridge, garmin)
-        code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T08:00", garmin=garmin, bridge=bridge)
-        self.assertEqual(code, 0, out)
-        self.assertEqual(out["actions_taken"][0]["result"], "published")
-        self.assertEqual([t["kind"] for t in out["tasks"]], ["morning_refresh"])
-        self.assertEqual(out["status"], "needs_agent")
-        # Recording the workout without a card leaves today's advice alone.
-        bridge = support.FakeBridge(cards={"morning": morning_card()})
-        task = self.activity_task(bridge, LoadGarmin(acts=[run_workout(101, "07:00")]))
-        code, out = self.submit(task, {"decision": "record_only"}, now=f"{DAY}T08:00",
-                                garmin=LoadGarmin(acts=[run_workout(101, "07:00")]), bridge=bridge)
-        self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "recorded", []))
-        # Without a morning card there is nothing to refresh.
-        bridge = support.FakeBridge()
-        task = self.activity_task(bridge, garmin)
-        code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T08:00", garmin=garmin, bridge=bridge)
-        self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "published", []))
+    def test_no_refresh_task_follows_a_review(self):
+        # Today's advice rides in the workout answer (`today`): no separate refresh task follows.
+        for answer in ({"detail": "Nice easy run."}, {"decision": "record_only"}):
+            with self.subTest(answer=answer):
+                garmin = LoadGarmin(acts=[run_workout(101, "07:00")])
+                bridge = support.FakeBridge(cards={"morning": morning_card()})
+                task = self.activity_task(bridge, garmin)
+                code, out = self.submit(task, answer, now=f"{DAY}T08:00", garmin=garmin, bridge=bridge)
+                self.assertEqual((code, out["tasks"], out["status"]), (0, [], "done"))
+                self.assertEqual([s for s, _ in bridge.put_calls], ["day"])
 
     def test_no_refresh_follows_a_review_when_the_morning_service_is_off(self):
         # Like the step_goal wake: a stopped morning service's card is left alone.
@@ -391,11 +380,14 @@ class DayRefreshTest(support.CliCase):
                                      "--services", "bedtime", "activity",
                                      event={"reason": "activity_completed"}, bridge=bridge, garmin=garmin)
         task = self.task(res, "activity_card")
+        code, out = self.submit(task, {"detail": "Nice easy run.", "today": {"detail": "Rest.", "sub": "Rest"}},
+                                now=f"{DAY}T16:01", garmin=garmin, bridge=bridge)
+        self.assertEqual((code, out.get("field")), (CONFIG, "today"))
         code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T16:01", garmin=garmin, bridge=bridge)
         self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "published", []))
         self.assertNotIn("morning_refresh", [a["step"] for a in out["actions_taken"]])
 
-    def test_the_next_fresh_workout_follows_before_the_refresh(self):
+    def test_the_next_fresh_workout_follows_the_review(self):
         garmin = LoadGarmin(acts=[run_workout(101, "07:00"), run_workout(102, "08:00")])
         bridge = support.FakeBridge(cards={"morning": morning_card()})
         task = self.activity_task(bridge, garmin, clock="09:00")
@@ -404,7 +396,7 @@ class DayRefreshTest(support.CliCase):
         nxt = self.task(out, "activity_card")
         self.assertEqual((code, nxt["evidence"]["activity"]["id"]), (0, 102))
         code, out = self.submit(nxt, {"detail": "Second run done."}, now=f"{DAY}T09:01", garmin=garmin, bridge=bridge)
-        self.assertEqual((code, [t["kind"] for t in out["tasks"]]), (0, ["morning_refresh"]))
+        self.assertEqual((code, out["tasks"]), (0, []))
         self.assertEqual([s for s, _ in bridge.put_calls], ["day", "day"])
 
     def test_contract_lists_the_recall_decay_and_step_goal_event(self):

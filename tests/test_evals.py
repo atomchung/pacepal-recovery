@@ -517,7 +517,7 @@ class WatchCardScenarioTests(unittest.TestCase):
 
         def review(ver, end):
             return {"slot": "day", "for_date": today, "ver": ver, "state": "payoff", "activity_end_at": end,
-                    "show_at": end + 600, "expires_at": end + scenarios.REVIEW_WINDOW_S}
+                    "show_at": end + 600, "expires_at": c.clock.epoch(1, 0, 0)}
 
         def receipts(n):
             return [{"for_date": today, "delivery_key": f"k{i}", "ver": 0} for i in range(n)]

@@ -93,5 +93,5 @@
 | `sub` | **26 字元** | 可印 UTF-8 BMP，單行，不可空白。助理端另外限制：有中文 12 字（`brief.py` 驗證） |
 | `plan`（選填） | **72 字元** | 可印 UTF-8 BMP；晨卡的課表是長按閱讀頁的下一頁，標題「今日課表」。助理端另外限制一頁 4 行：有中文 41 字、英文 80 字元（`brief.py` 與 `coach validate` 驗證） |
 | `detail` | **120 字元** | 可印 UTF-8 BMP，依中英文字寬斷行。助理端另外限制一頁 4 行：有中文 41 字、英文 80 字元（`brief.py` 驗證）；Bridge 不拒收較長的舊卡 |
-| 整包同步回應 JSON | **829 bytes** | 原生 UTF-8 compact JSON，含 `ver`、`card`、`next_at`、`agent_seen_at` 與等待晨卡標記 `mw`；各欄位都寫滿字數上限的中文卡加上 `mw` 剛好放得下，`plan` 放不下時先省略 |
+| 整包同步回應 JSON | **1515 bytes** | 原生 UTF-8 compact JSON，含 `ver`、`card`、`next_at`、`agent_seen_at`、等待晨卡標記 `mw`，練後回顧另帶同一天的今日建議 `today`；各欄位都寫滿字數上限的中文回顧卡、今日建議加上 `mw` 剛好放得下，放不下時先省略今日建議的 `plan`，再省略回顧的 `plan` |
 | 卡片最長效期 | **18 小時（64,800 秒）** | 統一規則 `expires_at_from_now`：`expires_at > show_at`、`expires_at > now`、`expires_at - now <= 64800` |

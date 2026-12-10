@@ -134,30 +134,31 @@ class ActivityDeliveryTest(support.CliCase):
 
     # --- watch ---
 
-    def test_older_and_undated_workouts_are_recorded_and_a_recent_one_goes_to_the_agent(self):
+    def test_every_workout_goes_to_the_agent_oldest_first_with_how_long_ago_it_ended(self):
         self.rows.append(dict(workout(103, "19:10", "walking"), elapsedDuration=None))  # no end time
         out, task = self.prepare("20:00")
-        recorded = [a for a in out["actions_taken"] if a["result"] == "recorded"]
-        self.assertEqual(sorted(a["activity_id"] for a in recorded), ["101", "103"])
+        # Nothing is recorded on its own: the coach decides for every workout, however old.
+        self.assertEqual(self.bridge.put_calls, [])
         self.assertEqual(out["actions_taken"][-1]["result"], "awaiting_agent")
         self.assertEqual((task["kind"], task["guide"], task["evidence"]["activity"]["id"]),
-                         ("activity_card", "references/cards.md", 102))
-        self.assertEqual(task["evidence"]["remaining_activities"], 0)
-        payloads = {p["activity_key"]: p for _, p in self.bridge.put_calls}
-        self.assertEqual(len(payloads), 2)
-        for aid, ended in ((101, True), (103, False)):
-            payload = payloads[orchestrator.activity_key(self.bridge.token, DAY, aid)]
-            self.assertTrue(payload["record_only"])
-            self.assertNotIn("detail", payload)
-            self.assertEqual("activity_end_at" in payload, ended)
+                         ("activity_card", "references/cards.md", 101))
+        self.assertEqual(task["evidence"]["activity"]["ended_minutes_ago"], 11 * 60 + 30)
+        self.assertEqual(task["evidence"]["remaining_activities"], 2)
+        code, result = self.submit(task, {"decision": "record_only"}, now=at("20:01"))
+        self.assertEqual(code, 0, result)
+        ago = {}
+        for clock in ("20:02", "20:03"):
+            nxt = self.task(result, "activity_card")
+            ago[nxt["evidence"]["activity"]["id"]] = nxt["evidence"]["activity"]["ended_minutes_ago"]
+            code, result = self.submit(nxt, {"decision": "record_only"}, now=at(clock))
+        self.assertEqual((code, result["tasks"]), (0, []))
+        self.assertEqual(ago, {102: 32, 103: None})
+        undated = [p for _, p in self.bridge.put_calls if "activity_end_at" not in p]
+        self.assertEqual(len(undated), 1)
+        self.assertTrue(undated[0]["record_only"])
         # The delivery key reveals no Garmin ID.
-        self.assertFalse(any("101" in key for key in payloads))
-        # A rerun does not record them again and still hands out the recent one.
-        _, again = self.prepare("20:05")
-        self.assertEqual(again["evidence"]["activity"]["id"], 102)
-        self.assertEqual(len(self.bridge.put_calls), 2)
-
-    def test_published_card_then_the_next_workout_then_a_morning_refresh(self):
+        self.assertFalse(any("101" in p["activity_key"] for _, p in self.bridge.put_calls))
+    def test_one_answer_reviews_the_workout_and_rewrites_today_quietly(self):
         self.rows[0] = workout(101, "18:00", "strength_training")
         self.bridge.cards["morning"] = self.morning_card()
         out, task = self.prepare("19:40")
@@ -165,31 +166,117 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual(task["evidence"]["morning_context"],
                          {"ver": 5, "state": "easy", "tone": "good", "headline": "EASY DAY", "sub": "Easy 30min",
                           "detail": "Keep it easy."})
-        code, result = self.submit(task, {"detail": "Strong lift; stretch tonight."}, now=at("19:41"))
+        code, result = self.submit(task, {"detail": "Strong lift; stretch tonight.",
+                                          "today": {"detail": "Lift done; keep the run very easy.", "sub": "Easy 20min"}},
+                                   now=at("19:41"))
         self.assertEqual(code, 0, result)
-        published = result["actions_taken"][0]
-        self.assertEqual((published["result"], published["activity_id"]), ("published", "101"))
+        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]][:2],
+                         [("activity", "published"), ("morning_refresh", "published")])
+        self.assertEqual(result["actions_taken"][0]["activity_id"], "101")
         card = self.sent("day")
         support.assert_card_valid(self, "day", card, support.epoch(at("19:41")))
         self.assertEqual((card["detail"], card["state"]), ("Strong lift; stretch tonight.", "payoff"))
+        # The review is on the face: today's advice goes to the long-press only.
+        today = self.sent("morning")
+        self.assertEqual((today["detail"], today["quiet"], today["replace"], today["headline"]),
+                         ("Lift done; keep the run very easy.", True, True, "EASY DAY"))
+        self.assertFalse(result["actions_taken"][1]["on_face"])
         # Garmin is not read again for the card: the follow-up reads it for the next workout only.
         nxt = self.task(result, "activity_card")
         self.assertEqual(nxt["evidence"]["activity"]["id"], 102)
+        self.assertEqual(nxt["evidence"]["morning_context"]["detail"], "Lift done; keep the run very easy.")
         code, result = self.submit(nxt, {"detail": "Easy run done."}, now=at("19:45"))
         self.assertEqual(code, 0, result)
-        self.assertEqual([a["result"] for a in result["actions_taken"]][:2], ["published", "awaiting_agent"])
-        self.assertEqual([a["step"] for a in result["actions_taken"]], ["activity", "morning_refresh"])
-        refresh = self.task(result, "morning_refresh")
-        self.assertEqual(refresh["evidence"]["current_card"]["headline"], "EASY DAY")
+        # Today was not in the answer: no refresh task follows.
+        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]], [("activity", "published")])
+        self.assertEqual(result["tasks"], [])
         # After the last workout no wait was reported to Bridge: catching up says nothing.
         self.assertEqual(self.bridge.checkin_calls, [])
 
+    def test_record_only_with_a_today_rewrite_puts_today_on_the_face(self):
+        self.rows.pop(0)
+        self.bridge.cards["morning"] = self.morning_card()
+        _, task = self.prepare("19:40")
+        code, result = self.submit(task, {"decision": "record_only", "today": {"detail": "Run done; rest now.", "sub": "Rest"}},
+                                   now=at("19:41"))
+        self.assertEqual(code, 0, result)
+        self.assertEqual([a["result"] for a in result["actions_taken"]], ["recorded", "published"])
+        today = self.sent("morning")
+        self.assertNotIn("quiet", today)
+        self.assertTrue(result["actions_taken"][1]["on_face"])
+
+    def test_the_answer_rewrites_tonights_bedtime_card_keeping_its_window(self):
+        self.rows.pop(0)
+        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 22:30",
+                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("21:30")),
+                 "expires_at": support.epoch(at("22:30"))}
+        self.bridge.cards["bedtime"] = night
+        _, task = self.prepare("19:40")
+        self.assertEqual(task["evidence"]["bedtime_context"],
+                         {"ver": 7, "headline": "BED 22:30", "sub": "Lights out", "detail": "Wind down."})
+        code, result = self.submit(task, {"detail": "Run done.", "bedtime": {"detail": "Hard run: in bed on time."}},
+                                   now=at("19:41"))
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]],
+                         [("activity", "published"), ("bedtime", "rewritten")])
+        sent = self.sent("bedtime")
+        self.assertEqual((sent["detail"], sent["headline"], sent["sub"], sent["show_at"], sent["expires_at"]),
+                         ("Hard run: in bed on time.", "BED 22:30", "Lights out", night["show_at"],
+                          night["expires_at"]))
+
+    def test_a_retried_answer_keeps_today_quiet_next_to_the_review(self):
+        self.rows.pop(0)
+        self.bridge.cards["morning"] = self.morning_card()
+        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 22:30",
+                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("21:30")),
+                 "expires_at": support.epoch(at("22:30"))}
+        self.bridge.cards["bedtime"] = night
+        _, task = self.prepare("19:40")
+        today = {"detail": "Run done; rest now.", "sub": "Rest"}
+        # A bedtime line too long for the face is refused before anything is written.
+        code, out = self.submit(task, {"detail": "Run done.", "today": today,
+                                       "bedtime": {"detail": "Sleep.", "sub": "x" * 40}}, now=at("19:41"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "sub"))
+        self.assertEqual(self.bridge.put_calls, [])
+        # The review lands, then Bridge fails on Today: the task stays open.
+        original = self.bridge.put_card
+
+        def fail_on_morning(slot, card):
+            if slot == "morning":
+                raise errors.BriefError(errors.TRANSIENT, "synthetic failure")
+            return original(slot, card)
+        self.bridge.put_card = fail_on_morning
+        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:42"))
+        self.assertEqual(code, errors.exit_code(errors.TRANSIENT))
+        self.bridge.put_card = original
+        # The retry finds the review already sent and still writes Today quietly.
+        answer_once(self.bridge, {"duplicate": True, "disposition": None})
+        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:43"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_sent", "published"])
+        self.assertTrue(self.sent("morning")["quiet"])
+
+    def test_a_wrong_rewrite_writes_nothing(self):
+        self.rows.pop(0)
+        _, task = self.prepare("19:40")
+        # No morning card and no bedtime card: there is nothing to rewrite.
+        for answer, field in (({"detail": "Run done.", "today": {"detail": "Rest."}}, "today"),
+                              ({"detail": "Run done.", "bedtime": {"detail": "Sleep."}}, "bedtime")):
+            with self.subTest(field=field):
+                code, out = self.submit(task, answer, now=at("19:41"))
+                self.assertEqual((code, out.get("field")), (CONFIG, field))
+        self.bridge.cards["morning"] = self.morning_card()
+        _, task = self.prepare("19:42")
+        code, out = self.submit(task, {"detail": "Run done.", "today": {"detail": "x" * 121}}, now=at("19:43"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "detail"))
+        self.assertEqual(self.bridge.put_calls, [])
     def test_without_a_morning_card_the_last_workout_needs_no_refresh(self):
+        self.rows.pop(0)
         _, task = self.prepare("19:40")
         code, result = self.submit(task, {"detail": "Easy run done."}, now=at("19:41"))
         self.assertEqual((code, result["status"], result["tasks"]), (0, "done", []))
-
     def test_record_only_decision_sends_no_card(self):
+        self.rows.pop(0)
         _, task = self.prepare("19:40")
         code, result = self.submit(task, {"decision": "record_only"}, now=at("19:41"))
         self.assertEqual(code, 0, result)
@@ -202,39 +289,38 @@ class ActivityDeliveryTest(support.CliCase):
         _, task = self.prepare("19:50")
         code, out = self.submit(task, {"decision": "record_only", "detail": "Walk."}, now=at("19:51"))
         self.assertEqual((code, out.get("field")), (CONFIG, "detail"))
-
-    def test_a_card_past_its_window_at_submit_is_recorded_only(self):
-        _, task = self.prepare("19:40")  # 101 ended at 08:30: recorded at once
-        # 3 h after the 19:30 end.
+    def test_a_late_answer_still_publishes_until_midnight(self):
+        self.rows.pop(0)
+        _, task = self.prepare("19:40")
+        # 3 h after the 19:30 end the review still goes on the watch.
         code, result = self.submit(task, {"detail": "Easy run done."}, now=at("22:31"))
-        self.assertEqual(result["actions_taken"][0]["result"], "recorded")
-        self.assertNotIn("detail", self.sent("day"))
-        # A night action shows for 30 minutes only.
+        self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "published"))
+        self.assertEqual(self.sent("day")["expires_at"], support.epoch("2026-01-11T00:00"))
+        # A night action shows for 30 minutes only: after them the answer is refused, not recorded.
         self.bridge = support.FakeBridge()
         _, task = self.prepare("19:40")
-        code, result = self.submit(task, {"detail": "Cool down now.", "night_action": True}, now=at("20:01"))
-        self.assertEqual(result["actions_taken"][0]["result"], "recorded")
+        code, out = self.submit(task, {"detail": "Cool down now.", "night_action": True}, now=at("20:01"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "night_action"))
+        self.assertEqual(self.bridge.put_calls, [])
         # Another day: too late for any card.
         self.bridge = support.FakeBridge()
         _, task = self.prepare("19:40")
-        sent = len(self.bridge.put_calls)
         code, out = self.submit(task, {"detail": "Easy run done."}, now="2026-01-11T07:00")
         self.assertEqual((code, out["status"]), (NOTHING_TO_DO, "expired"))
-        self.assertEqual(len(self.bridge.put_calls), sent)
-
+        self.assertEqual(self.bridge.put_calls, [])
     def test_only_explicit_night_action_gets_short_end_bound(self):
+        self.rows.pop(0)
         _, task = self.prepare("19:40")
         self.submit(task, {"detail": "Cool down now."}, now=at("19:41"))
         normal = self.sent("day")
         self.assertNotIn("night_action", normal)
-        self.assertEqual(normal["expires_at"] - normal["activity_end_at"], 3 * 3600)
+        self.assertEqual(normal["expires_at"], support.epoch("2026-01-11T00:00"))
         self.bridge = support.FakeBridge()
         _, task = self.prepare("19:40")
         self.submit(task, {"detail": "Cool down now.", "night_action": True}, now=at("19:41"))
         urgent = self.sent("day")
         self.assertTrue(urgent["night_action"])
         self.assertEqual(urgent["expires_at"] - urgent["activity_end_at"], 30 * 60)
-
     def test_late_workout_card_ends_at_midnight(self):
         self.rows[1] = workout(102, "22:30")
         _, task = self.prepare("23:10")
@@ -242,10 +328,11 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual(self.sent("day")["expires_at"], support.epoch("2026-01-11T00:00"))
 
     def test_bridge_dispositions_are_reported_without_a_version(self):
-        for answer, code, result in (({"disposition": "held"}, 0, "recorded"),
+        for answer, code, result in (({"disposition": "recorded"}, 0, "recorded"),
                                      ({"disposition": "superseded"}, NOTHING_TO_DO, "superseded")):
             with self.subTest(disposition=answer["disposition"]):
                 self.bridge = support.FakeBridge()
+                self.rows[:] = [workout(102, "19:00", "running")]
                 _, task = self.prepare("19:40")
                 answer_once(self.bridge, answer)
                 got, out = self.submit(task, {"detail": "Cool down now."}, now=at("19:41"))
@@ -297,8 +384,8 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual(len(self.bridge.checkin_calls), 1)
         # Every synced workout handled: a later wake waits for one still on its way to Garmin.
         self.garmin._acts = [workout(101, "08:00")]
-        _, out = self.call("activity", "--channel", "watch", "--tz", TZ, "--now", at("20:05"))
-        self.assertEqual(out["actions_taken"][0]["result"], "recorded")
+        _, task = self.prepare("20:05")
+        self.assertEqual(self.submit(task, {"decision": "record_only"}, now=at("20:06"))[0], 0)
         code, out = self.activity("20:10")
         self.assertEqual((code, out["status"]), (NOT_READY, "awaiting_activity"))
         self.assertEqual(self.bridge.checkin_calls[-1]["result"], "awaiting_activity")

@@ -24,8 +24,8 @@ from errors import done, later
 from garmin_client import make_garmin
 from protocol import Step, action, new_task, run_result
 
-ACTIVITY_CARD_HOURS = 3
 NIGHT_ACTION_MINUTES = 30
+BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger once answered
 OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
@@ -289,12 +289,13 @@ def morning_card_task(ctx, status, history=None, *, replace=False):
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task]), facts
 
 
-def refresh(ctx, *, first_card=False):
-    """Evidence for a quiet rewrite of today's morning card for the rest of the day.
+def refresh(ctx, *, first_card=False, on_face=False):
+    """Evidence for a rewrite of today's advice for the rest of the day.
 
-    With first_card (the chat changed the day), a day without a morning card gets its first card
-    now, without the wait for sleep: the morning run then finds it published, whatever that run can
-    read of the chat."""
+    on_face: no other card carries the rewrite (the chat changed the day), so it goes on the face
+    as a new card; otherwise it is quiet, for the long-press only. With first_card, a day without
+    a morning card gets its first card now, without the wait for sleep: the morning run then finds
+    it published, whatever that run can read of the chat."""
     status = watch_status(ctx)
     today = ctx.today
     current = slot_card(status, "morning", today)
@@ -312,7 +313,7 @@ def refresh(ctx, *, first_card=False):
              "planned_sessions": coach.find_today_sessions(ctx.plan(), today), "requests": garmin.requests}
     journal_evidence(ctx, facts)
     task = ctx.task("morning_refresh", today, facts, expected_slot_ver=slot_revision(status, "morning"),
-                    card_lang=card_lang(ctx.options.lang, status), current=current)
+                    card_lang=card_lang(ctx.options.lang, status), current=current, quiet=not on_face)
     return Step([action("morning_refresh", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
@@ -372,6 +373,34 @@ def bedtime_chat(ctx, *, force=False):
     return Step([action("bedtime", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
+def bedtime_coach(ctx):
+    """The evening run hands tonight's bedtime card to the agent, to rewrite it with today's
+    context, until the agent answered for that night; the card published after the morning card
+    stays when the agent writes nothing."""
+    status = watch_status(ctx)
+    night = tonight_bedtime_card(ctx, status)
+    if night is None:
+        return Step([])
+    if state.chat_delivered(night["for_date"], BEDTIME_COACH):
+        return Step.stopped("bedtime", done("already_done", f"the bedtime card for {night['for_date']} "
+                                                 "was already rewritten"))
+    today = ctx.today
+    garmin = ctx.garmin
+    _, _, complete, done_today = ev.fetch_morning_activities(garmin, ctx.tz, ctx.now)
+    morning = slot_card(status, "morning", today, ctx.now_ts)
+    facts = {"kind": "bedtime_card", "date": today, "night_of": night["for_date"], "timezone": str(ctx.tz),
+             "checked_at": ev.hhmm(ctx.now), "current_card": visible_card(night),
+             "in_bed_by": ev.hhmm(dt.datetime.fromtimestamp(night["expires_at"], ctx.tz)),
+             "shows_at": ev.hhmm(dt.datetime.fromtimestamp(night["show_at"], ctx.tz)),
+             "today_activities": done_today, "activities_complete": complete,
+             "today_load": ev.read_today_load(garmin, ctx.now.date()),
+             "morning_context": visible_card(morning) if morning else None, "requests": garmin.requests}
+    journal_evidence(ctx, facts)
+    task = ctx.task("bedtime_card", night["for_date"], facts, card_lang=card_lang(ctx.options.lang, status),
+                    current=night, expected_slot_ver=slot_revision(status, "bedtime"))
+    return Step([action("bedtime", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
 # ---------- workouts ----------
 
 def activity_key(token, for_date, activity_id):
@@ -380,15 +409,13 @@ def activity_key(token, for_date, activity_id):
 
 
 def card_deadline(end_at, now, tz, night_action=False):
-    """Until when a workout card is worth showing: 3 h after the end (30 min for a night action),
-    and at the latest local midnight unless it is a night action."""
-    if end_at is None:
-        return None
-    deadline = end_at + (NIGHT_ACTION_MINUTES if night_action else ACTIVITY_CARD_HOURS * 60) * 60
-    if not night_action:
-        midnight = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), tzinfo=tz)
-        deadline = min(deadline, int(midnight.timestamp()))
-    return deadline
+    """Until when a workout card stays readable: local midnight (Bridge also ends it when tonight's
+    bedtime card starts), or 30 minutes after the end for a night action. None: a night action
+    without an end time."""
+    if night_action:
+        return None if end_at is None else end_at + NIGHT_ACTION_MINUTES * 60
+    midnight = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), tzinfo=tz)
+    return int(midnight.timestamp())
 
 
 def record_only(ctx, today, item, key):
@@ -412,17 +439,24 @@ def activity_context(ctx, status, facts, plan):
         facts["planned_session"] = session
     morning = slot_card(status, "morning", today, ctx.now_ts) if status else None
     facts["morning_context"] = visible_card(morning) if morning else None
-    night = slot_card(status, "bedtime", ev.bedtime_anchor(ctx.now, watch=True).isoformat(), ctx.now_ts) if status else None
-    facts["bedtime_context"] = ({k: night[k] for k in ("ver", "headline", "detail") if k in night}
-                                if night and night.get("state") == "bedtime" else None)
-    return morning
+    night = tonight_bedtime_card(ctx, status) if status else None
+    facts["bedtime_context"] = ({k: night[k] for k in ("ver", "headline", "sub", "detail") if k in night}
+                                if night else None)
+    return morning, night
+
+
+def tonight_bedtime_card(ctx, status):
+    """Tonight's bedtime card on Wrist Bridge, still before its in-bed time, or None."""
+    night = slot_card(status, "bedtime", ev.bedtime_anchor(ctx.now, watch=True).isoformat(), ctx.now_ts)
+    return night if night and night.get("state") == "bedtime" else None
 
 
 def activity_watch(ctx, *, activity_id=None, catch_up=False):
-    """Workout cards: older workouts are recorded only; the first recent one goes to the agent.
+    """The oldest workout not handled yet goes to the agent; the rest follow as further tasks.
 
-    A workout that ended over ACTIVITY_CARD_HOURS ago, or has no end time, would get no card from
-    Bridge anyway. catch_up: after pairing or a submit, say nothing to Bridge when no workout is new."""
+    The task also carries today's advice and tonight's bedtime card when Wrist Bridge has them, so
+    the agent rewrites them together with the review. catch_up: after pairing or a submit, say
+    nothing to Bridge when no workout is new."""
     status = watch_status(ctx)
     today = ctx.today
     handled = {r["delivery_key"] for r in status["activity_receipts"] if r["for_date"] == today}
@@ -441,27 +475,27 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False):
             ctx.bridge.check_in("day", today, "awaiting_activity")
             facts.details["checkin"] = {"result": "awaiting_activity"}
         return Step.stopped("activity", facts)
-    actions, fresh = [], []
-    for item in facts.pop("pending"):
-        deadline = card_deadline(item["activity_end_at"], ctx.now, ctx.tz)
-        if deadline is None or deadline <= ctx.now_ts:
-            actions.append(record_only(ctx, today, item, key(item["id"])))
-        else:
-            fresh.append(item)
-    if not fresh:
-        return Step(actions)
-    item = fresh[0]
-    facts.update(activity=item, remaining_activities=len(fresh) - 1)
+    pending = facts.pop("pending")
+    item = pending[0]
+    end = item.get("activity_end_at")
+    item["ended_minutes_ago"] = None if end is None else max(0, (ctx.now_ts - int(end)) // 60)
+    facts.update(activity=item, remaining_activities=len(pending) - 1)
     plan = ctx.plan()
-    morning = activity_context(ctx, status, facts, plan)
+    morning, night = activity_context(ctx, status, facts, plan)
     lang = card_lang(ctx.options.lang, status)
+    # The answer rewrites only the cards of services this job runs.
+    wanted = ctx.options.services
     task = ctx.task("activity_card", today, facts, card_lang=lang, plan=plan,
                     # for_date stays: the planned card names the next session only under today's card.
                     morning_card=dict(visible_card(morning), for_date=today) if morning else None,
+                    current=morning if "morning" in wanted else None,
+                    expected_slot_ver=slot_revision(status, "morning"),
+                    bedtime_card=night if "bedtime" in wanted else None,
+                    expected_bedtime_ver=slot_revision(status, "bedtime"),
                     activity_key=key(item["id"]),
                     default_card=build_activity_card(facts, lang=lang))
-    actions.append(action("activity", "awaiting_agent", activity_id=str(item["id"]), task_id=task["task_id"]))
-    return Step(actions, [task])
+    return Step([action("activity", "awaiting_agent", activity_id=str(item["id"]), task_id=task["task_id"])],
+                [task])
 
 
 def activity_chat(ctx, *, activity_id=None):
@@ -499,6 +533,8 @@ def evening_flow(ctx):
     if "bedtime" in ctx.options.services:
         try:
             steps.append(bedtime_watch(ctx) if watch else bedtime_chat(ctx))
+            if watch:
+                steps.append(bedtime_coach(ctx))
         except errors.BriefError as err:
             if err.details.get("replaced") is not None:
                 raise  # another assistant has the watch: `run` turns this into the user's notice
@@ -514,7 +550,7 @@ def evening_flow(ctx):
 
 
 def first_cards(ctx):
-    """After pairing: today's workouts (3 h rule), then the morning card before the cutoff,
+    """After pairing: today's workouts, then the morning card before the cutoff,
     or tonight's bedtime card after it or when last night's sleep never arrived. A service the
     options leave out is skipped; a slot already published or closed today stops on its own."""
     wanted = ctx.options.services
@@ -536,17 +572,11 @@ def after_morning_card(ctx):
     return []
 
 
-def after_activity_card(ctx, published):
-    """Follow-up of a submitted workout: the next workout, else a quiet refresh of today's advice
-    when the morning service runs (the refresh rewrites its card)."""
+def after_activity_card(ctx):
+    """Follow-up of a submitted workout: the next workout not handled yet."""
     if ctx.options.channel != "watch":
         return [activity_chat(ctx)]
-    nxt = activity_watch(ctx, catch_up=True)
-    if nxt.tasks or not published or "morning" not in ctx.options.services:
-        return [nxt]
-    if slot_card(ctx.bridge.status(), "morning", ctx.today) is None:
-        return [nxt]
-    return [nxt, refresh(ctx)]
+    return [activity_watch(ctx, catch_up=True)]
 
 
 def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):

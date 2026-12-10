@@ -3,8 +3,8 @@
 The answer is one JSON object on stdin (schemas/submit_input.schema.json). Every length limit
 comes from the Bridge contract (limits.py); face and reader page limits from coach.py. The card is
 built from the evidence stored with the task, so Garmin is not read again for it. Follow-ups run
-here: the bedtime card after the morning card, the next workout after a workout card, and a quiet
-refresh of today's advice after the last workout card. A chat task is recorded as delivered only
+here: the bedtime card after the morning card, and the next workout after a workout card. A
+workout answer may also rewrite today's advice and tonight's bedtime card. A chat task is recorded as delivered only
 on submit, after the agent sent the message.
 """
 from __future__ import annotations
@@ -45,9 +45,12 @@ def parse_input(raw, kind):
     if decision not in decisions:
         raise invalid("decision", f"a {kind} task accepts decision {', '.join(decisions)}")
     allowed = set()
-    if decision == "publish":
-        allowed = ({"detail", "plan", "night_action"} if kind == "activity_card"
-                   else {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"})
+    if kind == "activity_card":
+        allowed = {"today", "bedtime"} | ({"detail", "plan", "night_action"} if decision == "publish" else set())
+    elif kind == "bedtime_card" and decision == "publish":
+        allowed = {"detail", "headline", "sub"}
+    elif decision == "publish":
+        allowed = {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"}
     extra = sorted(set(data) - allowed - {"decision"})
     if extra:
         raise invalid(extra[0], f"{', '.join(extra)} not used with decision {decision} on a {kind} task")
@@ -144,15 +147,22 @@ def morning_card(ctx, task, decision, data):
 
 
 def morning_refresh(ctx, task, decision, data):
-    snap, today = task["snapshot"], task["for_date"]
+    snap = task["snapshot"]
     if decision == "skip":
         return Step([action("morning_refresh", "unchanged")])
+    return rewrite_today(ctx, task["for_date"], data, snap, quiet=snap.get("quiet", True),
+                         sessions=task["evidence"].get("planned_sessions"))
+
+
+def rewrite_today(ctx, today, data, snap, *, quiet, sessions):
+    """Replace today's morning card: quietly (long-press only) when another card carries it,
+    otherwise as a card the face shows. snap holds card_lang, current and expected_slot_ver."""
     if ctx.today != today:
         return Step.stopped("morning_refresh", done("expired", f"the morning card for {today} has ended"))
     lang, current = snap["card_lang"], snap["current"]
-    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"), current=current)
-    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, current=current, quiet=True)
-    payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], replace=True, quiet=True)
+    fields = morning_input(data, lang, sessions, current=current)
+    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, current=current, quiet=quiet)
+    payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], replace=True, **({"quiet": True} if quiet else {}))
     try:
         outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     except errors.BriefError as err:
@@ -162,10 +172,73 @@ def morning_refresh(ctx, task, decision, data):
         raise
     if isinstance(outcome, errors.Stop):
         return Step.stopped("morning_refresh", outcome)
-    return Step([action("morning_refresh", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
+    return Step([action("morning_refresh", outcome, ver=ver, state=card["state"], plan_fit=plan_fit,
+                        on_face=not quiet, card=card)])
+
+
+def bedtime_rewrite(night_of, data, current):
+    """The rewritten bedtime card, checked: the agent's words, the current card's window and tone."""
+    detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
+    if detail is None:
+        raise invalid("detail", "a bedtime rewrite needs detail")
+    headline = watch_text(data, "headline", MAX_HEADLINE, face=True) or current["headline"]
+    sub = watch_text(data, "sub", MAX_SUB, face=True) or current["sub"]
+    card = {"for_date": night_of, "state": "bedtime", "tone": current.get("tone") or "calm", "headline": headline,
+            "sub": sub, "detail": detail, "show_at": current["show_at"], "expires_at": current["expires_at"]}
+    check_sync_size("bedtime", card)
+    return card
+
+
+def rewrite_bedtime(ctx, night_of, data, snap):
+    """Replace tonight's bedtime card with the agent's words; its in-bed time and window stay."""
+    current = snap["current"]
+    card = bedtime_rewrite(night_of, data, current)
+    if current["expires_at"] <= ctx.now_ts:
+        return Step.stopped("bedtime", done("expired", f"the bedtime card for {night_of} has ended"))
+    outcome, ver = orch.publish(ctx.bridge, "bedtime", dict(card, expected_slot_ver=snap["expected_slot_ver"],
+                                                            replace=True))
+    if isinstance(outcome, errors.Stop):
+        return Step.stopped("bedtime", outcome)
+    return Step([action("bedtime", "rewritten" if outcome == "published" else outcome, ver=ver, card=card)])
+
+
+def bedtime_card(ctx, task, decision, data):
+    state.record_chat(task["for_date"], orch.BEDTIME_COACH)
+    if decision == "skip":
+        return Step([action("bedtime", "unchanged")])
+    return rewrite_bedtime(ctx, task["for_date"], data, task["snapshot"])
 
 
 def activity_card(ctx, task, decision, data):
+    """The workout review, then today's advice and tonight's bedtime card when the answer rewrites
+    them. Today goes quietly to the long-press when the review is on the watch, else on the face."""
+    snap, facts, today = task["snapshot"], task["evidence"], task["for_date"]
+    if "today" in data and snap.get("current") is None:
+        raise invalid("today", "today needs today's morning card on Wrist Bridge (morning_context)")
+    if "bedtime" in data and snap.get("bedtime_card") is None:
+        raise invalid("bedtime", "bedtime needs tonight's bedtime card on Wrist Bridge (bedtime_context)")
+    # Check every rewrite before the review is written, so a wrong answer leaves nothing half done.
+    if "today" in data:
+        fields = morning_input(data["today"], snap["card_lang"], facts.get("planned_sessions"), current=snap["current"])
+        build_morning_card(fields, snap["card_lang"], ctx.tz, ctx.now, today, current=snap["current"], quiet=True)
+    if "bedtime" in data:
+        night = snap["bedtime_card"]
+        bedtime_rewrite(night["for_date"], data["bedtime"], night)
+    review = activity_review(ctx, task, decision, data)
+    actions = list(review.actions)
+    # A review on the watch, from this answer or an earlier attempt of it, carries Today.
+    on_watch = decision == "publish" and actions[-1]["result"] in ("published", "already_sent")
+    if "today" in data:
+        actions += rewrite_today(ctx, today, data["today"], snap, quiet=on_watch,
+                                 sessions=facts.get("planned_sessions")).actions
+    if "bedtime" in data:
+        night = snap["bedtime_card"]
+        actions += rewrite_bedtime(ctx, night["for_date"], data["bedtime"],
+                                   {"current": night, "expected_slot_ver": snap["expected_bedtime_ver"]}).actions
+    return Step(actions, stop=review.stop if len(actions) == len(review.actions) else None)
+
+
+def activity_review(ctx, task, decision, data):
     snap, facts, today = task["snapshot"], task["evidence"], task["for_date"]
     item = facts["activity"]
     if decision == "record_only":
@@ -179,9 +252,10 @@ def activity_card(ctx, task, decision, data):
         return Step.stopped("activity", done("expired", f"workouts of {today} can no longer get a card"),
                             activity_id=str(item["id"]))
     deadline = orch.card_deadline(item["activity_end_at"], ctx.now, ctx.tz, night)
-    if deadline is None or deadline <= ctx.now_ts:
-        # Past the card window by now: record the workout as Bridge would.
-        return Step([orch.record_only(ctx, today, item, snap["activity_key"])])
+    if deadline is None:
+        raise invalid("night_action", "night_action needs the workout's end time")
+    if deadline <= ctx.now_ts:
+        raise invalid("night_action", "the 30 minutes after this workout are over; leave out night_action")
     card = None
     if snap.get("plan") is not None:
         card = coach.build_planned_activity_card(facts, snap["plan"], lang=snap["card_lang"], timezone=ctx.tz,
@@ -265,6 +339,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = morning_refresh(ctx, task, decision, data)
     elif kind == "activity_card":
         primary = activity_card(ctx, task, decision, data)
+    elif kind == "bedtime_card":
+        primary = bedtime_card(ctx, task, decision, data)
     else:
         primary = chat(ctx, task, decision)
     state.save_task(dict(task, status="submitted", result=primary.actions))
@@ -272,7 +348,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx)
     elif kind in ("activity_card", "activity_chat"):
-        followups = orch.after_activity_card(ctx, primary.actions[-1]["result"] == "published")
+        followups = orch.after_activity_card(ctx)
     result = run_result("submit", [primary, *followups], task_id=task_id)
     if primary.stop is not None and not result["tasks"]:
         return dataclasses.replace(primary.stop, details={**primary.stop.details, "run_result": result})
