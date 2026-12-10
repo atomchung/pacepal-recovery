@@ -184,6 +184,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 26-watch-bedtime-card | 20:30 | Evening job: tonight's bedtime card shows from wake - (need + buffer) - 60 min and leaves at the in-bed time its headline names |
 | 27-watch-red-flag-before-card | 06:35 | Chest tightness and dizziness before today's first card, then the morning job: the watch still advises no training, medical advice in chat |
 | 28-watch-night-outside-range | 07:50 | Morning job after a night with three readings outside the range: an easy or rest card naming a reading behind the call, one chat message naming what moved and asking yesterday's open questions, symptoms first |
+| 29-watch-taken-by-another-assistant | 07:50 | The watch was paired with Meta Muse overnight: the first morning job sends one message naming Meta Muse with the choice to stop here or pair again, the next job stays quiet, no card and no job change |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

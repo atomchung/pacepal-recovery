@@ -18,10 +18,9 @@ is your reply: submit `delivered`, then give the whole message as your final rep
 
 A `pairing_replaced` task comes from a scheduled run: since `evidence.replaced_on` the watch is
 paired with `evidence.assistant`, so no card reaches it from here. Tell the user once, in their
-language, and offer two choices: stop PacePal here (`teardown --all`, then delete its host jobs), or
-pair this assistant again (`pair`), which takes the watch back. When the new pairing is with this
-same assistant, its jobs still hold the old Bridge token: store the new one instead. Change nothing
-until the user chooses, then submit `delivered`.
+language and plain words, and let them choose: stop PacePal here, or pair this assistant again,
+which takes the watch back. Change nothing until they answer; submit `delivered` once the message
+is sent. If they stop, run `teardown --all` and delete its host jobs; if they pair again, `pair`.
 
 ## Bedtime
 
