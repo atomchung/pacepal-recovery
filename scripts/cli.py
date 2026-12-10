@@ -344,7 +344,13 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
                 raise errors.BriefError(errors.CONFIG, f"invalid --host-jobs listing: {err}") from None
         event = read_event(args.stdin) if args.slot == "webhook" else None
         ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
-        result = orch.run_job(ctx, args.slot, event, host_jobs)
+        try:
+            result = orch.run_job(ctx, args.slot, event, host_jobs)
+        except errors.BriefError as err:
+            replaced = err.details.get("replaced") if err.kind == errors.AUTH else None
+            if replaced is None:
+                raise
+            return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
         return result

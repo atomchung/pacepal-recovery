@@ -26,6 +26,7 @@ class PairingEndpoints:
 
     def __init__(self):
         self.stage = "code_issued"
+        self.replaced = None  # the kind Bridge reports this pairing replaced, once the watch claimed
         self.calls = []
         self.unpaired = []
         self.issued = []
@@ -47,6 +48,8 @@ class PairingEndpoints:
             body = {"stage": self.stage}
             if self.stage == "code_issued":
                 body["expires_in"] = 600
+            elif self.replaced:
+                body["replaced_assistant"] = self.replaced
             return self._json(body)
         raise AssertionError(path)
 
@@ -340,6 +343,47 @@ class PairFlowTest(support.CliCase):
         self.assertTrue(res["required_triggers"])
         self.assertNotIn("next", res)
         self.assertEqual(services.saved_setup()["timezone"], support.TZ)
+
+    def test_pairing_done_names_the_assistant_it_replaced(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.endpoints.replaced = "grok"
+        say = self.see_test_card()["next"]["say"]
+        self.assertIn("Pairing is done", say)
+        self.assertIn("paired with Grok Bot before: Grok Bot no longer sends it cards", say)
+
+    def test_pairing_done_says_when_it_replaced_the_same_kind(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.endpoints.replaced = "muse"
+        self.assertIn("also with Meta Muse", self.see_test_card()["next"]["say"])
+
+    def test_pairing_done_names_the_replaced_assistant_once(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.endpoints.replaced = "grok"
+        self.assertIn("Grok Bot", self.see_test_card()["next"]["say"])
+        self.assertNotIn("Grok Bot", self.pair("--wait", "0")["next"]["say"])
+
+    def test_a_host_keeping_the_token_in_secrets_names_the_replaced_assistant(self):
+        os.environ.update(PACEPAL_AGENT_HOST="muse", WRIST_BRIDGE_TOKEN=TOKEN)
+        self.endpoints.replaced = "grok"
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0")
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        self.assertIn("paired with Grok Bot before", out["next"]["say"])
+
+    def test_pairing_again_on_the_same_machine_names_no_one(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.token_file.write_text("wb_agt_old_live\n")
+        self.endpoints.replaced = "muse"
+        self.pair("--new")
+        say = self.see_test_card()["next"]["say"]
+        self.assertNotIn("earlier pairing", say)
+
+    def test_pairing_done_without_a_previous_assistant_names_none(self):
+        say = self.see_test_card()["next"]["say"]
+        self.assertNotIn("paired with", say)
+        self.assertNotIn("earlier pairing", say)
 
     def test_new_pairing_removes_the_previous_pairing_on_bridge(self):
         # The face was deleted before Agent Mode was turned off, so Bridge still holds the old pairing.
