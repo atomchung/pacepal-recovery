@@ -54,6 +54,8 @@ work needs them:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status questions.
+- [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
+  and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
 - [references/journal.md](references/journal.md): the private daily questions.

@@ -32,7 +32,7 @@ TZ = "Asia/Taipei"
 # The jobs version every command `setup` prints carries; a `run` without it gets the update notice.
 JOB = ("--jobs-version", str(services.JOBS_VERSION))
 DAY = "2026-01-10"
-ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
+ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_ACCESS_TOKEN", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
              "GARMIN_BRIEF_LANG", "GARMIN_BRIEF_JOURNAL", "WRIST_BRIDGE_URL", "WRIST_BRIDGE_TOKEN",
              "PACEPAL_AGENT_HOST", "PACEPAL_WAKE_URL", "PACEPAL_WAKE_AUTHORIZATION",
              "PACEPAL_WAKE_SIGNING_SECRET_FILE", "PACEPAL_MAINTAINER_KEY")
@@ -271,7 +271,9 @@ class CliCase(unittest.TestCase):
             stack.enter_context(unset(name))
         os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
         os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(self.root / "no-token")
+        os.environ["GARMIN_ACCESS_TOKEN_FILE"] = str(self.root / "no-garmin-token")
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_STATE_DIR", None)
+        self.addCleanup(os.environ.pop, "GARMIN_ACCESS_TOKEN_FILE", None)
         self.addCleanup(os.environ.pop, "WRIST_BRIDGE_TOKEN_FILE", None)
         self.garmin = FakeGarmin()
         self.bridge = FakeBridge()

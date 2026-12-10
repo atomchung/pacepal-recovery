@@ -1057,6 +1057,76 @@ class GarminTokenTest(Case):
                                           factories=False)
                 self.assertEqual((code, self.error_kind(out)), (code_expected, kind))
 
+    # A host that keeps the key in a credential store this script cannot use (Meta Muse) exchanges
+    # the key itself and passes the token in GARMIN_ACCESS_TOKEN or its file.
+
+    def host_token(self, token):
+        os.environ["GARMIN_ACCESS_TOKEN"] = token
+        self.addCleanup(os.environ.pop, "GARMIN_ACCESS_TOKEN", None)
+
+    def no_key(self):
+        return str(self.root / "no-key")
+
+    def test_a_host_token_is_used_as_given_without_an_exchange(self):
+        token = jwt()
+        opener, log = self.exchange_opener([], data=b'{"restingHeartRate": 50}')
+        garmin = garmin_client.Garmin(access_token=token, opener=opener)
+        self.assertEqual(garmin.heart_rate(DAY), {"restingHeartRate": 50})
+        self.assertEqual((log["exchanges"], log["gets"][0][1]), ([], "Bearer " + token))
+
+    def test_the_host_token_file_works_like_the_variable(self):
+        token = jwt()
+        state.write_private_text(os.environ["GARMIN_ACCESS_TOKEN_FILE"], token)
+        self.assertEqual(garmin_client.credentials(self.no_key()), (None, token))
+
+    def test_check_with_a_host_token_reads_once_and_names_the_source(self):
+        token = jwt()
+        self.host_token(token)
+        opener, log = self.exchange_opener([], data=b'{"restingHeartRate": 50}')
+        out = self.ok("check", "--tz", TZ, "--key-file", self.no_key(), opener=opener, factories=False)
+        self.assertEqual((out["key_source"], out["key_verified"], out["token_hours_left"]), ("host_token", True, 24.0))
+        self.assertEqual((log["exchanges"], [auth for _, auth in log["gets"]]), ([], ["Bearer " + token]))
+
+    def test_an_expired_host_token_without_a_key_asks_the_host_for_a_new_one(self):
+        self.host_token(jwt(hours=0.01))
+        opener, log = self.exchange_opener([])
+        code, out = self.call("check", "--tz", TZ, "--key-file", self.no_key(), opener=opener, factories=False)
+        self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
+        self.assertIn("expired", out["error"]["message"])
+        self.assertEqual((log["exchanges"], log["gets"]), ([], []))
+        with self.assertRaises(errors.BriefError) as caught:
+            garmin_client.Garmin(access_token=jwt(hours=0.01), opener=opener).token()
+        self.assertEqual(caught.exception.report, "garmin_key_missing")
+
+    def test_a_refused_host_token_without_a_key_is_refused_once(self):
+        self.host_token(jwt())
+        opener, log = self.exchange_opener([], fail_first_get=5)
+        code, out = self.call("check", "--tz", TZ, "--key-file", self.no_key(), opener=opener, factories=False)
+        self.assertEqual((code, self.error_kind(out)), (AUTH, errors.AUTH))
+        self.assertIn("refused the token", out["error"]["message"])
+        self.assertEqual((log["exchanges"], len(log["gets"])), ([], 1))
+        with self.assertRaises(errors.BriefError) as caught:
+            garmin_client.Garmin(access_token=jwt(), opener=opener).heart_rate(DAY)
+        self.assertEqual(caught.exception.report, "garmin_key_rejected")
+
+    def test_an_expired_host_token_falls_back_to_the_key(self):
+        self.host_token(jwt(hours=0.01))
+        fresh = jwt()
+        opener, log = self.exchange_opener([fresh], data=b'{"restingHeartRate": 50}')
+        out = self.ok("check", "--tz", TZ, "--key-file", self.fake_key_file(), opener=opener, factories=False)
+        self.assertEqual((out["key_source"], log["exchanges"]), ("file", ["ApiKey fake-key-for-tests"]))
+        self.assertEqual(log["gets"][0][1], "Bearer " + fresh)
+
+    def test_a_host_value_that_is_not_a_token_says_what_to_pass(self):
+        self.host_token("ApiKey abc123")
+        code, out = self.call("check", "--tz", TZ, "--key-file", self.no_key(), factories=False)
+        self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
+        self.assertIn("not the key itself", out["error"]["message"])
+
+    def test_muse_is_a_named_host(self):
+        self.assertEqual(bridge_client.agent_host("muse"), "muse")
+        self.assertEqual(bridge_client.agent_host("Muse"), "muse")
+
 
 class LocalBridgeServerTest(Case):
     """The commands against a Wrist Bridge double on 127.0.0.1, with the fixture's synthetic Garmin data."""

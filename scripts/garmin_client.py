@@ -3,6 +3,11 @@
 The key comes from GARMIN_PERSONAL_API_KEY or a key file. It is exchanged for a bearer token, which
 is cached until an hour before it expires. A read refused with HTTP 401 gets a fresh token once
 before the key is reported as refused. GARMIN_BRIEF_FIXTURE replaces Garmin with synthetic data.
+
+A host whose credential store keeps the key out of this script's reach exchanges the key itself and
+hands over the token in GARMIN_ACCESS_TOKEN or its file. That token is used as given and cannot be
+renewed here: once it expires or Garmin refuses it, the run stops until the host passes a new one,
+unless a key is also available to fall back on.
 """
 from __future__ import annotations
 
@@ -27,6 +32,9 @@ ACTIVITY_PAGE_LIMIT = 20
 TIMEOUT_SECONDS = 30
 TOKEN_CACHE = "garmin-token.json"
 TOKEN_REUSE_MARGIN_SECONDS = 3600
+# A host-provided token with less left than this counts as expired, so a run never starts on one
+# that lapses halfway through its reads.
+HOST_TOKEN_MIN_SECONDS = 300
 
 
 def api_key(key_file=None):
@@ -46,6 +54,40 @@ def api_key(key_file=None):
     return value
 
 
+def host_access_token():
+    """A Garmin bearer token the host exchanged itself: GARMIN_ACCESS_TOKEN, else its file, else None."""
+    value = os.environ.get("GARMIN_ACCESS_TOKEN", "").strip() or state.read_private_text(state.access_token_file())
+    return value or None
+
+
+def credentials(key_file=None):
+    """(key, host token) for this run; either may be None, but not both."""
+    token = host_access_token()
+    try:
+        key = api_key(key_file)
+    except errors.BriefError:
+        if token is None:
+            raise
+        key = None
+    return key, token
+
+
+def host_token_unusable(refused):
+    """The host's token is expired or refused and there is no key to exchange for a new one."""
+    where = f"GARMIN_ACCESS_TOKEN or {state.access_token_file()}"
+    if refused:
+        return errors.BriefError(
+            errors.AUTH,
+            f"Garmin refused the token from {where}. Exchange the Personal API key for a new token "
+            "through the host's credential helper and pass it again; if a new token is refused too, "
+            "check or recreate the key", report="garmin_key_rejected")
+    return errors.BriefError(
+        errors.CONFIG,
+        f"the Garmin token from {where} has expired or expires within {HOST_TOKEN_MIN_SECONDS // 60} "
+        "minutes. Exchange the Personal API key for a new token through the host's credential helper, "
+        "pass it again, then rerun this command", report="garmin_key_missing")
+
+
 def jwt_expiry(token):
     """The exp claim of a bearer token, in Unix seconds."""
     try:
@@ -63,11 +105,28 @@ def key_refused(err):
 class Garmin:
     """The six read-only Personal API endpoints this skill uses."""
 
-    def __init__(self, key, *, opener=urllib.request.urlopen, sleep=time.sleep, cache=True):
-        self.key, self.opener, self.sleep, self.cache = key, opener, sleep, cache
+    def __init__(self, key=None, *, access_token=None, opener=urllib.request.urlopen, sleep=time.sleep, cache=True):
+        if key is None and access_token is None:
+            raise ValueError("Garmin needs a key or a host-provided access token")
+        self.key, self.access_token, self.opener, self.sleep, self.cache = key, access_token, opener, sleep, cache
         self.requests = 0
         self._token = None
         self.token_expires_at = None
+        self.used_host_token = False
+
+    def _host_token(self):
+        """The host's token while it has over HOST_TOKEN_MIN_SECONDS left, else None."""
+        try:
+            expires = jwt_expiry(self.access_token)
+        except errors.BriefError:
+            raise errors.BriefError(
+                errors.CONFIG, f"GARMIN_ACCESS_TOKEN or {state.access_token_file()} does not hold a Garmin "
+                "bearer token; pass the access_token from the key exchange, not the key itself",
+                report="garmin_key_rejected") from None
+        if expires - time.time() <= HOST_TOKEN_MIN_SECONDS:
+            return None
+        self.token_expires_at, self.used_host_token = expires, True
+        return self.access_token
 
     def _call(self, method, path, *, authorization, params=None, accept="application/json", body=None):
         url = ORIGIN + path + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -78,7 +137,14 @@ class Garmin:
                                    sleep=self.sleep)
 
     def token(self, force=False):
-        """A bearer token: this key's cached one while it has over an hour left, else a new one."""
+        """A bearer token: the host's while usable, else this key's cached one while it has over an hour
+        left, else a new exchange. force skips the host's token and the cache."""
+        if self.access_token is not None and not force:
+            host = self._host_token()
+            if host is not None:
+                return host
+        if self.key is None:
+            raise host_token_unusable(refused=force)
         fingerprint = hashlib.sha256(self.key.encode("utf-8")).hexdigest()
         cache = None
         if self.cache:
@@ -116,7 +182,7 @@ class Garmin:
         return text
 
     def get(self, path, params=None):
-        """One read; HTTP 401 refreshes the token once before the key counts as refused."""
+        """One read; HTTP 401 refreshes the token once before the key (or host token) counts as refused."""
         self.requests += 1
         for fresh in (False, True):
             try:
@@ -125,7 +191,8 @@ class Garmin:
             except errors.BriefError as err:
                 if err.http_status == 401 and not fresh:
                     continue
-                raise key_refused(err) if err.kind == errors.AUTH else err
+                # An AUTH error without an HTTP status already names its cause (an unusable host token).
+                raise key_refused(err) if err.kind == errors.AUTH and err.http_status is not None else err
         if not reply.body:
             return None
         try:
@@ -296,4 +363,5 @@ def make_garmin(key_file=None, factory=None):
         return factory()
     if fixture_path():
         return FixtureGarmin.from_path(fixture_path())
-    return Garmin(api_key(key_file))
+    key, token = credentials(key_file)
+    return Garmin(key, access_token=token)

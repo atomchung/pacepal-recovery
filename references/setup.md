@@ -2,8 +2,8 @@
 
 ## What the host needs
 
-PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
-Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say which one before you
+PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and private credential
+storage; [hosts.md](hosts.md) covers how each host differs. If one is missing, say which before you
 ask for any key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
@@ -32,8 +32,8 @@ host job IDs. Keep credentials, codes and health readings out of it.
 
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
 2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
-   They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
-   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A key pasted in chat must be replaced.
+   They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY` (Muse: a connector), for
+   example: "把金鑰存進 Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" A key pasted in chat must be replaced.
 3. Run `check`. The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
@@ -44,9 +44,9 @@ watch is pairing. A user who wanted one reading is done here.
 The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND`. KIND names this assistant: `dot`, `grok`, `claude`,
-   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. Add `--source site` when the start
-   message's link has `from=site`, or `--source watch` for PacePal's settings message (it links to
-   this repo). `next.say` says where to type the code.
+   `muse`, `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. Add `--source site` if the start
+   message's link has `from=site`, `--source watch` for PacePal's settings message (it links to this
+   repo). `next.say` says where to type it.
 2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
    minutes. Each result's `next` gives what to tell the user and the command to run next, either now
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
@@ -55,9 +55,9 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
    tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
-`~/.config/garmin/wrist-bridge-token`. A host that starts each run on a fresh machine loses that
-file. On such a host, get the code with `pair --host KIND --print-token` and store the returned
-`token` in Secrets as `WRIST_BRIDGE_TOKEN` in the same turn. Later runs read it from there.
+`~/.config/garmin/wrist-bridge-token`, which a host that starts each run on a fresh machine loses.
+[hosts.md](hosts.md) says which hosts do. There, store the `token` from `pair --print-token` in
+Secrets as `WRIST_BRIDGE_TOKEN` in the same turn. Later runs read it from there.
 
 The service counts as working only after the first scheduled run reaches Wrist Bridge:
 `watch-status --receipts` shows that day's card. If that run exits with `auth` or `config` about the
