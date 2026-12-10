@@ -4,7 +4,7 @@
 
 PacePal runs inside a personal assistant that has Python 3.9+, Git, outbound HTTPS and private
 Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say which one before you
-ask for any key. A plain chat window without Python or Secrets cannot read Garmin automatically.
+ask for any key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout. Then check that
@@ -16,9 +16,6 @@ Run `onboarding --channel watch|chat` before your first setup reply and after ea
 
 - Add `--once` when the user wants a single reading.
 - Add `--jobs FILE` when you can list the host's jobs.
-
-It returns the stages in order. Each stage is `done`, `current`, `unconfirmed` or `todo`. Only the
-current stage lists its steps.
 
 Show the user where they are and what happens next, in their own words and language:
 
@@ -55,8 +52,7 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
    then. When the user lost the code, or it expired, run `pair --new`.
 3. **Publish the first cards.** At `test_card_seen` the result carries `first_cards`. Handle its
-   tasks as in SKILL.md: they are today's first real card, or tonight's bedtime card when the
-   morning has passed. Write no onboarding text on cards.
+   tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
 `~/.config/garmin/wrist-bridge-token`. A host that starts each run on a fresh machine loses that
@@ -72,7 +68,7 @@ token, the storage did not survive, and the watch has to be paired again.
 
 For ongoing use, create the jobs as part of setup, without asking whether the user wants a
 schedule and without waiting for their wake time: when they have not given one, `setup` uses the
-median wake time from Garmin. Tell them the time used and run `setup` again if they want another.
+median wake time from Garmin.
 A request for a single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
 
@@ -116,15 +112,20 @@ send each morning.
 
 ## Set up again after an update
 
-A `setup_outdated` task comes from a job an older PacePal made. Tell the user once, in their
+A `setup_outdated` task comes from a job an older PacePal made. If the conversation already shows
+today's message about it, submit `delivered` without repeating it. Otherwise tell the user, in their
 language, that PacePal was updated and its scheduled jobs have to be set up again, that until then
 no card reaches their watch (on the chat path: no scheduled message), and ask whether to do it now.
 When they agree:
 
-1. List the host's jobs. Delete every PacePal job: each one whose command runs `scripts/brief.py`.
-2. Run `setup` with the choices you know from the task's `job_choices` and the setup note; ask only
-   for what is unknown.
-3. Create the jobs exactly as printed, then check them with `services status --jobs FILE`.
+1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
+   rest.
+2. Pair each PacePal job (its command runs `scripts/brief.py`) with the printed entry of the same
+   `id`, else the same slot after `run`. Edit a paired job in place to the entry's `command` and
+   time, so a webhook job keeps its URL. Create each unpaired entry; delete each unpaired job.
+3. A job the host cannot edit is deleted and created anew; a new webhook job needs the `webhook`
+   steps of Daily service.
+4. Check the jobs with `services status --jobs FILE`.
 
 ## Status
 
