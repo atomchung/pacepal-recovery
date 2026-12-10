@@ -44,9 +44,9 @@ watch is pairing. A user who wanted one reading is done here.
 The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND`. KIND names this assistant: `dot`, `grok`, `claude`,
-   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. If the start message's guide link
-   has `from=site` or `from=watch`, pass that value as `--source`. `next.say` says where to type the
-   code.
+   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. Add `--source site` when the start
+   message's link has `from=site`, or `--source watch` for PacePal's settings message (it links to
+   this repo). `next.say` says where to type the code.
 2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
    minutes. Each result's `next` gives what to tell the user and the command to run next, either now
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
@@ -68,7 +68,7 @@ token, the storage did not survive, and the watch has to be paired again.
 For ongoing use, create the jobs as part of setup, without asking whether the user wants a
 schedule and without waiting for their wake time: when they have not given one, `setup` uses the
 median wake time from Garmin.
-A request for a single reading creates no jobs.
+A single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
 
 1. **Pick the trigger tier this host supports.** Choose the highest one:
