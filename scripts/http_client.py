@@ -74,12 +74,27 @@ def error_detail(raw):
     return message, field
 
 
-def classify(status, service, what, detail, field, retry_after, report_auth=None):
-    """The BriefError for an HTTP refusal."""
+REPLACED_FIELDS = ("replaced_by", "replaced_at", "first_notice")
+
+
+def replaced_notice(raw):
+    """The fields of Wrist Bridge's 401 `pairing_replaced` (the watch now has another assistant), else None."""
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace")) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or parsed.get("error") != "pairing_replaced":
+        return None
+    return {key: parsed[key] for key in REPLACED_FIELDS if key in parsed}
+
+
+def classify(status, service, what, detail, field, retry_after, report_auth=None, replaced=None):
+    """The BriefError for an HTTP refusal; ``replaced`` is a 401's replaced_notice."""
     suffix = f": {detail}" if detail else ""
     if status in (401, 403):
         return errors.BriefError(errors.AUTH, f"{service} refused the credentials (HTTP {status}) while {what}{suffix}",
-                                 http_status=status, report=report_auth)
+                                 http_status=status, report=report_auth if replaced is None else None,
+                                 details={"replaced": replaced} if replaced is not None else None)
     if status == 429:
         return errors.BriefError(errors.RATE_LIMIT, f"{service} rate limit (HTTP 429) while {what}{suffix}",
                                  http_status=status, retry_after=retry_after)
@@ -117,7 +132,8 @@ def request(method, url, *, service, what, headers=None, body=None, timeout=DEFA
             if private_errors:
                 _, field = error_detail(raw)
             wait = retry_after_seconds(err.headers.get("Retry-After") if err.headers else None)
-            failure = classify(err.code, service, what, detail, field, wait, report_auth)
+            failure = classify(err.code, service, what, detail, field, wait, report_auth,
+                               replaced=replaced_notice(raw) if err.code == 401 else None)
             repeatable = failure.kind in (errors.TRANSIENT, errors.RATE_LIMIT)
             if not repeatable or last or (wait is not None and wait > MAX_RETRY_AFTER):
                 raise failure from None

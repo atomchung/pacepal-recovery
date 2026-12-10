@@ -26,7 +26,8 @@
         "morning_chat",
         "activity_chat",
         "bedtime_chat",
-        "setup_outdated"
+        "setup_outdated",
+        "pairing_replaced"
       ]
     },
     "for_date": {
@@ -131,6 +132,29 @@
               "activity_chat",
               "bedtime_chat"
             ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/chat.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "pairing_replaced"
           }
         }
       },

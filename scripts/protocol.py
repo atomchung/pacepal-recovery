@@ -31,6 +31,7 @@ TASK_KINDS = {
     "activity_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "bedtime_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
+    "pairing_replaced": (CHAT_GUIDE, ("delivered",), "delivered"),
 }
 
 _ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
@@ -79,6 +80,13 @@ _INPUT["setup_outdated"] = {
                   "rules": ['Follow "Set up again after an update" in the guide.',
                             "Submit after the chat message was sent; the old jobs stay quiet for the rest of the "
                             "day."]},
+}
+
+
+_INPUT["pairing_replaced"] = {
+    "delivered": {"required": [], "optional": [],
+                  "rules": ['Follow "Another assistant took over the watch" in the guide.',
+                            "Submit after the chat message was sent."]},
 }
 
 

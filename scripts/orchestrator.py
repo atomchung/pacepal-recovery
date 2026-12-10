@@ -18,7 +18,7 @@ import evidence as ev
 import services
 import state
 import limits
-from bridge_client import make_bridge, slot_card, slot_checked_in
+from bridge_client import assistant_name, make_bridge, slot_card, slot_checked_in
 from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
@@ -27,6 +27,7 @@ from protocol import Step, action, new_task, run_result
 ACTIVITY_CARD_HOURS = 3
 NIGHT_ACTION_MINUTES = 30
 OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
+REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -538,6 +539,28 @@ def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
         task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
         step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
     return run_result(f"run {slot}", [step])
+
+
+def pairing_replaced(slot, notice, *, tz_name=None, now=None):
+    """A job whose watch another assistant took over: a chat task on Wrist Bridge's first notice, then quiet.
+
+    Wrist Bridge marks the first answer for the old token, so the user hears it once on any host,
+    including one whose runs start on a fresh machine. notice: http_client.replaced_notice."""
+    if not notice.get("first_notice"):
+        step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant, and the "
+                                          "user was told; this job no longer reaches it"))
+        return run_result(f"run {slot}", [step])
+    try:
+        tz = ev.timezone(tz_name) if tz_name or os.environ.get("GARMIN_BRIEF_TZ") else None
+    except errors.BriefError:
+        tz = None
+    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    since = notice.get("replaced_at")
+    evidence = {"kind": REPLACED, "date": today, "job": slot, "assistant": assistant_name(notice.get("replaced_by")),
+                "replaced_on": dt.datetime.fromtimestamp(since, tz or dt.timezone.utc).date().isoformat()
+                if type(since) is int else None}
+    task = new_task(REPLACED, for_date=today, evidence=evidence, options={})
+    return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
 
 
 def run_job(ctx, slot, event=None, host_jobs=None):

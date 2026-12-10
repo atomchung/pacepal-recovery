@@ -18,8 +18,8 @@ import onboarding
 import orchestrator as orch
 import services
 import state
-from bridge_client import (BridgeClient, bridge_url, is_setup_card, issue_pairing, pairing_progress, slot_card,
-                           slot_checked_in)
+from bridge_client import (BridgeClient, agent_host, assistant_name, bridge_url, is_setup_card, issue_pairing,
+                           pairing_progress, slot_card, slot_checked_in)
 from cards import build_check_test_card, card_lang, expected_watch_sync_within_min, setup_card_headline
 from protocol import SETUP_GUIDE, run_result
 
@@ -62,6 +62,10 @@ STAGE_SAY = {
                     "health data before they confirm.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
+REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired with {assistant} before: {assistant} "
+                    "no longer sends it cards and says so on its next scheduled run.")
+REPLACED_SAME = (" In the same reply, tell the user this replaced the watch's earlier pairing, also with {assistant}: "
+                 "if another copy of PacePal ran there, it no longer sends cards.")
 SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
 SETUP_CARD_NEXT_SYNC = (" If it is not there yet, holding the center asks the watch to fetch it within about "
                         "{wait} minutes; then the user holds the center again.")
@@ -140,6 +144,8 @@ def _stage(conn, now, lang, bridge_factory):
     if token:
         progress = pairing_progress(url, token, opener=conn["opener"])
         stage = progress["stage"]
+        if progress.get("replaced_assistant"):
+            details["replaced_assistant"] = progress["replaced_assistant"]
         if stage in ("code_issued", "expired", "unknown") and not (from_env and stage == "unknown"):
             if stage == "code_issued":
                 details["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
@@ -156,8 +162,9 @@ def _stage(conn, now, lang, bridge_factory):
             saved = state.write_private_text(state.bridge_token_file(token_file), token)
             pending.unlink(missing_ok=True)
             state.setup_card_file(token_file).unlink(missing_ok=True)
-            state.mark_onboarding(reset=("paired_at", "test_card_ver", "test_card_seen_at", "first_card_seen_at"),
-                                  paired_at=int(time.time()))
+            state.mark_onboarding(reset=("paired_at", "test_card_ver", "test_card_seen_at", "first_card_seen_at",
+                                         "replaced_assistant"),
+                                  paired_at=int(time.time()), replaced_assistant=details.get("replaced_assistant"))
             details["token_file"] = str(saved)
         details["token_persistence"] = TOKEN_PERSISTENCE
     else:
@@ -249,6 +256,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
                                                                                       wait=wait_min)
     if overdue_since is not None:
         say += SYNC_OVERDUE.format(since=overdue_since)
+    if stage == "test_card_seen":
+        say += replaced_note()
     if stage == "expired":
         step = nxt(say, PAIR_COMMAND)
     elif stage == "watch_synced":
@@ -288,6 +297,18 @@ def first_cards(options, now, garmin_factory, bridge_factory, command="pair --wa
         return run_result(command, orch.first_cards(ctx))
     except errors.BriefError as err:
         return err.payload()
+
+
+def replaced_note():
+    """The sentence about the assistant this pairing took the watch from, or "" when there was none."""
+    try:
+        replaced = onboarding.load_marks(state.state_dir()).get("replaced_assistant")
+    except OSError:
+        return ""
+    if not replaced:
+        return ""
+    template = REPLACED_SAME if replaced == agent_host() else REPLACED_ANOTHER
+    return template.format(assistant=assistant_name(replaced))
 
 
 def first_cards_due(token_file=None):

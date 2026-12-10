@@ -22,6 +22,22 @@ from limits import CHECKIN_REASONS
 
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
 AGENT_HOSTS = ("dot", "grok", "muse", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
+ASSISTANT_NAMES = {"dot": "OpenAI Dot", "grok": "Grok Bot", "muse": "Meta Muse", "claude": "Claude", "codex": "Codex",
+                   "chatgpt": "ChatGPT", "gemini": "Gemini", "openclaw": "OpenClaw", "hermes": "Hermes"}
+
+
+def assistant_name(kind):
+    """A person-facing name for an assistant kind; an unknown kind is "another assistant"."""
+    return ASSISTANT_NAMES.get(kind, "another assistant")
+
+
+def replaced_message(notice):
+    """What to tell the agent when Bridge says another assistant took over the watch."""
+    since = notice.get("replaced_at")
+    when = time.strftime("%Y-%m-%d", time.gmtime(since)) if type(since) is int else "recently"
+    return (f"the watch has been paired with {assistant_name(notice.get('replaced_by'))} since {when} (UTC), so "
+            "no card reaches it from here. Tell the user; run `brief.py pair` only if they want the watch back "
+            "here, and `brief.py teardown --all` stops PacePal here")
 TIMEOUT_SECONDS = 15
 FAILURE_REPORT_TIMEOUT_SECONDS = 5
 SLOTS = ("morning", "day", "bedtime")
@@ -160,7 +176,9 @@ class BridgeClient:
                                   retry=retry, opener=self.opener, sleep=self.sleep, private=private)
         except errors.BriefError as err:
             if err.kind == errors.AUTH:
-                err.message = f"{err.message}; the pairing is gone: {REPAIR_HINT}"
+                replaced = err.details.get("replaced")
+                hint = replaced_message(replaced) if replaced is not None else f"the pairing is gone: {REPAIR_HINT}"
+                err.message = f"{err.message}; {hint}"
                 err.args = (err.message,)
             raise
         self.last_attempts = reply.attempts

@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import support
@@ -69,6 +70,20 @@ class TeardownBridge(support.FakeBridge):
     def set_wake(self, url, authorization):
         self.wake_calls.append((url, authorization))
         return super().set_wake(url, authorization)
+
+
+class ReplacedBridge(support.FakeBridge):
+    """A Bridge whose watch another assistant took over: every call is refused with the notice."""
+
+    def __init__(self, first_notice):
+        super().__init__()
+        self.notice = {"replaced_by": "muse", "replaced_at": 1796083500, "first_notice": first_notice}
+
+    def refuse(self, *args, **kwargs):
+        raise errors.BriefError(errors.AUTH, "Wrist Bridge refused the credentials (HTTP 401)",
+                                details={"replaced": self.notice})
+
+    status = put_card = checkin = clear_card = refuse
 
 
 class RunEntrypointTest(support.CliCase):
@@ -352,6 +367,37 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(steps["morning"]["result"], "sleep_missing")
         self.assertEqual(steps["bedtime"]["result"], "published")
         self.assertIsNotNone(self.sent("bedtime"))
+
+    def test_a_job_whose_watch_another_assistant_took_over_tells_the_user_once(self):
+        reported = []
+        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+            code, first = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
+                                    "--tz", TZ, "--services", "morning", "--now", "2026-01-10T08:00:00+08:00",
+                                    bridge=ReplacedBridge(first_notice=True))
+            self.assertEqual(code, 0, first)
+            task = self.task(first, "pairing_replaced")
+            self.assertEqual((task["guide"], task["evidence"]["assistant"], task["evidence"]["replaced_on"]),
+                             ("references/chat.md", "Meta Muse", "2026-12-01"))
+            self.assertEqual(self.submit(task, {"decision": "delivered"})[0], 0)
+            code, later = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
+                                    "--tz", TZ, "--services", "morning", "--now", "2026-01-11T08:00:00+08:00",
+                                    bridge=ReplacedBridge(first_notice=False))
+        self.assertEqual((code, later["status"], later["tasks"], later["actions_taken"][0]["result"]),
+                         (0, "done", [], "pairing_replaced"), later)
+        self.assertEqual(reported, [])
+
+    def test_bridge_names_the_new_assistant_on_a_replaced_token(self):
+        body = json.dumps({"error": "pairing_replaced", "message": "x", "replaced_by": "muse",
+                           "replaced_at": 1796083500, "first_notice": True}).encode()
+
+        def opener(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(body))
+
+        with self.assertRaises(errors.BriefError) as caught:
+            bridge_client.BridgeClient("https://bridge.test", "wb_agt_old", opener=opener).status()
+        err = caught.exception
+        self.assertEqual((err.kind, err.report, err.details["replaced"]["replaced_by"]), (errors.AUTH, None, "muse"))
+        self.assertIn("paired with Meta Muse since 2026-12-01", err.message)
 
     def test_watch_runs_report_a_lost_credential_and_chat_runs_do_not(self):
         # Both runs stop with a reportable failure (no Garmin key, no Bridge token); only watch reports it.

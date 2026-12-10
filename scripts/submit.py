@@ -237,6 +237,11 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
                     previous=task.get("result"))
     decision, data = parse_input(raw, task["kind"])
     kind = task["kind"]
+    if kind == orch.REPLACED:
+        # Wrist Bridge already counted its first notice; nothing else to record.
+        primary = Step([action("setup", decision)])
+        state.save_task(dict(task, status="submitted", result=primary.actions))
+        return run_result("submit", [primary], task_id=task_id)
     if kind == orch.OUTDATED:
         # The update notice: record the date so the old jobs stay quiet for the rest of it.
         state.record_chat(task["for_date"], orch.OUTDATED)
