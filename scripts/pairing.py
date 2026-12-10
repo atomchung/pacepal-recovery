@@ -36,32 +36,34 @@ SHOW_CODE = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(Garmin Connect has no settings button for Beta apps) → the watch → My Watch Faces → PacePal → Settings; "
     "turn on Agent Mode, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
-    "current watch face. The code works once and expires in {minutes} minutes. After Save the watch connects "
-    "within about 5 minutes and the face shows Updating until then."
+    "current watch face. The code works once and expires in {minutes} minutes. After Save the watch takes the "
+    "code within about 5 minutes; until then the face shows its pairing screen."
 )
 CODE_PENDING = (
     "A code from an earlier `pair` is still waiting for the watch; it was not replaced, because the user may "
     "already have typed it in. Run `pair --new` only if the user never saved that code or no longer has it."
 )
 WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
-# After this long without the first sync, waiting longer will not help: the user checks the phone link.
-SYNC_OVERDUE_MINUTES = 10
 STAGE_SAY = {
-    "code_issued": "The watch has not claimed the code yet. After the user taps Save it connects within about "
-                   "{wait} minutes. Check the user saved the code in PacePal settings and that PacePal is the "
-                   "current face.",
+    "code_issued": "The watch has not taken the code yet. After the user taps Save it does within about "
+                   "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
+                   "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch accepted the code. Its first sync comes in about {wait} minutes: a watch face "
-                     "may sync only once every 5 minutes, so pressing the face does not speed it up. Until then "
-                     "the face shows Updating, and PacePal settings on the phone show Paired only after that "
-                     "sync. Ask the user to keep the phone near the watch.",
+    "watch_claimed": "The watch took the code: it showed Paired for a few seconds and is back on its usual "
+                     "face. Its first sync with Wrist Bridge comes in about {wait} minutes; a watch face goes "
+                     "online at most once every 5 minutes, so nothing on the watch speeds this up. PacePal "
+                     "settings on the phone show Paired only after that sync. Ask the user to keep the phone "
+                     "near the watch.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears. Send no "
                     "health data before they confirm.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
 SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
-SETUP_CARD_NEXT_SYNC = " If it is not there yet, it comes with the next sync, within about {wait} minutes."
+SETUP_CARD_NEXT_SYNC = (" If it is not there yet, holding the center asks the watch to fetch it within about "
+                        "{wait} minutes; then the user holds the center again.")
+SETUP_CARD_FAILED = ("The watch has synced, but the {headline} card was not sent, so there is nothing to look at "
+                     "yet. The next `pair --wait` retries it.")
 SYNC_OVERDUE = (
     " The watch has not synced in the {since} minutes since it claimed the code. It reaches the internet "
     "through the phone: ask the user to open the Garmin Connect app with Bluetooth on, keep PacePal as the "
@@ -69,31 +71,16 @@ SYNC_OVERDUE = (
 )
 
 
-def minutes_since_claim():
-    """Whole minutes since this copy saw the watch claim its code, or None when unknown."""
-    try:
-        paired_at = onboarding.load_marks(state.state_dir()).get("paired_at")
-    except OSError:
-        return None
-    return int(max(0, time.time() - paired_at) // 60) if type(paired_at) is int else None
-
-
 def expected_wait(stage, details, now):
     """(minutes the watch still needs, minutes since the claim when the first sync is overdue, else None)."""
     if stage == "code_issued":
         return WATCH_SYNC_MINUTES, None
-    if stage == "watch_synced":
-        if details.get("setup_card_on_watch"):
-            return 0, None
-        return expected_watch_sync_within_min(now, details.get("last_sync_at")), None
-    if stage != "watch_claimed":
-        return None, None
-    since = minutes_since_claim()
-    if since is None:
-        return WATCH_SYNC_MINUTES, None
-    if since >= SYNC_OVERDUE_MINUTES:
-        return WATCH_SYNC_MINUTES, since
-    return max(1, WATCH_SYNC_MINUTES - since), None
+    if stage == "watch_claimed":
+        return onboarding.first_sync_wait(details.get("paired_at"), now.timestamp())
+    if stage == "watch_synced" and details.get("setup_card") != "failed":
+        # The user holds the face to open the card, which queues a sync if it is not there yet.
+        return (0 if details.get("setup_card_on_watch") else WATCH_SYNC_MINUTES), None
+    return None, None
 
 
 def nxt(say, command=None, *, when="now"):
@@ -177,7 +164,7 @@ def _stage(conn, now, lang, bridge_factory):
     status = bridge.status()
     stage = "watch_synced" if status.get("last_sync_at") is not None else "watch_claimed"
     details.update(last_sync_at=status.get("last_sync_at"), watch_lang=status.get("watch_lang"),
-                   app_version=status.get("app_version"))
+                   app_version=status.get("app_version"), paired_at=status.get("paired_at"))
     ver_file = state.setup_card_file(token_file)
     ver = state.read_private_text(ver_file)
     if not ver.isdigit():
@@ -245,8 +232,12 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         details.pop("expires_in_min", None)
     headline = details.get("test_card_headline") or setup_card_headline(lang or "en")
     wait_min, overdue_since = expected_wait(stage, details, when)
-    say = STAGE_SAY[stage].format(headline=headline, wait=wait_min)
-    if stage == "watch_synced":
+    failed = details.get("setup_card") == "failed"
+    if stage == "watch_synced" and failed:
+        say = SETUP_CARD_FAILED.format(headline=headline)
+    else:
+        say = STAGE_SAY[stage].format(headline=headline, wait=wait_min)
+    if stage == "watch_synced" and not failed:
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
     if overdue_since is not None:
@@ -259,8 +250,9 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         step = nxt(say)
     else:
         step = nxt(say, WAIT_COMMAND)
-    if details.get("setup_card") == "failed":
-        step["say"] += " The SETUP OK card was not sent; the next `pair --wait` retries it."
+    if failed:
+        if stage != "watch_synced":
+            step["say"] += " The SETUP OK card was not sent; the next `pair --wait` retries it."
         step.update(command=WAIT_COMMAND, run="now")
     result = {"kind": "pair", "status": stage, "stage": stage, "bridge_url": conn["url"], **details,
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}

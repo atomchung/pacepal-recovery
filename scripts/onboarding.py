@@ -14,12 +14,18 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import time
 
 
 MARKS_FILE = "onboarding.json"
 # Connect IQ runs a watch face's background service at most once every 5 minutes, and the watch
-# reaches Wrist Bridge only from it: each step that waits on the watch takes up to one interval.
+# reaches Wrist Bridge only from it: the code claim, and a card the user asked for by holding the
+# face, each take up to one interval.
 WATCH_SYNC_MINUTES = 5
+# The first sync after the claim comes a later interval; production pairings took 5-9 minutes.
+FIRST_SYNC_MINUTES = 10
+# Past this, waiting longer will not help: the user checks the phone link.
+SYNC_OVERDUE_MINUTES = 12
 STORE_URL = "https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b"
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
@@ -83,6 +89,19 @@ def record(state_dir, write_private, *, reset=(), **marks):
         return current
     except (OSError, ValueError, TypeError):
         return None
+
+
+def first_sync_wait(paired_at, now_ts):
+    """(minutes until the first sync after the claim, minutes since the claim once overdue, else None).
+
+    `paired_at` is Bridge's claim time; without it the full wait is assumed.
+    """
+    if type(paired_at) is not int:
+        return FIRST_SYNC_MINUTES, None
+    since = int(max(0, now_ts - paired_at) // 60)
+    if since >= SYNC_OVERDUE_MINUTES:
+        return WATCH_SYNC_MINUTES, since
+    return max(1, FIRST_SYNC_MINUTES - since), None
 
 
 def watch_linked(status):
@@ -209,7 +228,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
         # The watch has the credential; `pair --wait` moves the token over and sends SETUP OK.
         mark_done(3)
         steps[3].update(state="waiting", command="python3 scripts/brief.py pair --wait", by="assistant",
-                        wait_min=WATCH_SYNC_MINUTES)
+                        wait_min=FIRST_SYNC_MINUTES)
         return _stage("pair", "todo", steps), True
     if stage == "unreachable" or problem == "unreachable":
         steps[0].update(state="unknown", problem="bridge_unreachable")
@@ -231,7 +250,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
     if watch_linked(status) or setup_seen or real_seen:
         steps[3]["state"] = "done"
     else:
-        steps[3].update(state="waiting", wait_min=WATCH_SYNC_MINUTES)
+        steps[3].update(state="waiting", wait_min=first_sync_wait(paired_at, time.time())[0])
         return _stage("pair", "todo", steps), True
     if setup_seen or real_seen:
         steps[4]["state"] = "done"
