@@ -242,11 +242,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     kind = task["kind"]
     if kind == orch.REPLACED:
         # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet.
-        try:
-            make_bridge(factory=bridge_factory).unpair()
-        except errors.BriefError as err:
-            if err.kind != errors.AUTH:  # AUTH: the notice was already swept
-                raise
+        options = orch.Options.from_dict(task["options"])
+        orch.acknowledge_replaced(make_bridge(options.bridge_url, options.token_file, bridge_factory))
         primary = Step([action("setup", decision)])
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id)

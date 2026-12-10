@@ -397,6 +397,14 @@ class RunEntrypointTest(support.CliCase):
                          (0, "done", [], "pairing_replaced"), later)
         self.assertEqual(reported, [])
 
+    def test_submitting_after_the_user_paired_again_keeps_the_new_pairing(self):
+        code, out = self.replaced_run("morning", ["morning"], "2026-01-10T08:00:00+08:00", ReplacedBridge())
+        task = self.task(out, "pairing_replaced")
+        self.assertEqual(state.load_task(task["task_id"])["options"]["services"], ["morning"])  # the run's options
+        live = TeardownBridge()  # the user paired this assistant again before the agent submitted
+        self.assertEqual(self.submit(task, {"decision": "delivered"}, bridge=live)[0], 0)
+        self.assertEqual(live.unpair_calls, 0)
+
     def test_the_evening_job_tells_the_user_when_another_assistant_has_the_watch(self):
         for services in (["bedtime", "activity"], ["bedtime"]):
             with self.subTest(services=services):

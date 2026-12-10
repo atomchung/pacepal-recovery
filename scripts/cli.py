@@ -350,7 +350,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             replaced = err.details.get("replaced") if err.kind == errors.AUTH else None
             if replaced is None:
                 raise
-            return orch.pairing_replaced(args.slot, replaced, tz_name=args.tz, now=args.now)
+            return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
         return result
