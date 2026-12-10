@@ -27,11 +27,13 @@ class PairingEndpoints:
         self.stage = "code_issued"
         self.calls = []
         self.unpaired = []
+        self.issued = []
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
+            self.issued.append((json.loads(req.data or b"{}"), req.get_header("X-pacepal-maintainer")))
             return self._json({"code": "WXYZ6789", "token": TOKEN, "expires_in": 900})
         if path == "/v1/agent/pair" and req.get_method() == "DELETE":
             self.unpaired.append(req.get_header("Authorization"))
@@ -103,7 +105,8 @@ class PairFlowTest(support.CliCase):
 
         conn = pairing.connection(args.bridge_url, args.token_file, self.endpoints)
         if args.wait is None:
-            return pairing.issue(conn, host=args.host, new=args.new, print_token=args.print_token, lang=args.lang,
+            return pairing.issue(conn, host=args.host, source=args.source, new=args.new,
+                                 print_token=args.print_token, lang=args.lang,
                                  bridge_factory=self.agent, now=args.now)
         return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang,
                             key_file=args.key_file, now=args.now, garmin_factory=self.garmin,
@@ -119,6 +122,13 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(set(step), {"say", "command", "run", "guide"})
         self.assertEqual((step["command"], step["run"], step["guide"]), (command, run, protocol.SETUP_GUIDE))
         return step["say"]
+
+    def test_issue_tells_bridge_the_source_and_the_maintainer_mark(self):
+        self.pair("--source", "site")
+        self.assertEqual(self.endpoints.issued, [({"source": "site"}, None)])
+        with mock.patch.dict(os.environ, {"PACEPAL_MAINTAINER_KEY": "k" * 32}):
+            self.pair("--new")
+        self.assertEqual(self.endpoints.issued[1], ({}, "k" * 32))
 
     def test_issue_saves_token_as_pending_and_shows_code(self):
         code, out = self.cli()

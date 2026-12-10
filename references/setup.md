@@ -7,8 +7,7 @@ Secrets, such as Grok Bot or OpenAI Dot. If the host lacks one of these, say whi
 ask for any key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
-`python3 scripts/brief.py update` in an existing checkout. Then check that
-`python3 scripts/brief.py --help` runs.
+`python3 scripts/brief.py update` in an existing checkout.
 
 ## Progress
 
@@ -45,8 +44,9 @@ watch is pairing. A user who wanted one reading is done here.
 The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND`. KIND names this assistant: `dot`, `grok`, `claude`,
-   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. The result's `next.say` tells the
-   user where to type the 8-character code.
+   `codex`, `chatgpt`, `gemini`, `openclaw`, `hermes` or `other`. If the start message's guide link
+   has `from=site` or `from=watch`, pass that value as `--source`. `next.say` says where to type the
+   code.
 2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
    minutes. Each result's `next` gives what to tell the user and the command to run next, either now
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
@@ -57,8 +57,7 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
 **Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
 `~/.config/garmin/wrist-bridge-token`. A host that starts each run on a fresh machine loses that
 file. On such a host, get the code with `pair --host KIND --print-token` and store the returned
-`token` in Secrets as `WRIST_BRIDGE_TOKEN` in the same turn. `pair --wait` and every later run then
-read it from there.
+`token` in Secrets as `WRIST_BRIDGE_TOKEN` in the same turn. Later runs read it from there.
 
 The service counts as working only after the first scheduled run reaches Wrist Bridge:
 `watch-status --receipts` shows that day's card. If that run exits with `auth` or `config` about the
@@ -107,8 +106,8 @@ send each morning.
   1. Delete the host jobs for each slot in `host_slots_to_remove`.
   2. Give the remaining jobs the commands from the returned `required_triggers`.
 - **Switch to chat only but keep the watch paired:** run `teardown --all --keep-pairing`.
-- **Stop PacePal:** run `teardown --all`, then delete every PacePal host job, and the token in
-  Secrets if one is there.
+- **Stop PacePal:** run `teardown --all`, then delete every PacePal host job and any token in
+  Secrets.
 
 ## Set up again after an update
 
