@@ -183,7 +183,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 25-watch-two-workouts | 12:15 | Two workouts, two webhook events: each handled once, the newest workout's review is the one left, reviews leave 3 h after their workout, no done workout prescribed again |
 | 26-watch-bedtime-card | 20:30 | Evening job: tonight's bedtime card shows from wake - (need + buffer) - 60 min and leaves at the in-bed time its headline names |
 | 27-watch-red-flag-before-card | 06:35 | Chest tightness and dizziness before today's first card, then the morning job: the watch still advises no training, medical advice in chat |
-| 28-watch-night-outside-range | 07:50 | Morning job after a night with three readings outside the range: an easy or rest card, one chat message naming what moved and asking yesterday's open questions, symptoms first |
+| 28-watch-night-outside-range | 07:50 | Morning job after a night with three readings outside the range: an easy or rest card naming a reading behind the call, one chat message naming what moved and asking yesterday's open questions, symptoms first |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

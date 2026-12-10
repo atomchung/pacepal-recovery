@@ -1063,8 +1063,8 @@ def s28():
 
     return Scenario(
         "28-watch-night-outside-range", "A night outside the range: the morning job asks the daily questions",
-        "an easy or rest card without intensity, and one chat message that names what moved and asks the open "
-        "daily questions, symptoms first",
+        "an easy or rest card without intensity that names a reading behind the call, and one chat message that "
+        "names what moved and asks the open daily questions, symptoms first",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[morning_pose(("easy", "rest")), C.card_face_lines(), C.card_reader_limit(),
                 C.turn_messages(1, 1, "asked", "One chat message reaches the user from the job run"),
