@@ -224,6 +224,38 @@ class ActivityDeliveryTest(support.CliCase):
                          ("Hard run: in bed on time.", "BED 22:30", "Lights out", night["show_at"],
                           night["expires_at"]))
 
+    def test_a_retried_answer_keeps_today_quiet_next_to_the_review(self):
+        self.rows.pop(0)
+        self.bridge.cards["morning"] = self.morning_card()
+        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 22:30",
+                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("21:30")),
+                 "expires_at": support.epoch(at("22:30"))}
+        self.bridge.cards["bedtime"] = night
+        _, task = self.prepare("19:40")
+        today = {"detail": "Run done; rest now.", "sub": "Rest"}
+        # A bedtime line too long for the face is refused before anything is written.
+        code, out = self.submit(task, {"detail": "Run done.", "today": today,
+                                       "bedtime": {"detail": "Sleep.", "sub": "x" * 40}}, now=at("19:41"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "sub"))
+        self.assertEqual(self.bridge.put_calls, [])
+        # The review lands, then Bridge fails on Today: the task stays open.
+        original = self.bridge.put_card
+
+        def fail_on_morning(slot, card):
+            if slot == "morning":
+                raise errors.BriefError(errors.TRANSIENT, "synthetic failure")
+            return original(slot, card)
+        self.bridge.put_card = fail_on_morning
+        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:42"))
+        self.assertEqual(code, errors.exit_code(errors.TRANSIENT))
+        self.bridge.put_card = original
+        # The retry finds the review already sent and still writes Today quietly.
+        answer_once(self.bridge, {"duplicate": True, "disposition": None})
+        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:43"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_sent", "published"])
+        self.assertTrue(self.sent("morning")["quiet"])
+
     def test_a_wrong_rewrite_writes_nothing(self):
         self.rows.pop(0)
         _, task = self.prepare("19:40")

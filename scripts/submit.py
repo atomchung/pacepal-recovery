@@ -176,19 +176,25 @@ def rewrite_today(ctx, today, data, snap, *, quiet, sessions):
                         on_face=not quiet, card=card)])
 
 
-def rewrite_bedtime(ctx, night_of, data, snap):
-    """Replace tonight's bedtime card with the agent's words; its in-bed time and window stay."""
-    current = snap["current"]
+def bedtime_rewrite(night_of, data, current):
+    """The rewritten bedtime card, checked: the agent's words, the current card's window and tone."""
     detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
     if detail is None:
         raise invalid("detail", "a bedtime rewrite needs detail")
     headline = watch_text(data, "headline", MAX_HEADLINE, face=True) or current["headline"]
     sub = watch_text(data, "sub", MAX_SUB, face=True) or current["sub"]
-    if current["expires_at"] <= ctx.now_ts:
-        return Step.stopped("bedtime", done("expired", f"the bedtime card for {night_of} has ended"))
     card = {"for_date": night_of, "state": "bedtime", "tone": current.get("tone") or "calm", "headline": headline,
             "sub": sub, "detail": detail, "show_at": current["show_at"], "expires_at": current["expires_at"]}
     check_sync_size("bedtime", card)
+    return card
+
+
+def rewrite_bedtime(ctx, night_of, data, snap):
+    """Replace tonight's bedtime card with the agent's words; its in-bed time and window stay."""
+    current = snap["current"]
+    card = bedtime_rewrite(night_of, data, current)
+    if current["expires_at"] <= ctx.now_ts:
+        return Step.stopped("bedtime", done("expired", f"the bedtime card for {night_of} has ended"))
     outcome, ver = orch.publish(ctx.bridge, "bedtime", dict(card, expected_slot_ver=snap["expected_slot_ver"],
                                                             replace=True))
     if isinstance(outcome, errors.Stop):
@@ -213,14 +219,17 @@ def activity_card(ctx, task, decision, data):
         raise invalid("bedtime", "bedtime needs tonight's bedtime card on Wrist Bridge (bedtime_context)")
     # Check every rewrite before the review is written, so a wrong answer leaves nothing half done.
     if "today" in data:
-        morning_input(data["today"], snap["card_lang"], facts.get("planned_sessions"), current=snap["current"])
-    if "bedtime" in data and watch_text(data["bedtime"], "detail", MAX_DETAIL, reader=True) is None:
-        raise invalid("bedtime", "a bedtime rewrite needs detail")
+        fields = morning_input(data["today"], snap["card_lang"], facts.get("planned_sessions"), current=snap["current"])
+        build_morning_card(fields, snap["card_lang"], ctx.tz, ctx.now, today, current=snap["current"], quiet=True)
+    if "bedtime" in data:
+        night = snap["bedtime_card"]
+        bedtime_rewrite(night["for_date"], data["bedtime"], night)
     review = activity_review(ctx, task, decision, data)
     actions = list(review.actions)
-    published = actions[-1]["result"] == "published"
+    # A review on the watch, from this answer or an earlier attempt of it, carries Today.
+    on_watch = decision == "publish" and actions[-1]["result"] in ("published", "already_sent")
     if "today" in data:
-        actions += rewrite_today(ctx, today, data["today"], snap, quiet=published,
+        actions += rewrite_today(ctx, today, data["today"], snap, quiet=on_watch,
                                  sessions=facts.get("planned_sessions")).actions
     if "bedtime" in data:
         night = snap["bedtime_card"]
