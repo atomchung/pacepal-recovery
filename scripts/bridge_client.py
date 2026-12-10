@@ -86,12 +86,8 @@ PAIRING_SOURCES = ("site", "watch")
 
 
 def base_headers():
-    """User-Agent, plus the maintainer key from PACEPAL_MAINTAINER_KEY so Bridge leaves this copy out of the funnel."""
-    headers = {"User-Agent": user_agent()}
-    key = os.environ.get("PACEPAL_MAINTAINER_KEY", "").strip()
-    if key:
-        headers["X-PacePal-Maintainer"] = key
-    return headers
+    """The headers every Wrist Bridge request carries: the User-Agent naming this assistant's kind."""
+    return {"User-Agent": user_agent()}
 
 
 def report_failure(url, kind, *, opener=urllib.request.urlopen):
