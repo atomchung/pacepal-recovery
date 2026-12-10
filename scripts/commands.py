@@ -12,6 +12,7 @@ import errors
 import journal
 import limits
 import onboarding
+import orchestrator as orch
 import services
 import state
 from bridge_client import agent_host, bridge_url, make_bridge, pairing_progress
@@ -19,7 +20,7 @@ from errors import done
 from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
                       timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
-from pairing import remove_pairing, send_setup_card
+from pairing import FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card
 
 
 def config_error(message, **details):
@@ -457,8 +458,11 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     return result
 
 
-def run_setup(args, garmin_factory=None):
-    """Save the setup and print the host jobs to create; each job command carries every choice."""
+def run_setup(args, garmin_factory=None, bridge_factory=None):
+    """Save the setup and print the host jobs to create; each job command carries every choice.
+
+    On a watch whose pairing finished before any scheduled run (first_cards_due), today's first cards
+    also run here, with the setup's choices, and come back as ``first_cards``."""
     saved = services.saved_setup()
     tz = timezone(args.tz)
     now = parse_now(args.now, tz)
@@ -492,9 +496,19 @@ def run_setup(args, garmin_factory=None):
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
                                            plan=plan_path, host=host)
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
-    return {"kind": "setup_plan", "status": "ok",
-            "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
-            "config": config, "required_triggers": triggers}
+    result = {"kind": "setup_plan", "status": "ok",
+              "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
+              "config": config, "required_triggers": triggers}
+    if args.channel == "watch" and first_cards_due(args.token_file):
+        # A pairing that finished without a timezone sent no first cards; without this the first
+        # scheduled run, often the next morning, would be the first card the user sees.
+        options = orch.Options(channel="watch", tz=config["timezone"], services=tuple(enabled), wake=wake,
+                               buffer=buffer_min, lead=lead_min, plan=plan_path, key_file=args.key_file,
+                               bridge_url=args.bridge_url, token_file=args.token_file, host=host)
+        result["first_cards"] = first_cards(options, args.now, garmin_factory, bridge_factory, command="setup")
+        if result["first_cards"].get("status") == "needs_agent":
+            result["next"] = nxt(FIRST_CARDS_SAY + " Then create the host jobs in required_triggers.")
+    return result
 
 
 def run_teardown(args, bridge_factory=None):

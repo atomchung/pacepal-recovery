@@ -1,5 +1,5 @@
 title: PacePal 恢復助理
 lang: zh-Hant
-exclude: [scripts, tests, journal, bridge, SKILL.md, COPY_AND_TYPOGRAPHY_SPEC.md]
+exclude: [scripts, tests, evals, journal, bridge, SKILL.md, COPY_AND_TYPOGRAPHY_SPEC.md]
 url: https://atomchung.github.io
 baseurl: /pacepal-recovery

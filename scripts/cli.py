@@ -74,7 +74,8 @@ def parse_args(argv):
     parser = Parser(prog="brief.py", description="PacePal assistant: Garmin recovery readings and watch cards.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
 
-    setup = sub.add_parser("setup", help="save the setup and print the host jobs to create")
+    setup = sub.add_parser("setup", help="save the setup and print the host jobs to create; on a watch paired "
+                                         "before any scheduled run, also today's first cards")
     setup.add_argument("--channel", required=True, choices=services.CHANNELS)
     setup.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
                        help="highest background trigger this host supports: webhook, timer, cron or none")
@@ -88,6 +89,7 @@ def parse_args(argv):
     setup.add_argument("--host", choices=AGENT_HOSTS,
                        help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")
     _garmin_options(setup)
+    _bridge_options(setup)
 
     run = sub.add_parser("run", help="a host job: the command `setup` printed for it")
     run.add_argument("slot", choices=("morning", "evening", "webhook"),
@@ -325,7 +327,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     command = args.command
     args.stdin = stdin or sys.stdin
     if command == "setup":
-        return run_setup(args, garmin_factory=garmin_factory)
+        return run_setup(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     if command == "update":
         return update.run()
     if command == "run":

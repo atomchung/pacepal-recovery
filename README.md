@@ -59,6 +59,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 - **Grok Bot**：打開自己的 Bot 私人聊天。已有使用者用真實 Garmin 資料配對，並在 Forerunner 570 看到晨間與睡前卡。1.1.5 已在手腕讀到手動補送的練後回顧，並核對 Bridge 同步版本。想由運動事件啟動，需另外設定 [Grok Routine](#workout-recap)。請依序核對事件送達、Routine 執行紀錄、Bridge 卡片版本及錶上回顧。這條運動事件到真錶的完整路徑仍待驗。
 - **OpenAI Dot**：在 ChatGPT 打開自己的 Dot，讓它用 Git clone 本 repo。可先說「用合成活動幫我試一次練後回顧」。已驗證手動聊天啟動、隔離 Bridge 收卡與模擬錶讀回。使用真實資料前，先確認執行環境可安全保存金鑰且下次仍能取用。目前尚無已驗證的個人 Dot 外部 webhook。若選定時，請在「已排程」核對工作，並在 Activity 查看一次實際執行。已觀察到一次性排程自行啟動合成測試並回報完成。Dot 回報兩筆晚到的合成運動各有一張卡，模擬錶依序讀回 v2、v3。正式金鑰跨任務使用、長期排程與真錶收卡仍待驗。
+- **Meta Muse**（實測中）：在 Muse 聊天請它用 Git clone 本 repo。Muse 把 Garmin 金鑰存在自訂連接器，不用 Secrets；它會跳出一張輸入卡，卡上要填 `ApiKey`、一個空格，再接金鑰，例如 `ApiKey 7f3a…`。只填金鑰時 Garmin 會回「Authentication missing」。這個填法依 2026-12-10 實測的 Muse 連接器行為，Meta 官方說明沒有寫；Muse 卡片上的說明不同時，以卡片為準。已驗證用真實 Garmin 資料產生晨間摘要。排程第一次連到 GitHub 或 Wrist Bridge 時會停下來等核准，請在 Muse 的核准卡選「一律允許這項排定的任務」，之後同一個排程不再詢問。讀過健康資料後的排程能否自動送卡、手錶收卡仍待驗。
 
 ## 連接 Garmin 資料的操作說明
 
