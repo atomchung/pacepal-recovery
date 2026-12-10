@@ -168,7 +168,7 @@ class DayRefreshTest(support.CliCase):
     def test_the_morning_run_keeps_the_first_card_made_from_the_chat(self):
         bridge = support.FakeBridge()
         code, out = self.refresh("06:30", garmin=support.FakeGarmin(nights=support.NIGHTS_BEFORE_SYNC), bridge=bridge)
-        answer = {"headline": "今天不練", "sub": "輕鬆走走可以", "state": "rest", "detail": "胸悶先就醫，今天不訓練。"}
+        answer = {"headline": "今天不練", "sub": "今天休息", "state": "rest", "detail": "胸悶先就醫，今天不訓練。"}
         code, out = self.submit(self.task(out, "morning_card"), answer, now=f"{DAY}T06:31", bridge=bridge)
         self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "published"))
         self.assertEqual(bridge.cards["morning"]["headline"], "今天不練")
