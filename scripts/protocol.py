@@ -58,7 +58,8 @@ _INPUT = {
         "publish": {"required": ["detail", "sub or suggest"],
                     "optional": ["headline", "state", "recovery_score", "plan"],
                     "rules": ["The card replaces today's long-press text quietly.",
-                              "Changing the pose (state or recovery_score) needs a headline."]},
+                              "Leave out headline so the face keeps the morning's call; send one only with a "
+                              "changed pose (state or recovery_score), which needs it."]},
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {
