@@ -20,6 +20,7 @@ import orchestrator as orch
 import state
 from cards import (MORNING_STATES, SUGGEST_MINUTES, build_morning_card, check_sync_size, default_morning_headline,
                    fit_plan_to_watch, morning_recovery_data, resolve_morning_card_style, suggestion_sub)
+from bridge_client import make_bridge
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
 from protocol import TASK_KINDS, Step, action, run_result
@@ -239,6 +240,15 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
                     previous=task.get("result"))
     decision, data = parse_input(raw, task["kind"])
     kind = task["kind"]
+    if kind == orch.REPLACED:
+        # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
+        # the ledger keeps today quiet if Wrist Bridge cannot be reached.
+        state.record_chat(task["for_date"], orch.REPLACED)
+        options = orch.Options.from_dict(task["options"])
+        orch.acknowledge_replaced(make_bridge(options.bridge_url, options.token_file, bridge_factory))
+        primary = Step([action("setup", decision)])
+        state.save_task(dict(task, status="submitted", result=primary.actions))
+        return run_result("submit", [primary], task_id=task_id)
     if kind == orch.OUTDATED:
         # The update notice: record the date so the old jobs stay quiet for the rest of it.
         state.record_chat(task["for_date"], orch.OUTDATED)

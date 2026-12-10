@@ -30,7 +30,7 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
   carries more tasks, handle them the same way.
 - A non-zero exit prints `error.kind`:
   - `config`: fix what the message names.
-  - `auth`: the Garmin key or the watch pairing needs replacing.
+  - `auth`: do what the message says about the Garmin key or the watch pairing.
   - `rate_limit` or `transient`: leave it to the next run.
   - `internal`: report it.
 

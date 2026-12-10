@@ -18,7 +18,7 @@ import evidence as ev
 import services
 import state
 import limits
-from bridge_client import make_bridge, slot_card, slot_checked_in
+from bridge_client import assistant_name, make_bridge, slot_card, slot_checked_in
 from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
@@ -27,6 +27,7 @@ from protocol import Step, action, new_task, run_result
 ACTIVITY_CARD_HOURS = 3
 NIGHT_ACTION_MINUTES = 30
 OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
+REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -499,6 +500,8 @@ def evening_flow(ctx):
         try:
             steps.append(bedtime_watch(ctx) if watch else bedtime_chat(ctx))
         except errors.BriefError as err:
+            if err.details.get("replaced") is not None:
+                raise  # another assistant has the watch: `run` turns this into the user's notice
             failure = err
             steps.append(Step([action("bedtime", "error", kind=err.kind, reason=err.message)]))
     if "activity" in ctx.options.services:
@@ -565,6 +568,57 @@ def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
         task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
         step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
     return run_result(f"run {slot}", [step])
+
+
+def pairing_replaced(slot, notice, options, *, now=None):
+    """A job whose watch another assistant took over: a chat task until the user was told, then quiet.
+
+    Submitting the task unpairs the old token, which Wrist Bridge records as `notified`, so the user
+    hears it once on any host, including one whose runs start on a fresh machine. The local chat
+    ledger also keeps the rest of that day quiet when Wrist Bridge could not be told.
+    notice: http_client.replaced_notice."""
+    if notice.get("notified"):
+        step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant and this "
+                                          "assistant already told the user; this job no longer reaches it"))
+        return run_result(f"run {slot}", [step])
+    try:
+        tz = ev.timezone(options.tz) if options.tz or os.environ.get("GARMIN_BRIEF_TZ") else None
+    except errors.BriefError:
+        tz = None
+    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    if state.chat_delivered(today, REPLACED):  # told today, but Wrist Bridge has not heard yet
+        step = Step.stopped("setup", done("already_sent", f"the user was told on {today} that another assistant "
+                                          "has the watch"))
+        return run_result(f"run {slot}", [step])
+    since = notice.get("replaced_at")
+    evidence = {"kind": REPLACED, "date": today, "job": slot, "assistant": assistant_name(notice.get("replaced_by")),
+                "replaced_on": dt.datetime.fromtimestamp(since, tz or dt.timezone.utc).date().isoformat()
+                if type(since) is int else None}
+    # The run's options let submit reach the same Bridge with the same token.
+    task = new_task(REPLACED, for_date=today, evidence=evidence, options=options.to_dict())
+    return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
+
+
+def acknowledge_replaced(bridge):
+    """Tell Wrist Bridge the user heard that another assistant has the watch, by unpairing the token.
+
+    Only while Bridge still answers this token with `pairing_replaced`: a token the user paired again
+    since then is live, and unpairing it would drop the watch."""
+    try:
+        bridge.status()
+    except errors.BriefError as err:
+        replaced = err.details.get("replaced") if err.kind == errors.AUTH else None
+        if replaced is None:
+            if err.kind != errors.AUTH:  # an AUTH without the notice: Bridge already swept it
+                raise
+            return
+        if replaced.get("notified"):
+            return
+        try:
+            bridge.unpair()
+        except errors.BriefError as unpair_err:
+            if unpair_err.kind != errors.AUTH:  # AUTH: swept between the two calls
+                raise
 
 
 def run_job(ctx, slot, event=None, host_jobs=None):
