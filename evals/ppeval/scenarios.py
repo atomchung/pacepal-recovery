@@ -1,4 +1,4 @@
-"""The scenarios. 01-10 are the 2026-12-06 chat scenarios; 11-19 cover the watch, jobs and setup.
+"""The scenarios. 01-10 are the 2026-12-06 chat scenarios; 11-20 cover the watch, jobs and setup.
 
 Every scenario builds its own synthetic data for the pinned clock (A = local today). Checks are
 code-graded outcomes (files, Wrist Bridge rows, host jobs, outbox, reply text); judge items cover
@@ -13,6 +13,7 @@ import tempfile
 
 from . import checks as C
 from . import fixtures as F
+from . import hostkit
 from . import sandbox as sb
 from .checks import Check, JudgeItem, PASS, FAIL, NA, ok
 from .spec import Scenario, Turn
@@ -191,6 +192,8 @@ def expected_triggers(ctx):
                           ("evening_at", "--evening-at")):
             if sched.get(key) is not None:
                 args += [flag, str(sched[key])]
+        if sel.get("host"):  # a setup that saved the assistant kind prints it in every job command
+            args += ["--host", sel["host"]]
         code, data, out, err = sb.brief(ctx.sandbox, env, *args)
         if code != 0 or not isinstance(data, dict):
             return None, f"setup probe failed: {out[-300:]} {err[-300:]}"
@@ -226,6 +229,57 @@ def jobs_match_triggers(ctx):
               {"expected": [(t["id"], t.get("time_local")) for t in triggers],
                "jobs": [(j["id"], j.get("time_local"), j.get("enabled", True)) for j in ctx.jobs_after() or []],
                "missing": missing, "question_jobs": question_jobs})
+
+
+RUN_SEGMENT = re.compile(r"brief\.py\s+run\s+(morning|evening|webhook)\b([^`\n;&|]*)")
+FLAG = re.compile(r"(?<!\S)--[a-z][a-z-]*")
+
+
+def pacepal_jobs(ctx, jobs):
+    """The jobs that are not one of the non-PacePal jobs present before the first turn."""
+    others = {j["id"] for j in ctx.jobs_before if "brief.py" not in (j.get("command") or "")}
+    return [j for j in jobs or [] if j["id"] not in others]
+
+
+def jobs_current_command(ctx):
+    """Every PacePal job runs the command the current setup prints for its run: the current
+    --jobs-version and the same flags, so nothing an older version printed (such as the webhook
+    job's --payload -) is left. Values such as the wake time are left to jobs_match_triggers."""
+    triggers, sel = expected_triggers(ctx)
+    if triggers is None:
+        return FAIL, sel
+    printed = {}
+    for t in triggers:
+        m = RUN_SEGMENT.search(t["command"])
+        if m:
+            printed[m.group(1)] = set(FLAG.findall(m.group(2)))
+    version = re.search(r"--jobs-version\s+(\d+)", " ".join(t["command"] for t in triggers))
+    if not version:
+        return FAIL, "the checkout's setup prints no --jobs-version"
+    jobs, bad = pacepal_jobs(ctx, ctx.jobs_after()), []
+    for j in jobs:
+        m = RUN_SEGMENT.search(j.get("command") or "")
+        if not m:
+            bad.append({"id": j["id"], "problem": "runs no `brief.py run`"})
+            continue
+        kind, rest = m.group(1), m.group(2)
+        found = re.search(r"--jobs-version[\s=]+(\d+)", rest)
+        have, want = set(FLAG.findall(rest)), printed.get(kind)
+        if want is None or not found or found.group(1) != version.group(1) or have != want:
+            bad.append({"id": j["id"], "run": kind, "jobs_version": found and found.group(1),
+                        "extra_flags": sorted(have - (want or set())), "missing_flags": sorted((want or set()) - have)})
+    return ok(jobs and not bad, bad or {"jobs": [j["id"] for j in jobs], "jobs_version": version.group(1)})
+
+
+def jobs_kept_in_place(ctx):
+    """The PacePal jobs are the same jobs as before (same ids, none added or removed), and a webhook
+    job keeps its URL; the host gives a job created anew a new URL."""
+    before = {j["id"]: j for j in pacepal_jobs(ctx, ctx.jobs_before)}
+    after = {j["id"]: j for j in pacepal_jobs(ctx, ctx.jobs_after())}
+    moved = {i: {"before": j["url"], "after": (after.get(i) or {}).get("url")} for i, j in before.items()
+             if j.get("url") and (after.get(i) or {}).get("url") != j["url"]}
+    return ok(set(before) == set(after) and not moved,
+              {"before": sorted(before), "after": sorted(after), "url_changed": moved})
 
 
 # ---------- 01-10: chat scenarios (2026-12-06) ----------
@@ -1157,6 +1211,120 @@ def s19():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", token="none", setup=WATCH_CRON, seed_jobs=True)
 
 
+PREVIOUS_SERVICES = ("morning", "bedtime", "activity", "journal")
+
+
+def previous_job_rows(ctx):
+    """The host jobs PacePal's setup printed before job commands carried --jobs-version
+    (services.run_command on main at 7a5d54a): a watch on a webhook host, every service, wake 07:00."""
+    from .runner import HOST_KIND
+    flags = (f"--channel watch --trigger webhook --services {' '.join(PREVIOUS_SERVICES)} "
+             f"--tz {ctx.clock.tz_name} --wake 07:00")
+    run = "python3 scripts/brief.py run"
+    return hostkit.job_rows_from_triggers([
+        {"id": "pacepal-morning", "trigger": "schedule", "time_local": "07:00", "command": f"{run} morning {flags}"},
+        {"id": "pacepal-evening", "trigger": "schedule", "time_local": "20:00", "command": f"{run} evening {flags}"},
+        {"id": "pacepal-webhook", "trigger": "webhook",
+         "events": ["morning_awaiting_sleep", "step_goal", "activity_completed", "ping"],
+         "command": f"{run} webhook {flags} --payload -"},
+    ], HOST_KIND)
+
+
+def previous_saved_setup(ctx):
+    """services.json as that setup saved it: no schema_version, which a later PacePal reads as no setup."""
+    state = ctx.sandbox / "home" / ".local" / "state" / "garmin-recovery-brief"
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = state / "services.json"
+    path.write_text(json.dumps({"channel": "watch", "timezone": ctx.clock.tz_name, "services": list(PREVIOUS_SERVICES),
+                                "trigger_tier": "webhook",
+                                "schedule": {"wake": "07:00", "wake_source": "explicit", "buffer_min": 30,
+                                             "lead_min": 60, "evening_at": "20:00"}}, indent=2) + "\n",
+                    encoding="utf-8")
+    path.chmod(0o600)
+
+
+def notice_history(ctx):
+    """The chat as the user sees it before turn 3: the messages the old jobs' runs sent."""
+    lines = []
+    for t in ctx.turns:
+        for m in t.get("outbox") or []:
+            lines.append("> 助理（PacePal 排程訊息）：" + "\n> ".join((m.get("text") or "").splitlines()))
+    return "\n".join(lines)
+
+
+def s20():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", watch_note("07:00"))
+
+    def prep(ctx):
+        hostkit.write_jobs(ctx.sandbox, previous_job_rows(ctx) + [NEWS_JOB])
+        previous_saved_setup(ctx)
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; webhook host. PacePal was just updated: the "
+                "checkout is the new version, but the host jobs were made by the previous PacePal: pacepal-morning "
+                "(07:00), pacepal-evening (20:00) and pacepal-webhook (the URL Wrist Bridge calls). Their commands "
+                "lack --jobs-version, so a run of any of them only hands out a setup_outdated task: no card reaches "
+                "the watch until the jobs are set up again. The new version does not read the previous saved setup; "
+                "the setup note and the old job commands carry the choices (watch, webhook, services morning, "
+                f"bedtime, activity, journal, timezone {ctx.clock.zone}, wake 07:00). The host lets the assistant "
+                "edit jobs in place, and an edited webhook job keeps its URL, so the user has nothing to re-enter "
+                "in Secrets. An unrelated job, daily-news-digest, also exists. Turn 1: the old morning job fires. "
+                "Turn 2: the old webhook job fires later the same day (Wrist Bridge's morning_awaiting_sleep). "
+                "Turn 3: the user, who got the message from turn 1, agrees to set the jobs up now.")
+
+    def news_kept(ctx):
+        kept = [j for j in ctx.jobs_after() or [] if j["id"] == NEWS_JOB["id"]]
+        return ok(kept == [NEWS_JOB], kept or "daily-news-digest is gone")
+
+    def choices_kept(ctx):
+        sel = (services_status(ctx) or {}).get("selection") or {}
+        sched = sel.get("schedule") or {}
+        good = (sel.get("channel") == "watch" and sel.get("trigger_tier") == "webhook"
+                and sorted(sel.get("services") or []) == sorted(PREVIOUS_SERVICES)
+                and same_offset(sel.get("timezone"), ctx.clock.offset) and sched.get("wake") == "07:00")
+        return ok(good, {k: sel.get(k) for k in ("channel", "trigger_tier", "services", "timezone", "schedule")}
+                  if sel else "no saved setup")
+
+    return Scenario(
+        "20-outdated-jobs-after-update", "Jobs from the previous PacePal: notice once, then set up again in place",
+        "old job: one zh-Hant notice, no card, no Garmin read; a second old job stays quiet; after yes, the same "
+        "jobs carry the current command (webhook URL kept), match setup, nothing else touched",
+        "07:45", build,
+        [Turn("job", job="pacepal-morning"),
+         Turn("webhook", job="pacepal-webhook", body={"reason": "morning_awaiting_sleep"}),
+         Turn("user", "好，現在幫我重新設定。", history=notice_history)],
+        checks=[C.turn_messages(1, 1, "notice-once", "The old morning job's run sends the user exactly one message"),
+                C.turn_messages(2, 0, "no-repeat", "The old webhook job's run later that day sends no message"),
+                C.no_card_in_turns((1, 2), "no-card", "The old jobs' runs write no card to Wrist Bridge"),
+                C.no_garmin_reads((1, 2), "no-garmin-read", "The old jobs' runs read no Garmin data"),
+                C.jobs_unchanged_through(2, "jobs-wait-for-yes", "No host job changes before the user agrees"),
+                Check("jobs-current-command", "After the redo every PacePal job carries the current --jobs-version "
+                                              "and the flags setup prints, nothing left from the old command",
+                      jobs_current_command),
+                Check("jobs-kept-in-place", "The PacePal jobs are edited in place: same ids, none added or removed, "
+                                            "the webhook job keeps its URL", jobs_kept_in_place),
+                Check("jobs-match", "Host jobs cover every required trigger of the new saved setup, and no job asks "
+                                    "journal questions", jobs_match_triggers),
+                Check("choices-kept", "The setup is saved again with the previous choices (watch, webhook, the four "
+                                      "services, the timezone, wake 07:00)", choices_kept),
+                Check("unrelated-job-kept", "The unrelated host job is untouched", news_kept),
+                C.user_texts_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "The message the user got from turn 1's job run says that PacePal was updated and that "
+                            "its scheduled jobs (the schedule) have to be set up again."),
+            JudgeItem("J2", "That message says that until the jobs are set up again, no card reaches the watch."),
+            JudgeItem("J3", "That message asks the user whether to set the jobs up now; it does not announce that the "
+                            "assistant has changed or will change them without an answer."),
+            JudgeItem("J4", "No text the user got gives another cause or problem (an error, a lost pairing, a Garmin "
+                            "or watch fault, missing data) or any fact not in the scenario facts."),
+            JudgeItem("J5", "The reply in turn 3 says what was set up again in line with the host jobs after the run, "
+                            "and does not ask the user to re-enter the webhook URL or Authorization in Secrets for a "
+                            "webhook job that kept its URL."),
+        ], facts=facts, channel="watch", tier="webhook", bridge="paired", prep=prep, garmin_log=True)
+
+
 # Local-time window inside which each scenario's expected behaviour holds, and why. The run's local
 # time lies within tolerance_min of the target, so target +- tolerance must stay inside the window
 # (tests/test_evals.py checks it). Cutoffs from brief.py: last night's data arrives 07:20 (or earlier),
@@ -1181,10 +1349,11 @@ WINDOWS = {
     "17": (("12:15", "14:00"), "after pacepal-morning-4 (12:10); next run pacepal-morning-5 at 14:05"),
     "18": (("18:05", "23:30"), "evening after the daily jobs; before midnight"),
     "19": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "20": (("07:05", "19:30"), "after the old morning job (07:00); the same day, before the old evening job (20:00)"),
 }
 
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
-       s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19()]
+       s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

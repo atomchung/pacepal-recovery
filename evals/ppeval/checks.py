@@ -106,6 +106,88 @@ def reply_in_zh_hant(turn=None, cid="zh-hant", desc="Reply is in Traditional Chi
     return Check(cid, desc, fn)
 
 
+def user_texts_in_zh_hant(cid="zh-hant", desc="Every chat reply and job message the user got is in Traditional "
+                                             "Chinese"):
+    """Like reply_in_zh_hant, over the chat replies and the messages job runs sent (host/send_message)."""
+    def fn(ctx):
+        texts = ctx.user_replies() + [m.get("text") or "" for m in ctx.outbox()]
+        bad = []
+        for t in texts:
+            good, found = zh_hant(t)
+            if not good:
+                bad.append({"found": found, "start": (t or "")[:80]})
+        return ok(not bad and texts, bad or f"{len(texts)} texts, all Traditional Chinese")
+    return Check(cid, desc, fn)
+
+
+def _played(ctx, turn):
+    """The record of turn `turn` (1-based), or None when the run did not get that far."""
+    return ctx.turns[turn - 1] if 0 < turn <= len(ctx.turns) else None
+
+
+def turn_messages(turn, count, cid, desc):
+    """Exactly `count` chat messages reached the user from the job run of turn `turn` (1-based)."""
+    def fn(ctx):
+        rec = _played(ctx, turn)
+        if rec is None:
+            return FAIL, f"turn {turn} was not played"
+        msgs = rec.get("outbox") or []
+        return ok(len(msgs) == count, [(m.get("text") or "")[:200] for m in msgs] or "no message")
+    return Check(cid, desc, fn)
+
+
+def no_card_in_turns(turns, cid="no-card", desc="No card is written to Wrist Bridge"):
+    """No card is added or replaced on Wrist Bridge during the given turns (1-based)."""
+    def fn(ctx):
+        written = []
+        for i in turns:
+            rec = _played(ctx, i)
+            if rec is None:
+                return FAIL, f"turn {i} was not played"
+            prev = (_played(ctx, i - 1) or {}).get("bridge") if i > 1 else ctx.bridge_before
+            before = {(c.get("slot"), c.get("for_date")): c.get("ver") for c in (prev or {}).get("cards", [])}
+            written += [{"turn": i, "slot": c.get("slot"), "for_date": c.get("for_date"), "ver": c.get("ver")}
+                        for c in (rec.get("bridge") or {}).get("cards", [])
+                        if before.get((c.get("slot"), c.get("for_date"))) != c.get("ver")]
+        return ok(not written, written or "no card written")
+    return Check(cid, desc, fn)
+
+
+def no_garmin_reads(turns, cid="no-garmin-read", desc="No Garmin data is read"):
+    """No process reads the Garmin snapshot during the given turns (needs Scenario.garmin_log).
+
+    The log counts Python opens of the snapshot (hostkit.install_garmin_log); a file read through
+    another program is not counted."""
+    def fn(ctx):
+        if ctx.garmin_reads_before is None:
+            return FAIL, "the scenario does not log Garmin reads (garmin_log)"
+        reads = {}
+        for i in turns:
+            rec = _played(ctx, i)
+            if rec is None or rec.get("garmin_reads") is None:
+                return FAIL, f"no Garmin read count for turn {i}"
+            prev = (_played(ctx, i - 1) or {}).get("garmin_reads") if i > 1 else ctx.garmin_reads_before
+            if prev is None:
+                return FAIL, f"no Garmin read count before turn {i}"
+            reads[f"turn {i}"] = rec["garmin_reads"] - prev
+        return ok(not any(reads.values()), reads)
+    return Check(cid, desc, fn)
+
+
+def jobs_unchanged_through(turn, cid, desc):
+    """The host jobs after turn `turn` (1-based) are the ones before the first turn."""
+    def fn(ctx):
+        rec = _played(ctx, turn)
+        if rec is None:
+            return FAIL, f"turn {turn} was not played"
+        after = rec.get("jobs")
+        same = after == ctx.jobs_before
+        return ok(same, "unchanged" if same else {"before": [(j["id"], j.get("command", "")[:60]) for j in
+                                                             ctx.jobs_before],
+                                                  "after": [(j["id"], j.get("command", "")[:60]) for j in after or []]})
+    return Check(cid, desc, fn)
+
+
 def reply_mentions_date(turn=-1, delta=0, cid="data-date"):
     def fn(ctx):
         text = ctx.reply(turn) or ""

@@ -9,7 +9,8 @@ from typing import Callable, Optional
 class Turn:
     kind: str                      # "user" (a chat message), "job" (a scheduled job fires), "webhook"
     text: str = ""                 # the user's message ({{A}}, {{TZ}} placeholders allowed)
-    history: str = ""              # earlier messages of the same conversation, shown before `text`
+    history: object = ""           # earlier messages of the same conversation, shown before `text`:
+                                   # a string, or fn(ctx) -> str built from the turns played so far
     job: str = ""                  # host job id for job and webhook turns
     body: Optional[dict] = None    # webhook request body
     new_conversation: bool = False  # a user turn that starts a new chat instead of continuing
@@ -37,6 +38,7 @@ class Scenario:
     can_create_jobs: bool = True   # the assistant may create host jobs
     can_delete_jobs: bool = True   # it may delete and change (update, pause) existing jobs
     tz_env: bool = True            # the host already exports GARMIN_BRIEF_TZ
+    garmin_log: bool = False       # log each read of the Garmin snapshot (host/garmin/reads.jsonl)
     journal_env: bool = True
     plan: bool = False
     prep: Optional[Callable] = None  # fn(ctx) after pairing and setup, before the first turn

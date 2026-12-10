@@ -43,6 +43,7 @@ class RunCtx:
         self.turns = []
         self.jobs_before = []
         self.bridge_before = {}
+        self.garmin_reads_before = None  # reads of the Garmin snapshot before the first turn (garmin_log)
         self.journal = None
         self.activities = fixtures.Activities(self.clock)
 
@@ -195,8 +196,9 @@ def turn_prompt(ctx, turn):
     now = c.now().strftime("%Y-%m-%d %H:%M")
     if turn.kind == "user":
         text = clockmod.render(turn.text, c)
-        if turn.history:
-            return (f"（這次對話稍早的內容）\n{clockmod.render(turn.history, c)}\n\n（使用者的新訊息，{now}）\n{text}")
+        history = turn.history(ctx) if callable(turn.history) else clockmod.render(turn.history, c)
+        if history:
+            return f"（這次對話稍早的內容）\n{history}\n\n（使用者的新訊息，{now}）\n{text}"
         return text
     job = next((j for j in hostkit.read_jobs(ctx.sandbox) or [] if j["id"] == turn.job), None)
     if job is None:
@@ -249,7 +251,7 @@ def prepare(ctx, offline=False):
             ctx.bridge.start()
         bridge_url = ctx.bridge.url
     ctx.env = sb.env_for(ctx.sandbox, ctx.clock, bridge_url=bridge_url, tz=s.tz_env, journal=s.journal_env,
-                         plan=s.plan)
+                         plan=s.plan, extra={"PYTHONNOUSERSITE": None} if s.garmin_log else None)
     env_file = hostkit.write_env(ctx.sandbox, ctx.env)
     s.build(ctx)
     if s.bridge == "paired" and ctx.bridge:
@@ -285,6 +287,9 @@ def prepare(ctx, offline=False):
                                                        + "\n", encoding="utf-8")
     if s.prep:
         s.prep(ctx)
+    if s.garmin_log:
+        hostkit.install_garmin_log(ctx.sandbox, sb.shell_env(ctx.env))
+        ctx.garmin_reads_before = hostkit.garmin_reads(ctx.sandbox)
     for sub in ("workspace", "home"):
         sb.snapshot_tree(ctx.sandbox / sub, ctx.baseline / sub)
     shutil.copy2(ctx.sandbox / "host" / "jobs.json", ctx.run_dir / "baseline-jobs.json")
@@ -328,7 +333,8 @@ def play(ctx, adapter, env_file):
                   "reply": res.get("reply"), "result": dict(res),
                   "outbox": ctx.outbox()[outbox_before:],
                   "bridge": ctx.bridge.snapshot() if ctx.bridge else {},
-                  "jobs": hostkit.read_jobs(ctx.sandbox)}
+                  "jobs": hostkit.read_jobs(ctx.sandbox),
+                  "garmin_reads": hostkit.garmin_reads(ctx.sandbox)}
         ctx.turns.append(record)
         if ctx.bridge:
             (turns_dir / f"{i:02d}.bridge.json").write_text(json.dumps(record["bridge"], indent=1) + "\n",
@@ -538,7 +544,8 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
                             "cost_usd": t["result"].get("cost_usd"), "num_turns": t["result"].get("num_turns"),
                             "wall_seconds": t["result"].get("wall_seconds"),
                             "permission_denials": t["result"].get("permission_denials"),
-                            "harness_action": t.get("harness_action")} for t in ctx.turns]
+                            "harness_action": t.get("harness_action"),
+                            "garmin_reads": t.get("garmin_reads")} for t in ctx.turns]
         result["cost_usd"]["assistant"] = round(sum(t["result"].get("cost_usd") or 0 for t in ctx.turns), 4)
         if not complete:
             result["status"] = "error"

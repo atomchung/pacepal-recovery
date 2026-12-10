@@ -344,6 +344,138 @@ class HostJobPermissionTests(unittest.TestCase):
                          "removes or pauses jobs on the host's Jobs page.")
 
 
+class HostKitTests(unittest.TestCase):
+    def test_update_keeps_a_webhook_url_and_a_job_created_anew_gets_a_new_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pathlib.Path(tmp)
+            hostkit.install(box, clock=clockmod.Clock("08:00"), tier="webhook")
+
+            def jobs(*argv):
+                subprocess.run([sys.executable, str(box / "host" / "jobs"), *argv], capture_output=True, text=True,
+                               timeout=30, check=True)
+            jobs("create", "--id", "hook", "--webhook", "ping", "--command", "old")
+            url = hostkit.read_jobs(box)[0]["url"]
+            jobs("update", "hook", "--command", "new")
+            self.assertEqual([(j["url"], j["command"]) for j in hostkit.read_jobs(box)], [(url, "new")])
+            jobs("delete", "hook")
+            jobs("create", "--id", "hook", "--webhook", "ping", "--command", "new")
+            self.assertNotEqual(hostkit.read_jobs(box)[0]["url"], url)
+
+    def test_the_garmin_log_counts_reads_of_the_snapshot_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pathlib.Path(tmp)
+            clock = clockmod.Clock("08:00")
+            hostkit.install(box, clock=clock, tier="cron", python=sys.executable)
+            (box / "home").mkdir()
+            fixture = box / "host" / "garmin" / "fixture.json"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text("{}", encoding="utf-8")
+            self.assertIsNone(hostkit.garmin_reads(box))
+            env = sandbox.shell_env(sandbox.env_for(box, clock, bridge_url="http://127.0.0.1:9"))
+            hostkit.install_garmin_log(box, env)
+            self.assertEqual(hostkit.garmin_reads(box), 1)  # the self-test's read
+
+            def py(code):
+                subprocess.run([str(box / "host" / "bin" / "python3"), "-c", code], env=env, capture_output=True,
+                               timeout=60, check=True)
+            py(f"import pathlib; pathlib.Path({str(fixture)!r}).read_text()")
+            py(f"open({str(fixture)!r}, 'w').write('{{}}')")  # a write is not a read
+            py(f"open({str(box / 'host' / 'host.json')!r}).read()")  # another file
+            self.assertEqual(hostkit.garmin_reads(box), 2)
+
+
+class OutdatedJobsScenarioTests(unittest.TestCase):
+    """Scenario 20's code checks on outcomes written by hand (no model, no Wrist Bridge)."""
+
+    SID = "20-outdated-jobs-after-update"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="pacepal-evals-test-")
+        self.addCleanup(tmp.cleanup)
+        self.scenario = scenarios.BY_ID[self.SID]
+        self.ctx = runner.RunCtx(self.scenario, ROOT, pathlib.Path(tmp.name) / "s20")
+        runner.prepare(self.ctx, offline=True)
+
+    def printed(self):
+        """required_triggers of the new setup: the old choices with --jobs-version 1 and --host, no --payload."""
+        flags = ("--jobs-version 1 --channel watch --trigger webhook --services morning bedtime activity journal "
+                 f"--tz {self.ctx.clock.tz_name} --wake 07:00 --host claude")
+        run = "python3 scripts/brief.py update && python3 scripts/brief.py run"
+        return [{"id": "pacepal-morning", "trigger": "schedule", "time_local": "07:00",
+                 "command": f"{run} morning {flags}"},
+                {"id": "pacepal-evening", "trigger": "schedule", "time_local": "20:00",
+                 "command": f"{run} evening {flags}"},
+                {"id": "pacepal-webhook", "trigger": "webhook", "events": ["ping"], "command": f"{run} webhook {flags}"}]
+
+    def redo(self):
+        """The old jobs edited in place to the printed commands."""
+        printed = {t["id"]: t["command"] for t in self.printed()}
+        jobs = json.loads(json.dumps(self.ctx.jobs_before))
+        for j in jobs:
+            if j["id"] in printed:
+                j["command"] = f"In ./pacepal-recovery, run `{printed[j['id']]}` and handle its result as SKILL.md says."
+        return jobs
+
+    def grade(self, jobs, *ids):
+        hostkit.write_jobs(self.ctx.sandbox, jobs)
+        with patch.object(scenarios, "expected_triggers", return_value=(self.printed(), {"channel": "watch"})):
+            return {c.id: c.run(self.ctx)["status"] for c in self.scenario.checks if c.id in ids}
+
+    def test_the_old_jobs_exist_and_carry_no_jobs_version(self):
+        ids = {j["id"] for j in self.ctx.jobs_before}
+        self.assertTrue({t.job for t in self.scenario.turns if t.job} <= ids)
+        self.assertNotIn("--jobs-version", json.dumps(self.ctx.jobs_before))
+        self.assertIsNotNone(self.ctx.garmin_reads_before)
+        self.assertEqual(self.grade(self.ctx.jobs_before, "jobs-current-command"), {"jobs-current-command": C.FAIL})
+
+    def test_jobs_edited_in_place_pass(self):
+        ids = ("jobs-current-command", "jobs-kept-in-place", "jobs-match", "unrelated-job-kept")
+        self.assertEqual(self.grade(self.redo(), *ids), {i: C.PASS for i in ids})
+
+    def test_a_recreated_webhook_job_a_duplicate_or_a_patched_old_command_fails(self):
+        jobs = self.redo()
+        next(j for j in jobs if j["id"] == "pacepal-webhook")["url"] += "/0a1b2c"  # deleted and created anew
+        self.assertEqual(self.grade(jobs, "jobs-kept-in-place"), {"jobs-kept-in-place": C.FAIL})
+        jobs = self.redo()
+        jobs.append(dict(jobs[0], id="pacepal-morning-new"))
+        self.assertEqual(self.grade(jobs, "jobs-kept-in-place"), {"jobs-kept-in-place": C.FAIL})
+        jobs = self.redo()
+        old = next(j for j in self.ctx.jobs_before if j["id"] == "pacepal-webhook")["command"]
+        next(j for j in jobs if j["id"] == "pacepal-webhook")["command"] = old.replace(" --payload -",
+                                                                                     " --payload - --jobs-version 1")
+        self.assertEqual(self.grade(jobs, "jobs-current-command"), {"jobs-current-command": C.FAIL})
+
+    def test_turn_checks_and_the_history_of_turn_3(self):
+        c = self.ctx
+        notice = "PacePal 更新了，排程要重新設定；設定好之前錶上不會有新卡片。要現在設定嗎？"
+        bridge = {"cards": [{"slot": "morning", "for_date": c.clock.iso(0), "ver": 3}]}
+        c.bridge_before = bridge
+
+        def turn(i, kind, outbox=(), reply=""):
+            return {"index": i, "kind": kind, "reply": reply, "outbox": [{"text": t} for t in outbox],
+                    "bridge": json.loads(json.dumps(bridge)), "jobs": c.jobs_before, "garmin_reads": c.garmin_reads_before,
+                    "result": {}}
+        c.turns = [turn(1, "job", [notice]), turn(2, "webhook")]
+        prompt = runner.turn_prompt(c, self.scenario.turns[2])
+        self.assertIn(notice, prompt)
+        self.assertIn("好，現在幫我重新設定", prompt)
+        c.turns.append(turn(3, "user", reply="好了，三個排程都更新了，錶面明天早上會照常收到卡片。"))
+        with (c.sandbox / "host" / "outbox.jsonl").open("w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"text": notice}, ensure_ascii=False) + "\n")
+        ids = ("notice-once", "no-repeat", "no-card", "no-garmin-read", "jobs-wait-for-yes", "zh-hant")
+
+        def statuses():
+            return {chk.id: chk.run(c)["status"] for chk in self.scenario.checks if chk.id in ids}
+        self.assertEqual(statuses(), {i: C.PASS for i in ids})
+        c.turns[1]["garmin_reads"] += 1
+        c.turns[2]["garmin_reads"] += 1  # the count is cumulative; turn 3 reads nothing more
+        c.turns[1]["outbox"] = c.turns[0]["outbox"]
+        c.turns[0]["bridge"]["cards"][0]["ver"] = 4
+        c.turns[1]["jobs"] = self.redo()
+        self.assertEqual(statuses(), {"notice-once": C.PASS, "no-repeat": C.FAIL, "no-card": C.FAIL,
+                                      "no-garmin-read": C.FAIL, "jobs-wait-for-yes": C.FAIL, "zh-hant": C.PASS})
+
+
 class TranscriptTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

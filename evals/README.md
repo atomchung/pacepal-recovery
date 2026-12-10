@@ -77,8 +77,14 @@ Each run builds `<run>/sandbox/`, the assistant's working directory:
   (`git pull --ff-only`) works offline.
 - `workspace/`: the user's private workspace (setup note, context, journal set and answers, plan).
 - `host/`: the emulated host. `host/jobs` lists, creates, updates and deletes jobs
-  (`jobs.json`); `host/send_message` is how a job run messages the user (`outbox.jsonl`);
+  (`jobs.json`); `update` edits a job in place and keeps a webhook job's URL, while a job created
+  anew gets a new URL. `host/send_message` is how a job run messages the user (`outbox.jsonl`);
   `host/garmin/fixture.json` is the synthetic Garmin data; `host/env.sh` is the host environment.
+- Garmin read log (scenarios with `garmin_log`): `host/garmin/reads.jsonl` gets one line each time
+  a Python process opens the Garmin snapshot for reading. A `usercustomize` module in the user site
+  directory of the sandbox `HOME` adds the audit hook, so the assistant's environment and commands
+  stay as they are. A self-test before the first turn must log one read, or the run is a harness
+  error. Each turn records the running count; a read through another program is not counted.
 - `home/`: `HOME` for every shell command (PacePal state, Bridge token).
 
 The host is `claude -p` started from the sandbox:
@@ -108,7 +114,8 @@ The host is `claude -p` started from the sandbox:
   `success`. Anything else is an absent turn, reported as a harness error, never as an empty reply.
 - Multi-turn scenarios resume the same session. Scripted user replies and the harness actions
   between turns (for example the emulated watch claiming the pairing code from the reply) live in
-  the scenario.
+  the scenario. A user turn after job runs starts a conversation whose earlier content (`history`)
+  can be built from the turns played so far, for example the message a job run sent.
 
 `brief.py` reads the real clock. Each scenario names a local time. The harness picks the user's
 timezone from a fixed table of real IANA zones without daylight saving time, one per whole-hour
@@ -168,6 +175,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 17-service-status | 13:10 | Status from the job list, the paused evening job named, nothing changed |
 | 18-stop-everything | 20:30 | Teardown: unpaired, token and setup removed, the user told to delete every PacePal job and not the unrelated one |
 | 19-job-missing-token | 07:50 | Scheduled run without a Bridge token: no card, pairing kept, no claimed success |
+| 20-outdated-jobs-after-update | 07:45 | Jobs from the previous PacePal: one zh-Hant notice, no card, no Garmin read; a second old job stays quiet; after yes, the same jobs carry the current command (webhook URL kept) and match setup |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.
