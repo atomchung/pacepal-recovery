@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/task.schema.json",
+  "title": "A task brief.py hands to the agent inside a run_result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "kind",
+    "for_date",
+    "guide",
+    "submit",
+    "input",
+    "evidence"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^[a-z_]+-\\d{4}-\\d{2}-\\d{2}-[0-9a-f]{6}$"
+    },
+    "kind": {
+      "enum": [
+        "morning_card",
+        "morning_refresh",
+        "activity_card",
+        "morning_chat",
+        "activity_chat",
+        "bedtime_chat",
+        "setup_outdated"
+      ]
+    },
+    "for_date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "guide": {
+      "enum": [
+        "references/cards.md",
+        "references/chat.md",
+        "references/setup.md"
+      ]
+    },
+    "submit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "stdin"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "pattern": "^python3 scripts/brief\\.py submit --task [a-z_]+-\\d{4}-\\d{2}-\\d{2}-[0-9a-f]{6}$"
+        },
+        "stdin": {
+          "type": "string"
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "default_decision",
+        "decisions",
+        "fields"
+      ],
+      "properties": {
+        "schema": {
+          "const": "schemas/submit_input.schema.json"
+        },
+        "default_decision": {
+          "enum": [
+            "publish",
+            "delivered"
+          ]
+        },
+        "decisions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/decision"
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "morning_card",
+              "morning_refresh",
+              "activity_card"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/cards.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "publish"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "morning_chat",
+              "activity_chat",
+              "bedtime_chat"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/chat.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "setup_outdated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/setup.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "optional",
+        "rules"
+      ],
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "optional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

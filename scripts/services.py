@@ -1,4 +1,8 @@
-"""Private service preferences and read-only reconciliation with host scheduler rows."""
+"""Private service preferences and read-only reconciliation with host scheduler rows.
+
+The saved setup (services.json) is read and written only here: saved_setup, save_setup and
+remove_setup.
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -7,6 +11,14 @@ import shlex
 from pathlib import Path
 import sys
 
+import errors
+import state
+
+SCHEMA_VERSION = 1
+# The shape of the host job commands that `setup` prints (run_command). A `run` whose command
+# carries another version, or lacks one of JOB_FLAGS, only asks the user to set the jobs up again.
+JOBS_VERSION = 1
+JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
 TRIGGER_TIERS = ("webhook", "timer", "cron", "none")
@@ -53,6 +65,8 @@ def preference(data):
     if data.get("trigger_tier") not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {data.get('trigger_tier')!r}; run `brief.py setup` again")
     result = {key: data[key] for key in ("channel", "timezone", "services", "trigger_tier")}
+    if isinstance(data.get("host"), str) and data["host"]:
+        result["host"] = data["host"]
     if "schedule" in data and data["schedule"] is not None:
         sched = data["schedule"]
         if not isinstance(sched, dict):
@@ -77,12 +91,43 @@ def preference(data):
     return result
 
 
-def load_preference(path):
-    """Return validated saved service preferences, or None if not saved yet."""
+def _path():
+    """Where `setup` saves the service selection. Only this module reads or writes the file."""
+    return state.state_dir() / "services.json"
+
+
+def _load(path):
+    """Validated saved service preferences, or None when none are saved under this schema version."""
     try:
-        return preference(json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+        return None  # a setup saved before versioning: run setup again
+    return {"schema_version": SCHEMA_VERSION, **preference(data)}
+
+
+def saved_setup(*, strict=False):
+    """The saved setup, or None when none is saved under this schema version.
+
+    A file that cannot be read or does not validate counts as no saved setup, because `setup`
+    replaces it. With strict=True (`services status`) it is a config error that says so."""
+    try:
+        return _load(_path())
+    except (OSError, ValueError) as err:
+        if strict:
+            raise errors.BriefError(errors.CONFIG, f"the saved setup cannot be read ({err}); "
+                                    "run `brief.py setup` again") from None
+        return None
+
+
+def save_setup(config):
+    """Save the setup privately; raises OSError when the state directory is not writable."""
+    state.write_private_json(_path(), config)
+
+
+def remove_setup():
+    _path().unlink(missing_ok=True)
 
 
 def cron_morning_checkpoints(wake):
@@ -105,9 +150,12 @@ def cron_morning_checkpoints(wake):
 
 
 def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
-                trigger_tier=None, enabled_services=None):
-    """`brief.py run` command line that carries the saved choices, for hosts that start each run fresh."""
-    parts = ["python3 scripts/brief.py run", slot, "--channel", channel]
+                trigger_tier=None, enabled_services=None, host=None):
+    """The shell command of a host job: update the checkout, then `brief.py run`. It carries every
+    choice, so a job never depends on files kept between runs; `run webhook` reads Bridge's event
+    JSON on stdin, which `update` leaves unread."""
+    parts = ["python3 scripts/brief.py update && python3 scripts/brief.py run", slot,
+             "--jobs-version", str(JOBS_VERSION), "--channel", channel]
     if trigger_tier:
         parts += ["--trigger", trigger_tier]
     if enabled_services:
@@ -122,13 +170,23 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--lead", str(lead_min)]
     if plan:
         parts += ["--plan", shlex.quote(str(plan))]
-    if slot == "webhook":
-        parts += ["--payload", "-"]
+    if host:
+        parts += ["--host", host]
     return " ".join(parts)
 
 
+def job_mismatch(args):
+    """How a `run` command differs from what this version's `setup` prints, or None when it does not.
+
+    args: the parsed `run` arguments, where a flag the command lacks is None."""
+    missing = [f"--{flag.replace('_', '-')}" for flag in JOB_FLAGS if getattr(args, flag, None) is None]
+    if args.jobs_version == JOBS_VERSION and not missing:
+        return None
+    return {"jobs_version": args.jobs_version, "current_jobs_version": JOBS_VERSION, "missing_flags": missing}
+
+
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,
-                       timezone=None, buffer_min=None, lead_min=None, plan=None):
+                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None):
     """Build the minimal declarative trigger list for a given host capability tier."""
     if trigger_tier not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {trigger_tier!r}")
@@ -137,7 +195,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
     enabled = set(enabled_services)
 
     def command(slot):
-        return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services)
+        return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services,
+                           host)
     triggers = []
     if "morning" in enabled:
         if channel == "watch" and trigger_tier == "cron":
@@ -149,6 +208,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "trigger": "schedule",
                     "time_local": hhmm,
                     "command": command("morning"),
+                    "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
+                               "Garmin posts the card, the later ones that day find nothing to do",
                 })
         else:
             entry = {
@@ -158,9 +219,11 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "trigger": "schedule",
                 "time_local": wake,
                 "command": command("morning"),
+                "purpose": "the morning reading in chat" if channel == "chat" else "the morning card",
             }
             if channel == "watch" and trigger_tier == "timer":
                 entry["dynamic_retry"] = True
+                entry["purpose"] = "the morning card; schedules its own retry while last night's sleep is missing"
             triggers.append(entry)
     if "bedtime" in enabled or "activity" in enabled:
         triggers.append({
@@ -170,6 +233,9 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
             "trigger": "schedule",
             "time_local": evening_at,
             "command": command("evening"),
+            "purpose": " and ".join(name for svc, name in (("bedtime", "the bedtime card"),
+                                                           ("activity", "reviews of workouts no event covered"))
+                                    if svc in enabled),
         })
     if channel == "watch" and trigger_tier == "webhook" and (enabled & set(WEBHOOK_SERVICES)):
         triggers.append({
@@ -181,7 +247,9 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                                         ("activity_completed", "activity"))
                        if svc in enabled] + ["ping"],
             "command": command("webhook"),
+            "stdin": "the webhook request body (Bridge's event JSON)",
             "register_command": "python3 scripts/brief.py wake register",
+            "purpose": "runs when Wrist Bridge wakes the assistant: sleep arrived, a workout ended, the step goal",
         })
     return triggers
 
@@ -246,6 +314,26 @@ def host_job(row):
     return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
 
 
+def plan_for(selected):
+    """The host jobs a saved setup calls for: the `required_triggers` that `setup` printed."""
+    sched = selected.get("schedule") or {}
+    return build_trigger_plan(selected["channel"], selected["services"], selected["trigger_tier"],
+                              wake=sched.get("wake", DEFAULT_WAKE),
+                              evening_at=sched.get("evening_at", DEFAULT_EVENING_AT),
+                              timezone=selected.get("timezone"), buffer_min=sched.get("buffer_min"),
+                              lead_min=sched.get("lead_min"), plan=selected.get("plan_path"),
+                              host=selected.get("host"))
+
+
+def job_check(expected, jobs):
+    """Compare the host's job rows with the jobs the saved setup expects, by id."""
+    rows = {job["id"]: job for job in jobs}
+    wanted = [t["id"] for t in expected]
+    return {"missing": [i for i in wanted if i not in rows],
+            "disabled": [i for i in wanted if i in rows and not rows[i]["enabled"]],
+            "unexpected": [i for i in rows if i not in wanted]}
+
+
 def service_gaps(selected, jobs):
     """Known gaps between the selection and the host jobs; None when the jobs were not listed.
 
@@ -265,9 +353,9 @@ def service_gaps(selected, jobs):
                        and job["trigger"] == trigger and job["enabled"] for job in jobs)]
 
 
-def read_host_jobs(path):
+def read_host_jobs(path, stdin=None):
     """Host job rows from a JSON file (or - for stdin), validated like `services status --jobs`."""
-    raw = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    raw = (stdin or sys.stdin).read() if path == "-" else Path(path).read_text(encoding="utf-8")
     rows = json.loads(raw)
     if not isinstance(rows, list):
         raise ValueError("host job listing must be a JSON array")
@@ -289,13 +377,20 @@ def next_host_morning_run(jobs, now_ts, until):
     return min(times) if times else None
 
 
-def run(args, path, write_private, timezone):
+def run(args):
     """Reading never schedules, pairs, posts, or verifies a host run."""
-    try:
-        selected = preference(json.loads(path.read_text(encoding="utf-8")))
-    except FileNotFoundError:
-        selected = None
+    selected = saved_setup(strict=True)
     jobs = None
     if args.jobs:
-        jobs = read_host_jobs(args.jobs)
-    return {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+        try:
+            jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
+        except (OSError, ValueError) as err:
+            raise errors.BriefError(errors.CONFIG, f"invalid --jobs listing: {err}") from None
+    result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+    if selected is not None:
+        expected = plan_for(selected)
+        result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "events", "purpose")
+                                    if key in t} for t in expected]
+        if jobs is not None:
+            result["job_check"] = job_check(expected, jobs)
+    return result

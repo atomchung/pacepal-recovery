@@ -1,0 +1,435 @@
+"""Command line: argument parsing, dispatch and the printed result.
+
+Every command prints one JSON object. Exit codes and the error shape are in errors.py; commands
+that hand work to the agent print a run_result (protocol.py).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
+import coach
+import errors
+import evidence as ev
+import journal
+import onboarding
+import orchestrator as orch
+import pairing
+import services
+import state
+import submit
+import update
+from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, report_failure
+from commands import (check, configure_wake, run_coach, run_journal, run_onboarding, run_setup, run_teardown,
+                      watch_status)
+from protocol import run_result
+
+
+class Parser(argparse.ArgumentParser):
+    """Usage errors exit 2 with the JSON error shape, like every other config error.
+
+    The message never repeats argument values: a secret passed on the command line by mistake
+    (a wake URL or header, a token) must not reach the output."""
+
+    def error(self, message):
+        if message.startswith("unrecognized arguments:"):
+            names = [a.split("=", 1)[0] for a in message.split(":", 1)[1].split() if a.startswith("-")]
+            message = "unrecognized arguments" + (f": {' '.join(names)}" if names else "")
+        message = re.sub(r"(invalid (?:choice|\w+ value)): '.*?'", r"\1", message)
+        raise errors.BriefError(errors.CONFIG, f"{self.prog}: {message}")
+
+
+def _garmin_options(cmd):
+    cmd.add_argument("--key-file", help=f"file holding only the Garmin key (default {state.DEFAULT_KEY_FILE})")
+    cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+
+
+def _bridge_options(cmd):
+    cmd.add_argument("--bridge-url", help=f"Wrist Bridge base URL (default {DEFAULT_BRIDGE_URL}, or WRIST_BRIDGE_URL)")
+    cmd.add_argument("--token-file", help=f"file holding the Bridge token (default {state.DEFAULT_BRIDGE_TOKEN_FILE})")
+
+
+def _card_options(cmd, *, plan=True):
+    cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
+    cmd.add_argument("--lang", help="watch card language: en, zht, zhs (or GARMIN_BRIEF_LANG; default: the watch's)")
+    if plan:
+        cmd.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+    _garmin_options(cmd)
+    _bridge_options(cmd)
+
+
+def _schedule_options(cmd):
+    cmd.add_argument("--wake", help="usual wake time HH:MM")
+    cmd.add_argument("--buffer", type=int, default=services.DEFAULT_BUFFER_MIN,
+                     help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
+    cmd.add_argument("--lead", type=int, default=services.DEFAULT_LEAD_MIN,
+                     help=f"minutes before the in-bed time to show the reminder (default {services.DEFAULT_LEAD_MIN})")
+
+
+def parse_args(argv):
+    parser = Parser(prog="brief.py", description="PacePal assistant: Garmin recovery readings and watch cards.")
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+
+    setup = sub.add_parser("setup", help="save the setup and print the host jobs to create; on a watch paired "
+                                         "before any scheduled run, also today's first cards")
+    setup.add_argument("--channel", required=True, choices=services.CHANNELS)
+    setup.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
+                       help="highest background trigger this host supports: webhook, timer, cron or none")
+    setup.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    setup.add_argument("--wake", help="usual wake time HH:MM (default: Garmin's 14-day median)")
+    setup.add_argument("--buffer", type=int, help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
+    setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
+    setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
+    setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+    setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
+    setup.add_argument("--host", choices=AGENT_HOSTS,
+                       help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")
+    _garmin_options(setup)
+    _bridge_options(setup)
+
+    run = sub.add_parser("run", help="a host job: the command `setup` printed for it")
+    run.add_argument("slot", choices=("morning", "evening", "webhook"),
+                     help="webhook reads the event JSON Wrist Bridge sent on stdin")
+    # Not required here: a job an older setup made lacks some of them and gets the update notice instead.
+    run.add_argument("--jobs-version", type=int, metavar="N",
+                     help=f"the job command version setup printed ({services.JOBS_VERSION})")
+    run.add_argument("--channel", choices=services.CHANNELS)
+    run.add_argument("--trigger", choices=services.TRIGGER_TIERS)
+    run.add_argument("--tz", help="IANA timezone of the user")
+    run.add_argument("--services", nargs="+", choices=services.NAMES)
+    _schedule_options(run)
+    run.add_argument("--plan", help="coach plan.json")
+    run.add_argument("--lang", help="watch card language: en, zht, zhs (default: the watch's)")
+    run.add_argument("--host-jobs", metavar="FILE",
+                     help="the host's job listing (as for `services status --jobs`, or -); while the morning card "
+                          "waits for sleep, the next scheduled morning run is reported to Wrist Bridge")
+    run.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this job")
+    _garmin_options(run)
+    _bridge_options(run)
+
+    sub.add_parser("update", help="fast-forward this checkout to the published main; host jobs run it first")
+
+    sub_cmd = sub.add_parser("submit", help="hand back the agent's answer to a task as JSON on stdin")
+    sub_cmd.add_argument("--task", required=True, help="the task_id from the run result")
+    sub_cmd.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+
+    morning = sub.add_parser("morning", help="today's morning card or chat summary")
+    mode = morning.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preview", action="store_true", help="recovery readings for chat; marks nothing")
+    mode.add_argument("--channel", choices=services.CHANNELS, help="prepare today's card (watch) or summary (chat)")
+    mode.add_argument("--refresh", action="store_true", help="prepare a quiet rewrite of today's card")
+    mode.add_argument("--hold", action="store_true", help="clear today's training advice for a safety hold")
+    mode.add_argument("--withdraw", action="store_true", help="withdraw today's morning card")
+    morning.add_argument("--force", action="store_true", help="with --channel: prepare again although done today")
+    _card_options(morning)
+
+    bedtime = sub.add_parser("bedtime", help="tonight's bedtime card or chat reminder")
+    mode = bedtime.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preview", action="store_true", help="tonight's schedule; publishes nothing")
+    mode.add_argument("--channel", choices=services.CHANNELS, help="publish the card (watch) or prepare the reminder (chat)")
+    mode.add_argument("--withdraw", action="store_true", help="withdraw tonight's bedtime card")
+    bedtime.add_argument("--force", action="store_true", help="with --channel: again although done tonight")
+    _schedule_options(bedtime)
+    _card_options(bedtime, plan=False)
+
+    activity = sub.add_parser("activity", help="today's workout cards or chat reviews")
+    mode = activity.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preview", action="store_true", help="today's completed workouts; marks nothing")
+    mode.add_argument("--channel", choices=services.CHANNELS, help="prepare the next workout review")
+    mode.add_argument("--withdraw", action="store_true", help="withdraw today's workout card")
+    activity.add_argument("--activity-id", help="with --channel: this Garmin activity of today")
+    _card_options(activity)
+
+    teardown = sub.add_parser("teardown", help="stop services; --all also unpairs")
+    teardown.add_argument("--all", action="store_true", help="stop every service, unregister the wake, unpair")
+    teardown.add_argument("--service", action="append", choices=services.NAMES, default=[], help="service to stop")
+    teardown.add_argument("--keep-pairing", action="store_true", help="with --all, keep the watch paired")
+    teardown.add_argument("--keep-bridge-wake", action="store_true", help="leave the Bridge wake registration alone")
+    _bridge_options(teardown)
+
+    services.add_commands(sub.add_parser("services", help="saved services and host job gaps"))
+
+    wake = sub.add_parser("wake", help="register or remove the post-workout wake endpoint")
+    wake.add_argument("operation", choices=("register", "remove"),
+                      help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets")
+    _bridge_options(wake)
+
+    status = sub.add_parser("watch-status", help="the paired watch's version, last sync and wake deliveries")
+    status.add_argument("--receipts", action="store_true", help="card versions, views and workout counts per date")
+    status.add_argument("--tz", help="timezone for last_sync_local (default GARMIN_BRIEF_TZ, else UTC)")
+    _bridge_options(status)
+
+    chk = sub.add_parser("check", help="verify the Garmin key; --bridge also sends the SETUP OK card")
+    chk.add_argument("--bridge", action="store_true", help="send a 40-minute SETUP OK test card")
+    _card_options(chk, plan=False)
+
+    ob = sub.add_parser("onboarding", help="setup progress from evidence, as stages and steps")
+    ob.add_argument("--channel", choices=services.CHANNELS, help="chat or watch (default: saved setup, else by token)")
+    ob.add_argument("--once", action="store_true", help="the user wants a single reading; leave out daily delivery")
+    ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
+    ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
+                    help="what the user says they did; unconfirmed until the watch reports")
+    ob.add_argument("--tz", help="IANA timezone (or GARMIN_BRIEF_TZ, else the saved setup)")
+    _garmin_options(ob)
+    _bridge_options(ob)
+
+    pair = sub.add_parser("pair", help="a pairing code for PacePal settings; then follow the watch with --wait")
+    mode = pair.add_mutually_exclusive_group()
+    mode.add_argument("--wait", type=int, nargs="?", const=pairing.WAIT_DEFAULT_SECONDS, metavar="SECONDS",
+                      help=f"follow the pairing up to SECONDS (default {pairing.WAIT_DEFAULT_SECONDS}) until its "
+                           "stage moves; when the watch has shown the setup card, prepare today's first cards")
+    mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch")
+    pair.add_argument("--print-token", action="store_true",
+                      help="also return the token, for a host without files to keep in its Secrets as "
+                           "WRIST_BRIDGE_TOKEN (never show it in chat)")
+    pair.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy (or PACEPAL_AGENT_HOST)")
+    _card_options(pair)
+
+    coach_cmd = sub.add_parser("coach")
+    coach_sub = coach_cmd.add_subparsers(dest="coach_command", required=True, parser_class=Parser)
+    c_hist = coach_sub.add_parser("history")
+    c_hist.add_argument("--days", type=int, default=28, help="days of training history (7-84, default 28)")
+    c_hist.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    _garmin_options(c_hist)
+    c_rec = coach_sub.add_parser("reconcile")
+    c_rec.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+    c_rec.add_argument("--days", type=int, default=14, help="minimum lookback days (default 14)")
+    c_rec.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    _garmin_options(c_rec)
+    c_val = coach_sub.add_parser("validate")
+    c_val.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+
+    journal_cmd = sub.add_parser("journal")
+    j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True, parser_class=Parser)
+    j_lib = j_sub.add_parser("library")
+    j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
+    for name in ("validate", "today", "record", "review"):
+        jc = j_sub.add_parser(name)
+        jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
+        if name != "validate":
+            jc.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+            jc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+    j_sub.choices["today"].add_argument("--date", help="past day YYYY-MM-DD (default yesterday)")
+    j_sub.choices["today"].add_argument("--force", action="store_true", help="print the set although answered")
+    j_sub.choices["record"].add_argument("--set-digest", help="fingerprint from today; refused if the set changed")
+    j_sub.choices["record"].add_argument("--date", help="day the answers describe, YYYY-MM-DD (default yesterday)")
+    j_sub.choices["record"].add_argument("--answer", action="append", default=[], help="id=value; repeat per question")
+    j_sub.choices["record"].add_argument("--note", help=f"free text, up to {journal.MAX_NOTE_CHARS} characters")
+    j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
+                                         help="window in days (7-365, default 90)")
+    args, unknown = parser.parse_known_args(argv)
+    # A job an older setup made may carry flags this version dropped; it only gets the update notice.
+    if unknown and not (args.command == "run" and services.job_mismatch(args)):
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    return args
+
+
+def job_choices(args):
+    """The choices a `run` command carried, as `setup` flags, for setting the jobs up again.
+
+    Older jobs named the assistant in PACEPAL_AGENT_HOST on the command line instead of --host."""
+    host = args.host or os.environ.get("PACEPAL_AGENT_HOST", "").strip().lower() or None
+    carried = {"--channel": args.channel, "--trigger": args.trigger, "--tz": args.tz, "--services": args.services,
+               "--wake": args.wake, "--plan": args.plan,
+               "--host": host if host is None or host in AGENT_HOSTS else "other"}
+    if args.buffer != services.DEFAULT_BUFFER_MIN:
+        carried["--buffer"] = args.buffer
+    if args.lead != services.DEFAULT_LEAD_MIN:
+        carried["--lead"] = args.lead
+    return {flag: value for flag, value in carried.items() if value is not None}
+
+
+def options(args):
+    """The run options from a command's arguments."""
+    return orch.Options(
+        channel=getattr(args, "channel", None) or "watch", tz=getattr(args, "tz", None),
+        services=tuple(getattr(args, "services", None) or services.WATCH_DEFAULT_SERVICES),
+        trigger=getattr(args, "trigger", None), wake=getattr(args, "wake", None),
+        buffer=services.DEFAULT_BUFFER_MIN if getattr(args, "buffer", None) is None else args.buffer,
+        lead=services.DEFAULT_LEAD_MIN if getattr(args, "lead", None) is None else args.lead,
+        plan=getattr(args, "plan", None), lang=getattr(args, "lang", None), key_file=getattr(args, "key_file", None),
+        bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None),
+        host=getattr(args, "host", None))
+
+
+def single(command, step):
+    """A prepare command's answer: the run_result, or the Stop when it ended without doing anything."""
+    if step.stop is not None and not step.tasks and len(step.actions) == 1:
+        return step.stop
+    return run_result(command, [step])
+
+
+def read_event(stdin):
+    """Bridge's webhook event from stdin: a JSON object with a reason."""
+    try:
+        event = json.loads(stdin.read() or "null")
+    except ValueError as err:
+        raise errors.BriefError(errors.CONFIG, f"the webhook event on stdin is not JSON: {err}") from None
+    if not isinstance(event, dict) or not isinstance(event.get("reason"), str) or not event["reason"].strip():
+        raise errors.BriefError(errors.CONFIG, "the webhook event on stdin must be a JSON object with a reason")
+    return dict(event, reason=event["reason"].strip())
+
+
+def run_morning(args, ctx):
+    if args.force and not args.channel:
+        raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
+    if args.preview:
+        facts = ev.morning(ctx.garmin, ctx.tz, ctx.now)
+        facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
+        orch.journal_evidence(ctx, facts)
+        state.mark_onboarding(first_summary_at=int(time.time()))
+        return facts
+    if args.refresh:
+        return single("morning --refresh", orch.refresh(ctx))
+    if args.hold:
+        return single("morning --hold", orch.hold(ctx))
+    if args.withdraw:
+        return single("morning --withdraw", orch.withdraw(ctx, "morning"))
+    step = orch.morning_watch(ctx, force=args.force) if args.channel == "watch" else orch.morning_chat(ctx, force=args.force)
+    return single(f"morning --channel {args.channel}", step)
+
+
+def run_bedtime(args, ctx):
+    if args.force and not args.channel:
+        raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
+    if args.preview:
+        if args.wake:
+            ev.parse_hhmm(args.wake, "--wake")
+        return ev.bedtime(ctx.garmin, ctx.tz, ctx.now, args.wake, ctx.options.buffer, ctx.options.lead, watch=True)
+    if args.withdraw:
+        return single("bedtime --withdraw", orch.withdraw(ctx, "bedtime"))
+    step = orch.bedtime_watch(ctx, force=args.force) if args.channel == "watch" else orch.bedtime_chat(ctx, force=args.force)
+    return single(f"bedtime --channel {args.channel}", step)
+
+
+def run_activity(args, ctx):
+    if args.activity_id is not None and (not args.channel or not args.activity_id.isdigit()):
+        raise errors.BriefError(errors.CONFIG, "--activity-id takes a positive Garmin activity ID with --channel")
+    if args.preview:
+        facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, set())
+        if not isinstance(facts, errors.Stop):
+            facts["today_load"] = ev.read_today_load(ctx.garmin, ctx.now.date())
+        return facts
+    if args.withdraw:
+        return single("activity --withdraw", orch.withdraw(ctx, "day"))
+    step = (orch.activity_watch(ctx, activity_id=args.activity_id) if args.channel == "watch"
+            else orch.activity_chat(ctx, activity_id=args.activity_id))
+    return single(f"activity --channel {args.channel}", step)
+
+
+def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, stdin=None):
+    command = args.command
+    args.stdin = stdin or sys.stdin
+    if command == "setup":
+        return run_setup(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    if command == "update":
+        return update.run()
+    if command == "run":
+        mismatch = services.job_mismatch(args)
+        if mismatch is not None:
+            # A job an older setup made: no card flow, Garmin or Bridge until the jobs are set up again.
+            return orch.setup_outdated(args.slot, mismatch, job_choices(args), tz_name=args.tz, now=args.now)
+        if args.host:
+            os.environ["PACEPAL_AGENT_HOST"] = args.host
+        host_jobs = None
+        if args.slot == "webhook" and args.host_jobs == "-":
+            raise errors.BriefError(errors.CONFIG, "run webhook reads the event on stdin: give --host-jobs a file")
+        if args.host_jobs:
+            try:
+                host_jobs = services.read_host_jobs(args.host_jobs, args.stdin)
+            except (OSError, ValueError) as err:
+                raise errors.BriefError(errors.CONFIG, f"invalid --host-jobs listing: {err}") from None
+        event = read_event(args.stdin) if args.slot == "webhook" else None
+        ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+        result = orch.run_job(ctx, args.slot, event, host_jobs)
+        # A completed host job proves the schedule runs on its own.
+        state.mark_onboarding(auto_run_at=int(time.time()))
+        return result
+    if command == "submit":
+        return submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
+                          bridge_factory=bridge_factory)
+    if command == "teardown":
+        return run_teardown(args, bridge_factory=bridge_factory)
+    if command == "services":
+        return services.run(args)
+    if command == "wake":
+        return configure_wake(args, bridge_factory)
+    if command == "watch-status":
+        return watch_status(args, bridge_factory)
+    if command == "check":
+        return check(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
+    if command == "onboarding":
+        return run_onboarding(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
+    if command == "pair":
+        conn = pairing.connection(args.bridge_url, args.token_file, opener)
+        if args.wait is None:
+            return pairing.issue(conn, host=args.host, new=args.new, print_token=args.print_token, lang=args.lang,
+                                 bridge_factory=bridge_factory, now=args.now)
+        if args.host:
+            state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, args.host)
+        return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang, key_file=args.key_file,
+                            now=args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    if command == "coach":
+        return run_coach(args, garmin_factory=garmin_factory)
+    if command == "journal":
+        try:
+            return run_journal(args)
+        except (journal.JournalError, OSError, UnicodeError) as err:
+            raise errors.BriefError(errors.CONFIG, f"invalid journal: {err}") from None
+    ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    if command == "morning":
+        return run_morning(args, ctx)
+    if command == "bedtime":
+        return run_bedtime(args, ctx)
+    return run_activity(args, ctx)
+
+
+def uses_bridge(args):
+    """True for runs that talk to Wrist Bridge; chat-only runs never report a failure to it.
+
+    submit follows the channel stored with its task, teardown the saved setup's channel; teardown
+    without a saved setup may still unpair, so it counts as a watch run. Call it before the command
+    runs: teardown deletes the saved setup."""
+    if args.command in ("pair", "watch-status", "wake"):
+        return True
+    if args.command == "submit":
+        task = state.load_task(args.task)
+        return task is not None and (task.get("options") or {}).get("channel") == "watch"
+    if args.command == "teardown":
+        saved = services.saved_setup()
+        return saved is None or saved["channel"] == "watch"
+    if args.command == "run" and services.job_mismatch(args):
+        return False  # a job an older setup made reaches neither Garmin nor Bridge
+    if args.command in ("run", "morning", "bedtime", "activity"):
+        return getattr(args, "channel", None) == "watch" or any(
+            getattr(args, flag, False) for flag in ("refresh", "hold", "withdraw"))
+    return bool(getattr(args, "bridge", False))
+
+
+def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin=None, stdout=None):
+    """Run one command, print its JSON and return the exit code (errors.EXITS)."""
+    out = stdout or sys.stdout
+    report = False
+    try:
+        args = parse_args(sys.argv[1:] if argv is None else argv)
+        injected = opener is not None or bridge_factory is not None or garmin_factory is not None
+        report = not injected and uses_bridge(args)
+        result = dispatch(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener,
+                          stdin=stdin)
+    except errors.BriefError as err:
+        if err.report and report:
+            report_failure(getattr(args, "bridge_url", None), err.report)
+        print(json.dumps(err.payload(), ensure_ascii=False), file=out)
+        return err.code
+    except Exception as exc:  # a bug: still answer in the documented shape
+        print(json.dumps(errors.internal_payload(f"{type(exc).__name__}: {exc}"), ensure_ascii=False), file=out)
+        return errors.exit_code(errors.INTERNAL)
+    if isinstance(result, errors.Stop):
+        print(json.dumps(result.payload(), ensure_ascii=False), file=out)
+        return result.code
+    print(json.dumps(result, ensure_ascii=False, indent=2), file=out)
+    return errors.exit_code(errors.OK)

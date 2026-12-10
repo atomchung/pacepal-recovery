@@ -14,6 +14,9 @@ import hashlib
 import json
 import os
 import pathlib
+import tempfile
+
+import userdata
 
 LIBRARY_PATH = pathlib.Path(__file__).resolve().parents[1] / "journal" / "library.json"
 
@@ -72,22 +75,30 @@ def default_personal(library, lang="zht"):
     }
 
 
+PERSONAL_VERSION = 1
+
+
 def load_personal(path):
+    """The personal question set; a file written before versioning gets "version": 1 once (.bak kept)."""
+    path = pathlib.Path(path)
     try:
-        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise JournalError(f"journal file not found: {path}") from None
     except ValueError as err:
         raise JournalError(f"journal file is not valid JSON: {err}") from None
     if not isinstance(data, dict):
         raise JournalError("journal file must be a JSON object")
+    if "version" not in data:
+        data = {"version": PERSONAL_VERSION, **data}
+        userdata.rewrite_once(path, data)
     return data
 
 
 def resolve_questions(personal, library):
     """Each personal question with library defaults filled in and the agent's overrides applied."""
-    if type(personal.get("version", 1)) is not int or personal.get("version", 1) != 1:
-        raise JournalError("unsupported journal version")
+    if personal.get("version") != PERSONAL_VERSION or type(personal.get("version")) is not int:
+        raise JournalError(f"journal file needs \"version\": {PERSONAL_VERSION}")
     if not isinstance(personal.get("lang", "zht"), str):
         raise JournalError("lang must be a string")
     if not isinstance(personal.get("questions"), list):
@@ -200,36 +211,101 @@ def answers_path(journal_path):
     return None
 
 
-def read_answers(path):
-    """Fold append-only field updates per day. Older complete rows remain snapshots."""
-    by_date = {}
+LOG_SCHEMA_VERSION = 1
+
+
+def _read_lines(path):
+    """(header, entries) of an answers log; header is None for a log written before versioning."""
     try:
         fh = pathlib.Path(path).open(encoding="utf-8")
     except FileNotFoundError:
-        return by_date
+        return {"schema_version": LOG_SCHEMA_VERSION}, []
+    header, entries = None, []
     with fh:
         for line_no, line in enumerate(fh, 1):
             if not line.strip():
                 continue
             try:
                 entry = json.loads(line)
-                day = dt.date.fromisoformat(entry["for_date"]).isoformat()
-                answers = entry["answers"]
-                if not isinstance(answers, dict) or not all(isinstance(v, str) for v in answers.values()):
-                    raise ValueError
-                hashes = entry.get("question_digests", {})
-                if not isinstance(hashes, dict):
-                    raise ValueError
-            except (TypeError, KeyError, ValueError):
+            except ValueError:
                 raise JournalError(f"invalid journal log entry at line {line_no}") from None
-            previous = by_date.get(day, {}) if entry.get("update") else {}
-            by_date[day] = {
-                **previous, **entry, "for_date": day,
-                "answers": {**previous.get("answers", {}), **answers},
-                "question_digests": {**previous.get("question_digests", {}), **{
-                    qid: hashes.get(qid) or entry.get("set_digest") for qid in answers
-                }},
-            }
+            if line_no == 1 and isinstance(entry, dict) and set(entry) == {"schema_version"}:
+                header = entry
+                continue
+            entries.append((line_no, entry))
+    return header, entries
+
+
+def _check_entry(line_no, entry, *, versioned):
+    try:
+        day = dt.date.fromisoformat(entry["for_date"]).isoformat()
+        answers = entry["answers"]
+        hashes = entry.get("question_digests", {}) if not versioned else entry["question_digests"]
+        if (not isinstance(answers, dict) or not all(isinstance(v, str) for v in answers.values())
+                or not isinstance(hashes, dict)):
+            raise ValueError
+    except (TypeError, KeyError, ValueError):
+        raise JournalError(f"invalid journal log entry at line {line_no}") from None
+    return day, answers, hashes
+
+
+def _fold(day, previous, entry, answers, hashes):
+    return {**previous, **entry, "for_date": day,
+            "answers": {**previous.get("answers", {}), **answers},
+            "question_digests": {**previous.get("question_digests", {}), **hashes}}
+
+
+def migrate_log(path, questions):
+    """Rewrite an answers log written before versioning, once, keeping a .bak copy.
+
+    The old log mixed complete snapshot rows with per-field updates, and older rows named only the
+    whole set's fingerprint. Each day is folded the way the old reader did, and an answer recorded
+    under the current set's fingerprint gets its question's own digest, so it matches as before.
+    """
+    path = pathlib.Path(path)
+    header, entries = _read_lines(path)
+    if header is not None:
+        return False
+    legacy_digest = set_digest(questions)
+    period_digest = set_digest(questions, include_period=True)
+    own = {q["id"]: question_digest(q) for q in questions}
+    by_date = {}
+    for line_no, entry in entries:
+        day, answers, hashes = _check_entry(line_no, entry, versioned=False)
+        fallback = entry.get("set_digest")
+        resolved = {}
+        for qid in answers:
+            digest = hashes.get(qid) or fallback
+            if digest in (legacy_digest, period_digest) and qid in own:
+                digest = own[qid]
+            resolved[qid] = digest
+        previous = by_date.get(day, {}) if entry.get("update") else {}
+        by_date[day] = _fold(day, previous, entry, answers, resolved)
+    userdata.backup_once(path)
+    rows = [json.dumps({"schema_version": LOG_SCHEMA_VERSION})]
+    for day in sorted(by_date):
+        row = {key: by_date[day][key] for key in ("for_date", "recorded_at", "set_digest", "answers",
+                                                   "question_digests", "note") if key in by_date[day]}
+        rows.append(json.dumps(row, ensure_ascii=False))
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(rows) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return True
+
+
+def read_answers(path, questions):
+    """Answers by date: every row updates the fields it names. Migrates an unversioned log first."""
+    if pathlib.Path(path).exists():
+        migrate_log(path, questions)
+    header, entries = _read_lines(path)
+    if header.get("schema_version") != LOG_SCHEMA_VERSION:
+        raise JournalError(f"unsupported journal log version in {path}")
+    by_date = {}
+    for line_no, entry in entries:
+        day, answers, hashes = _check_entry(line_no, entry, versioned=True)
+        by_date[day] = _fold(day, by_date.get(day, {}), entry, answers, hashes)
     return by_date
 
 
@@ -239,12 +315,11 @@ def question_digest(q):
 
 
 def matching_answers(entry, questions):
-    """Accept original per-question wording, or an exact legacy set fingerprint."""
+    """Answers recorded for a question with the same wording, options and period as now."""
     answers = entry.get("answers", {})
     hashes = entry.get("question_digests", {})
-    digest = set_digest(questions)
-    return {q["id"]: answers[q["id"]] for q in questions if q["id"] in answers
-            and hashes.get(q["id"], entry.get("set_digest")) in (question_digest(q), digest)}
+    return {q["id"]: answers[q["id"]] for q in questions
+            if q["id"] in answers and hashes.get(q["id"]) == question_digest(q)}
 
 
 def parse_answer_pairs(pairs):
@@ -275,10 +350,13 @@ def check_answers(answers, questions):
 
 
 def append_answer(path, entry):
+    """Append one update row; a new log starts with its schema version line."""
     p = pathlib.Path(path)
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        if fh.tell() == 0:
+            fh.write(json.dumps({"schema_version": LOG_SCHEMA_VERSION}) + "\n")
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 

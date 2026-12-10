@@ -1,17 +1,15 @@
 """The limits table in COPY_AND_TYPOGRAPHY_SPEC.md must match bridge/contracts/limits.json."""
-import importlib.util
 import json
 import re
 import unittest
 from pathlib import Path
 
+import support  # noqa: F401  (puts scripts/ on the import path)
+import cards
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "COPY_AND_TYPOGRAPHY_SPEC.md"
 LIMITS = json.loads((ROOT / "bridge" / "contracts" / "limits.json").read_text(encoding="utf-8"))
-
-_spec = importlib.util.spec_from_file_location("brief", ROOT / "scripts" / "brief.py")
-brief = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(brief)
 
 
 def spec_states():
@@ -36,7 +34,6 @@ ROWS = {
     "`sub`": LIMITS["max_lengths"]["sub"],
     "`plan`（選填）": LIMITS["max_lengths"]["plan"],
     "`detail`": LIMITS["max_lengths"]["detail"],
-    "`checkin.reason`": LIMITS["max_lengths"]["checkin_reason"],
     "整包同步回應 JSON": LIMITS["max_sync_response_bytes"],
 }
 
@@ -87,9 +84,9 @@ class StateTableTests(unittest.TestCase):
     def test_assistant_cards_use_the_states_and_tones_the_spec_lists(self):
         _, states = spec_states()
         for state_arg, score in (("push", None), ("easy", None), ("rest", None), (None, 90), (None, 50), (None, 10)):
-            state, tone = brief.resolve_morning_card_style(state_arg, score)
+            state, tone = cards.resolve_morning_card_style(state_arg, score)
             self.assertIn(tone, states[state])
-        card = brief.build_activity_card({"date": "2026-01-10", "activity": {"type": "running", "minutes": 45}})
+        card = cards.build_activity_card({"date": "2026-01-10", "activity": {"type": "running", "minutes": 45}})
         self.assertIn(card["tone"], states[card["state"]])
         self.assertEqual((card["state"], card["tone"]), ("payoff", "payoff"))
         self.assertIn("`payoff` / `payoff` — `WORKOUT DONE`", SPEC.read_text(encoding="utf-8"))
