@@ -246,9 +246,10 @@ class MorningWaitTest(support.CliCase):
         code, out = self.prepare(bridge, garmin, "07:20")
         task = self.task(out, "morning_card")
         facts = task["evidence"]
-        self.assertEqual((code, out["status"], facts["overnight_upload_pending"]), (0, "needs_agent", False))
+        self.assertEqual((code, out["status"]), (0, "needs_agent"))
         self.assertEqual((facts["resting_hr"]["today"], facts["body_battery"]["now"]), (50, 30))
         self.assertNotIn("sleep_pending", facts)
+        self.assertNotIn("overnight_upload_pending", facts)
         self.assertEqual((task["guide"], task["for_date"]), ("references/cards.md", "2026-01-10"))
         code, out = self.submit(task, ANSWER, now="2026-01-10T07:20", garmin=garmin, bridge=bridge)
         action = out["actions_taken"][0]
@@ -399,7 +400,7 @@ class MorningWaitTest(support.CliCase):
         task = self.task(out, "morning_card")
         facts = task["evidence"]
         self.assertEqual((facts["sleep"]["minutes"], facts["sleep"]["recorded_prev_7"]), (None, 3))
-        self.assertTrue(facts["overnight_upload_pending"])
+        self.assertNotIn("overnight_upload_pending", facts)
         self.assertEqual(facts["resting_hr"], {"today": None, "avg_7d": 48})
         self.assertEqual(facts["body_battery"], {"now": None, "charged_today": None})
         self.assertFalse(facts["coverage"]["resting_hr"])
