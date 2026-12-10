@@ -126,8 +126,6 @@ def morning_input(data, lang, sessions, current=None):
 
 def morning_card(ctx, task, decision, data):
     snap, today = task["snapshot"], task["for_date"]
-    if decision == "hold":
-        return orch.hold(ctx)
     if decision == "skip":
         ctx.bridge.check_in("morning", today, "quiet", "skipped")
         return Step([action("morning", "skipped")])
@@ -216,8 +214,12 @@ def chat(ctx, task, decision):
     kind, facts = task["kind"], task["evidence"]
     if kind == "morning_chat":
         state.record_chat(task["for_date"], "morning")
+        if facts.get("journal_ask"):
+            state.record_chat(task["for_date"], "journal")
     elif kind == "bedtime_chat":
         state.record_chat(task["for_date"], "bedtime")
+    elif kind == "journal_chat":
+        state.record_chat(task["for_date"], "journal")
     else:
         state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
     step = kind.split("_")[0]

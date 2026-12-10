@@ -1,8 +1,9 @@
 # Daily journal
 
 The journal records what the watch cannot measure, such as symptoms, how the user feels, caffeine
-or late meals. It happens only inside a conversation the user is already having. It never appears
-on the watch and never comes as a scheduled question.
+or late meals. It never appears on the watch. A scheduled run asks only after a night outside the
+user's range (below); otherwise the questions come up in a conversation the user is already
+having.
 
 **Files.**
 
@@ -43,3 +44,19 @@ The set is ready when `journal validate` exits 0.
 5. **Check `symptom_reported`.** When it is true, follow the Safety section of SKILL.md.
 
 Today's advice never waits for answers.
+
+## After a night outside the range
+
+A `journal_chat` task, or `journal_ask` in a `morning_chat` task, comes when at least two of last
+night's readings left the user's range (`overnight_deviation`). It carries yesterday's open
+questions, and comes once for a run of such nights.
+
+1. Open with what moved, each number against the user's range, for example「昨晚靜止心率 58，比平常
+   高 6 下；HRV 41，低於你的 45–60」.
+2. Ask `symptoms` first, then the questions that could explain the night, such as alcohol or a late
+   meal.
+3. Submit `skip` instead when yesterday's training explains the readings, for example a race, or
+   when the user has just told you how they feel.
+
+Submit as [chat.md](chat.md) describes. When the user replies, record the answers as above with the
+`for_date` and `set_digest` in `journal_ask`.

@@ -43,11 +43,8 @@ You own today's recovery assessment and suggestion. Garmin supplies the measurem
 A suggestion creates no scheduled session and no missed workout. An empty activity mix does not
 establish a habit.
 
-**Choosing a different decision.**
-
-- Choose `hold` when the private context holds an unresolved symptom. Then follow the Safety section
-  of SKILL.md in chat.
-- Choose `skip` only when no card should appear today.
+**Choosing `skip`.** Choose it only when no card should appear today. A day the user is unwell still
+gets a card: today's advice without training, as the Safety section of SKILL.md says.
 
 `brief.py` decides on its own when the card waits for last night's sleep. It also publishes the
 bedtime card that waited for the morning card.

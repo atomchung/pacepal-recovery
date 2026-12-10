@@ -190,8 +190,8 @@ class FakeBridge:
         self.checkin_calls.append(entry)
         return {"ok": True, **entry}
 
-    def clear_card(self, slot, for_date, *, hold=False):
-        self.clear_calls.append((slot, for_date, hold))
+    def clear_card(self, slot, for_date):
+        self.clear_calls.append((slot, for_date))
         self.cards[slot] = None
         self.revisions[slot] += 1
         self.check_in(slot, for_date, "quiet")

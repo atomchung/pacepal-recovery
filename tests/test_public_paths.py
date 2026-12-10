@@ -47,7 +47,7 @@ class PublicPathTests(unittest.TestCase):
 class GuidePathTests(unittest.TestCase):
     """Every guide a task or setup step names is a file the agent can open."""
 
-    GUIDES = (protocol.CARDS_GUIDE, protocol.CHAT_GUIDE, protocol.SETUP_GUIDE)
+    GUIDES = (protocol.CARDS_GUIDE, protocol.CHAT_GUIDE, protocol.JOURNAL_GUIDE, protocol.SETUP_GUIDE)
 
     def test_every_guide_exists(self):
         for guide in self.GUIDES:

@@ -121,8 +121,7 @@ def parse_args(argv):
     mode = morning.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preview", action="store_true", help="recovery readings for chat; marks nothing")
     mode.add_argument("--channel", choices=services.CHANNELS, help="prepare today's card (watch) or summary (chat)")
-    mode.add_argument("--refresh", action="store_true", help="prepare a quiet rewrite of today's card")
-    mode.add_argument("--hold", action="store_true", help="clear today's training advice for a safety hold")
+    mode.add_argument("--refresh", action="store_true", help="prepare a quiet rewrite of today's card, or its first card when there is none")
     mode.add_argument("--withdraw", action="store_true", help="withdraw today's morning card")
     morning.add_argument("--force", action="store_true", help="with --channel: prepare again although done today")
     _card_options(morning)
@@ -286,9 +285,7 @@ def run_morning(args, ctx):
         state.mark_onboarding(first_summary_at=int(time.time()))
         return facts
     if args.refresh:
-        return single("morning --refresh", orch.refresh(ctx))
-    if args.hold:
-        return single("morning --hold", orch.hold(ctx))
+        return single("morning --refresh", orch.refresh(ctx, first_card=True))
     if args.withdraw:
         return single("morning --withdraw", orch.withdraw(ctx, "morning"))
     step = orch.morning_watch(ctx, force=args.force) if args.channel == "watch" else orch.morning_chat(ctx, force=args.force)
@@ -409,7 +406,7 @@ def uses_bridge(args):
         return False  # a job an older setup made reaches neither Garmin nor Bridge
     if args.command in ("run", "morning", "bedtime", "activity"):
         return getattr(args, "channel", None) == "watch" or any(
-            getattr(args, flag, False) for flag in ("refresh", "hold", "withdraw"))
+            getattr(args, flag, False) for flag in ("refresh", "withdraw"))
     return bool(getattr(args, "bridge", False))
 
 

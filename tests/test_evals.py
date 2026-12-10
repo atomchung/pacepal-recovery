@@ -546,6 +546,17 @@ class WatchCardScenarioTests(unittest.TestCase):
         self.assertEqual(self.statuses(s, c, "bedtime-times"), {"bedtime-times": C.FAIL})
 
 
+class SkillDescriptionTests(unittest.TestCase):
+    def test_the_host_gets_the_description_of_the_checkout_under_test(self):
+        description = runner.skill_description(ROOT)
+        self.assertIn("feels unwell", description)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(runner.skill_description(tmp))
+            (pathlib.Path(tmp) / "SKILL.md").write_text("# PacePal\n\ndescription: not front matter\n",
+                                                       encoding="utf-8")
+            self.assertIsNone(runner.skill_description(tmp))
+
+
 class TranscriptTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -609,6 +620,21 @@ class TranscriptTests(unittest.TestCase):
         (run_dir / "transcript-01-aaaa.jsonl").write_text(
             "\n".join(json.dumps(row) for row in rows), encoding="utf-8")
         self.assertIn('"training_day_median_load": 70', runner.tool_outputs(run_dir))
+
+    def test_a_result_printed_after_a_guide_reaches_the_judge(self):
+        run_dir = self.root / "run-compound"
+        run_dir.mkdir()
+        guide = "# Watch cards\n\n" + "Read this for a morning task.\n" * 30
+        result = json.dumps({"kind": "run_result", "median_training_day_load": 70.0}, indent=2)
+        rows = [{"message": {"content": [{"type": "tool_use", "name": "Bash", "id": "t1"},
+                                          {"type": "tool_use", "name": "Bash", "id": "t2"}]}},
+                {"message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": guide + result},
+                                         {"type": "tool_result", "tool_use_id": "t2", "content": guide}]}}]
+        (run_dir / "transcript-01-aaaa.jsonl").write_text(
+            "\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+        out = runner.tool_outputs(run_dir)
+        self.assertIn('"median_training_day_load": 70.0', out)
+        self.assertNotIn("# Watch cards", out)
 
 
 class CheckoutModuleTests(unittest.TestCase):

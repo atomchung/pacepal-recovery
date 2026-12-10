@@ -108,6 +108,7 @@
             "morning",
             "morning_refresh",
             "bedtime",
+            "journal",
             "activity",
             "webhook",
             "setup"

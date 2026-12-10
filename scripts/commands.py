@@ -146,8 +146,7 @@ def run_journal(args):
         anchor = journal._parse_date(for_date)
         if anchor is None or anchor.isoformat() != for_date or anchor >= now.date():
             raise config_error(f"--date must be a past day in YYYY-MM-DD format: {for_date}")
-        answered = journal.matching_answers(by_date.get(for_date, {}), questions)
-        pending = questions if args.force else [q for q in questions if q["id"] not in answered]
+        pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force)
         if not pending:
             return done("already_answered", f"answers for {for_date} are already recorded")
         return {
@@ -158,9 +157,7 @@ def run_journal(args):
             "asked_on": now.date().isoformat(),
             "lang": journal.pick_lang(personal.get("lang")),
             "set_digest": digest,
-            "questions": [{"id": q["id"], "prompt": q["prompt"], "options": q["options"],
-                           "observation_date": (anchor + dt.timedelta(days=1)).isoformat() if q["period"] == "morning" else for_date}
-                          for q in pending],
+            "questions": pending,
         }
 
     if args.journal_command == "record":
