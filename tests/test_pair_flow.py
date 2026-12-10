@@ -28,16 +28,12 @@ class PairingEndpoints:
         self.calls = []
         self.unpaired = []
         self.issued = []
-        self.refuse_body = False  # a Bridge whose request schema has no fields yet
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
             self.issued.append((json.loads(req.data or b"{}"), req.get_header("X-pacepal-maintainer")))
-            if self.refuse_body and self.issued[-1][0]:
-                raise urllib.error.HTTPError(req.full_url, 422, "unprocessable", {}, io.BytesIO(
-                    b'{"error": "invalid_request", "field": "source"}'))
             return self._json({"code": "WXYZ6789", "token": TOKEN, "expires_in": 900})
         if path == "/v1/agent/pair" and req.get_method() == "DELETE":
             self.unpaired.append(req.get_header("Authorization"))
@@ -133,12 +129,6 @@ class PairFlowTest(support.CliCase):
         with mock.patch.dict(os.environ, {"PACEPAL_MAINTAINER_KEY": "k" * 32}):
             self.pair("--new")
         self.assertEqual(self.endpoints.issued[1], ({}, "k" * 32))
-
-    def test_issue_drops_the_source_for_a_bridge_that_refuses_it(self):
-        self.endpoints.refuse_body = True
-        out = self.pair("--source", "watch")
-        self.assertEqual(out["code"], "WXYZ6789")
-        self.assertEqual([body for body, _ in self.endpoints.issued], [{"source": "watch"}, {}])
 
     def test_issue_saves_token_as_pending_and_shows_code(self):
         code, out = self.cli()

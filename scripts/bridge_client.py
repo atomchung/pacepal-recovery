@@ -120,15 +120,8 @@ def issue_pairing(url, *, source=None, opener=urllib.request.urlopen):
 
     ``source`` (site or watch) tells Bridge where the user started, for the funnel."""
     payload = {"source": source} if source in PAIRING_SOURCES else {}
-    try:
-        issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
-                          retry=False, opener=opener)
-    except errors.BriefError as err:
-        # A Bridge from before `source` refuses the field (HTTP 422) and issued nothing: ask again without it.
-        if not payload or err.http_status not in (400, 422):
-            raise
-        issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload={},
-                          retry=False, opener=opener)
+    issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
+                      retry=False, opener=opener)
     code, token = issued.get("code"), issued.get("token")
     if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and code.isalnum() and code.isupper()
             and isinstance(token, str) and token):
