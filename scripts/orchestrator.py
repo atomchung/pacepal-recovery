@@ -608,10 +608,17 @@ def acknowledge_replaced(bridge):
         bridge.status()
     except errors.BriefError as err:
         replaced = err.details.get("replaced") if err.kind == errors.AUTH else None
-        if replaced is not None and not replaced.get("notified"):
+        if replaced is None:
+            if err.kind != errors.AUTH:  # an AUTH without the notice: Bridge already swept it
+                raise
+            return
+        if replaced.get("notified"):
+            return
+        try:
             bridge.unpair()
-        elif err.kind != errors.AUTH:  # an AUTH without the notice: Bridge already swept it
-            raise
+        except errors.BriefError as unpair_err:
+            if unpair_err.kind != errors.AUTH:  # AUTH: swept between the two calls
+                raise
 
 
 def run_job(ctx, slot, event=None, host_jobs=None):
