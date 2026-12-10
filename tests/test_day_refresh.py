@@ -152,25 +152,33 @@ class DayRefreshTest(support.CliCase):
         self.assertEqual(set(task["input"]["decisions"]), {"publish", "skip"})
         self.assertEqual((bridge.put_calls, bridge.checkin_calls), ([], []))
 
-    def test_refresh_without_todays_morning_card_ends_quietly_before_reading_garmin(self):
-        def no_garmin():
-            raise AssertionError("Garmin must not be read without a morning card")
+    def test_refresh_from_the_chat_without_todays_card_prepares_the_first_card(self):
+        # A symptom said before the morning run reaches the watch now, without the wait for sleep.
         for cards_ in ({}, {"morning": morning_card(for_date="2026-01-09")}):
             with self.subTest(cards=cards_):
-                bridge = support.FakeBridge(cards=cards_)
-                code, out = self.refresh("12:00", garmin=no_garmin, bridge=bridge)
-                self.assertEqual((code, out["status"]), (NOTHING, "no_morning_card"))
-                self.assertIn("no morning card", out["error"]["message"])
+                bridge = support.FakeBridge(cards=dict(cards_))
+                code, out = self.refresh("06:30", garmin=support.FakeGarmin(nights=support.NIGHTS_BEFORE_SYNC),
+                                         bridge=bridge)
+                self.assertEqual(code, 0, out)
+                task = self.task(out, "morning_card")
+                self.assertEqual(task["guide"], "references/cards.md")
+                self.assertNotIn("overnight_upload_pending", task["evidence"])
                 self.assertEqual(bridge.put_calls, [])
 
-    def test_refresh_on_a_hold_day_reports_held(self):
-        bridge = support.FakeBridge(cards={"morning": morning_card()})
-        with patch.object(bridge, "status", return_value=dict(bridge.status(), hold_date=DAY)):
-            code, out = self.refresh("12:00", bridge=bridge)
-        self.assertEqual((code, out["status"]), (NOTHING, "held"))
+    def test_the_morning_run_keeps_the_first_card_made_from_the_chat(self):
+        bridge = support.FakeBridge()
+        code, out = self.refresh("06:30", garmin=support.FakeGarmin(nights=support.NIGHTS_BEFORE_SYNC), bridge=bridge)
+        answer = {"headline": "今天不練", "sub": "今天休息", "state": "rest", "detail": "胸悶先就醫，今天不訓練。"}
+        code, out = self.submit(self.task(out, "morning_card"), answer, now=f"{DAY}T06:31", bridge=bridge)
+        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "published"))
+        self.assertEqual(bridge.cards["morning"]["headline"], "今天不練")
+        code, out = self.call("morning", "--channel", "watch", "--tz", TZ, "--now", f"{DAY}T08:00",
+                              garmin=support.FakeGarmin(), bridge=bridge)
+        self.assertEqual((code, out["status"]), (NOTHING, "already_published"))
+        self.assertEqual(bridge.cards["morning"]["headline"], "今天不練")
 
     def test_refresh_rejects_conflicting_flags(self):
-        for extra in (("--channel", "watch"), ("--force",), ("--preview",), ("--hold",), ("--withdraw",)):
+        for extra in (("--channel", "watch"), ("--force",), ("--preview",), ("--withdraw",)):
             with self.subTest(extra=extra):
                 code, out = self.refresh("12:00", *extra, bridge=support.FakeBridge(cards={"morning": morning_card()}))
                 self.assertEqual((code, out["error"]["kind"]), (CONFIG, "config"))

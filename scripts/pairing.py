@@ -159,6 +159,9 @@ def _stage(conn, now, lang, bridge_factory):
             previous = _unpair_previous(url, old, token, conn["opener"])
             if previous is not None:
                 details["previous_pairing"] = previous
+                if details.get("replaced_assistant") in (agent_host(), None):
+                    # The pairing this one replaced was this machine's own: nothing to tell the user.
+                    details.pop("replaced_assistant", None)
             saved = state.write_private_text(state.bridge_token_file(token_file), token)
             pending.unlink(missing_ok=True)
             state.setup_card_file(token_file).unlink(missing_ok=True)

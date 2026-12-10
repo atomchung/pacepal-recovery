@@ -55,8 +55,8 @@ class ServiceTest(support.CliCase):
         for broken in ("{not json", json.dumps({"schema_version": services.SCHEMA_VERSION, "channel": "fax"})):
             with self.subTest(broken=broken[:12]):
                 (self.root / "services.json").write_text(broken, encoding="utf-8")
-                # A hold without the Bridge token fails with the token error, not a crash.
-                code, out = self.call("morning", "--hold", "--tz", TZ, factories=False)
+                # A withdraw without the Bridge token fails with the token error, not a crash.
+                code, out = self.call("morning", "--withdraw", "--tz", TZ, factories=False)
                 self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
                 self.assertIn("Wrist Bridge token", out["error"]["message"])
                 code, out = self.call("services", "status")

@@ -243,8 +243,8 @@ class BridgeClient:
             body["host_next_run_at"] = host_next_run_at
         return self._request("POST", "/v1/agent/checkins", body, what=f"checking in the {slot} slot", retry=True)
 
-    def clear_card(self, slot, for_date, *, hold=False):
-        body = {"for_date": for_date, **({"hold": True} if hold else {})}
+    def clear_card(self, slot, for_date):
+        body = {"for_date": for_date}
         receipt = self._request("DELETE", f"/v1/agent/cards/{slot}", body, what=f"clearing the {slot} card",
                                 retry=True)
         if not (receipt.get("cleared") is True and receipt.get("slot") == slot

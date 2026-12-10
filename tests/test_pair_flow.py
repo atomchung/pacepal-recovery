@@ -356,6 +356,14 @@ class PairFlowTest(support.CliCase):
         self.endpoints.replaced = "muse"
         self.assertIn("also with Meta Muse", self.see_test_card()["next"]["say"])
 
+    def test_pairing_again_on_the_same_machine_names_no_one(self):
+        os.environ["PACEPAL_AGENT_HOST"] = "muse"
+        self.token_file.write_text("wb_agt_old_live\n")
+        self.endpoints.replaced = "muse"
+        self.pair("--new")
+        say = self.see_test_card()["next"]["say"]
+        self.assertNotIn("earlier pairing", say)
+
     def test_pairing_done_without_a_previous_assistant_names_none(self):
         say = self.see_test_card()["next"]["say"]
         self.assertNotIn("paired with", say)

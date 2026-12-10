@@ -33,6 +33,14 @@ WAIT_CUTOFF_MARGIN_SECONDS = 300
 # same 14-date window); usual wake time comes from the recorded nights in it.
 SLEEP_READ_NIGHTS = 13
 
+# Last night against the user's own range, the way Apple Watch Vitals, Oura Symptom Radar and Garmin
+# Health Status flag a night. DEVIATION_SIGNAL readings outside their range at once is the signal the
+# cards and the daily questions act on; one alone is most often a short night.
+RHR_RISE_BPM = 5
+RESPIRATION_RISE_BRPM = 1.0
+SLEEP_DROP_MINUTES = 90
+DEVIATION_SIGNAL = 2
+
 # Recheck times for Wrist Bridge: usual wake (or today's first wrist raise) plus the p50/p75/p90 delay
 # from sleep end to the HRV record over up to WAIT_LAG_NIGHTS recent nights, with defaults below
 # WAIT_MIN_LAG_NIGHTS valid nights, plus WAIT_LATER_SECONDS; once those anchored times have passed,
@@ -121,6 +129,34 @@ def recovery_coverage(sleep, hrv, rhr, resp):
         "sleep": bool(sleep.get("minutes") and sleep.get("need_minutes")),
         "respiration": resp.get("last_night") is not None and resp.get("avg_prev_7") is not None,
     }
+
+def overnight_deviation(sleep, hrv, rhr, resp, usual_sleep_minutes):
+    """Last night's readings outside the user's own range; None without a recorded night.
+
+    Without a recorded night Garmin's resting heart rate comes from the day and reads high. HRV uses
+    Garmin's own balanced range, the others last week's nights. `checked` names the readings that had
+    a range to compare with."""
+    if not sleep.get("minutes"):
+        return None
+    checked, outside = [], []
+    if rhr.get("today") is not None and rhr.get("avg_7d") is not None:
+        checked.append("resting_hr")
+        if rhr["today"] >= rhr["avg_7d"] + RHR_RISE_BPM:
+            outside.append({"reading": "resting_hr", "value": rhr["today"], "usual": rhr["avg_7d"]})
+    if hrv.get("last_night") is not None and hrv.get("balanced_low") is not None:
+        checked.append("hrv")
+        if hrv["last_night"] < hrv["balanced_low"]:
+            outside.append({"reading": "hrv", "value": hrv["last_night"], "usual_low": hrv["balanced_low"],
+                            "usual_high": hrv.get("balanced_high")})
+    if resp.get("last_night") is not None and resp.get("avg_prev_7") is not None:
+        checked.append("respiration")
+        if resp["last_night"] >= resp["avg_prev_7"] + RESPIRATION_RISE_BRPM:
+            outside.append({"reading": "respiration", "value": resp["last_night"], "usual": resp["avg_prev_7"]})
+    if usual_sleep_minutes is not None:
+        checked.append("sleep")
+        if sleep["minutes"] <= usual_sleep_minutes - SLEEP_DROP_MINUTES:
+            outside.append({"reading": "sleep", "value": sleep["minutes"], "usual": usual_sleep_minutes})
+    return {"count": len(outside), "outside": outside, "checked": checked}
 
 def fetch_morning_activities(garmin, tz, now):
     """One read of yesterday and today: yesterday's activities, and today's finished before now.
@@ -322,6 +358,8 @@ def morning(garmin, tz, now, history=None, withhold=True):
     resp = {"last_night": last.get("averageRespirationValue"),
             "avg_prev_7": round(sum(previous) / len(previous), 1) if len(previous) >= 5 else None,
             "valid_days": len(previous)}
+    slept_before = [n["sleepTimeSeconds"] / 60 for n in nights if n["calendarDate"] in week and n.get("sleepTimeSeconds")]
+    usual_sleep = round(sum(slept_before) / len(slept_before)) if len(slept_before) >= 5 else None
     baseline = summary.get("baseline") or {}
     hrv = {"last_night": summary.get("lastNightAvg"), "weekly_avg": summary.get("weeklyAvg"),
            "balanced_low": baseline.get("balancedLow"), "balanced_high": baseline.get("balancedUpper"),
@@ -338,6 +376,7 @@ def morning(garmin, tz, now, history=None, withhold=True):
     facts = {"kind": "morning", "status": "ready", "date": today.isoformat(), "timezone": str(tz),
              "coverage": recovery_coverage(sleep, hrv, rhr, resp), "sleep": sleep,
              "overnight_upload_pending": pending,
+             "overnight_deviation": None if pending else overnight_deviation(sleep, hrv, rhr, resp, usual_sleep),
              "hrv": hrv, "resting_hr": rhr, "respiration": resp,
              "spo2_avg_sleep": oxygen.get("avgSleepSpO2"),
              "body_battery": {"now": battery.get("latestValue"), "charged_today": battery.get("chargedValue")},
@@ -689,3 +728,19 @@ def optional_journal_signals(target_date, explicit=None):
         return journal.daily_signals(questions, by_date, target_date)
     except (errors.BriefError, journal.JournalError, OSError, ValueError):
         return None
+
+
+def optional_open_questions(today, explicit=None):
+    """Yesterday's unanswered daily questions, for a run to ask; None when none are open or the set
+    cannot be read."""
+    for_date = (today - dt.timedelta(days=1)).isoformat()
+    try:
+        path, personal, questions = load_journal_set(explicit)
+        by_date = journal.read_answers(journal_answers_path(path), questions)
+        pending = journal.open_questions(questions, by_date, for_date)
+    except (errors.BriefError, journal.JournalError, OSError, ValueError):
+        return None
+    if not pending:
+        return None
+    return {"for_date": for_date, "lang": journal.pick_lang(personal.get("lang")),
+            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}

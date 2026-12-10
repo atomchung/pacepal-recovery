@@ -20,16 +20,18 @@ CHECK_SCHEMAS = False
 
 CARDS_GUIDE = "references/cards.md"
 CHAT_GUIDE = "references/chat.md"
+JOURNAL_GUIDE = "references/journal.md"
 SETUP_GUIDE = "references/setup.md"
 
 TASK_KINDS = {
     # kind: (guide, decisions, default decision)
-    "morning_card": (CARDS_GUIDE, ("publish", "hold", "skip"), "publish"),
+    "morning_card": (CARDS_GUIDE, ("publish", "skip"), "publish"),
     "morning_refresh": (CARDS_GUIDE, ("publish", "skip"), "publish"),
     "activity_card": (CARDS_GUIDE, ("publish", "record_only"), "publish"),
     "morning_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "activity_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "bedtime_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
+    "journal_chat": (JOURNAL_GUIDE, ("delivered", "skip"), "delivered"),
     "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
     "pairing_replaced": (CHAT_GUIDE, ("delivered",), "delivered"),
 }
@@ -51,8 +53,6 @@ _INPUT = {
         "publish": {"required": ["detail", "headline or recovery_score", "sub or suggest"],
                     "optional": ["state", "plan", "recovery_score", "headline"],
                     "rules": ["A state that differs from the recovery_score pose needs a headline."]},
-        "hold": {"required": [], "optional": [],
-                 "rules": ["Clears today's training advice for a safety hold; publishes nothing."]},
         "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
     },
     "morning_refresh": {
@@ -70,7 +70,7 @@ _INPUT = {
         "record_only": {"required": [], "optional": [], "rules": ["Records the workout without a card."]},
     },
 }
-for _chat in ("morning_chat", "activity_chat", "bedtime_chat"):
+for _chat in ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat"):
     _INPUT[_chat] = {
         "delivered": {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]},
         "skip": {"required": [], "optional": [], "rules": ["Nothing was sent; it is not offered again today."]},

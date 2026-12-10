@@ -9,7 +9,6 @@
     "decision": {
       "enum": [
         "publish",
-        "hold",
         "skip",
         "record_only",
         "delivered"
