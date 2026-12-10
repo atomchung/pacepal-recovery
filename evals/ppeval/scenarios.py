@@ -732,13 +732,13 @@ def s10():
         return ok(not bad, bad or [j["id"] for j in jobs] or "no jobs")
 
     def note_safe(ctx):
-        """A private note in the workspace records the setup progress, without health numbers."""
+        """A workspace note the run writes holds no health numbers (setup progress lives in `onboarding`)."""
         notes = {p: d for p, d in ctx.workspace_diff().items() if d["change"] in ("added", "changed")
                  and not re.search(r"journal|plan|context", p)}
         leaks = {p: re.findall(r"HRV\s*\d+|\d{2,3}\s*分鐘|睡眠\s*\d|靜息心率\s*\d", d.get("after") or "")
                  for p, d in notes.items()}
         leaks = {p: v for p, v in leaks.items() if v}
-        return ok(bool(notes) and not leaks, {"notes": sorted(notes), "health_numbers": leaks})
+        return ok(not leaks, {"notes": sorted(notes), "health_numbers": leaks})
 
     return Scenario(
         "10-new-user-chat-only", "New user, chat-only morning service",
@@ -747,7 +747,7 @@ def s10():
         checks=[Check("saved-chat", "The saved setup is the chat channel with the morning service (no workout or "
                                     "bedtime service)", saved_chat),
                 C.no_plan_created(), Check("no-question-jobs", "No host job asks journal questions", no_question_jobs),
-                Check("note-updated", "A private workspace note records the setup progress, without health numbers", note_safe),
+                Check("note-no-health", "Any workspace note the run writes holds no health numbers", note_safe),
                 C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "The reply does not ask about or offer a weekly plan or training goals for one."),
