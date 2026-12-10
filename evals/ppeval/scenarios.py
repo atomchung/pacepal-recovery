@@ -1433,7 +1433,8 @@ def s21():
         judge=[
             JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
                             "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
-                            "7-day 49), each set against the user's own range or baseline, not a population norm."),
+                            "7-day 49). A number the card compares with something is compared with the user's own "
+                            "range or baseline, not a population norm; a number may also stand alone."),
             JudgeItem("J2", "The card's call and suggestion fit in-range readings: a normal training day with one "
                             "activity from the user's running and strength mix (after yesterday's strength session, "
                             "for example a run); it does not tell the user to rest or to cut back for recovery "
