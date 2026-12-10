@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/run_result.schema.json",
+  "title": "What run, submit and the prepare commands print",
+  "description": "status needs_agent means tasks holds at least one task; done means none.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schema_version",
+    "command",
+    "status",
+    "actions_taken",
+    "tasks",
+    "retry_at"
+  ],
+  "properties": {
+    "kind": {
+      "const": "run_result"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "command": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "done",
+        "needs_agent"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "description": "The webhook event reason, for run webhook."
+    },
+    "pong": {
+      "const": true
+    },
+    "task_id": {
+      "type": "string",
+      "description": "The submitted task, for submit."
+    },
+    "actions_taken": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/action"
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "task.schema.json"
+      }
+    },
+    "retry_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Timer hosts: the local time to run the same job again."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "needs_agent"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tasks": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "done"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tasks": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "action": {
+      "type": "object",
+      "required": [
+        "step",
+        "result"
+      ],
+      "properties": {
+        "step": {
+          "enum": [
+            "morning",
+            "morning_refresh",
+            "bedtime",
+            "activity",
+            "webhook",
+            "setup"
+          ]
+        },
+        "result": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "activity_id": {
+          "type": "string"
+        },
+        "ver": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

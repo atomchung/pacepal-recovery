@@ -15,8 +15,8 @@ import datetime as dt
 import json
 import pathlib
 
+
 MARKS_FILE = "onboarding.json"
-SETUP_HEADLINES = ("SETUP OK", "連線成功", "连接成功")
 STORE_URL = "https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b"
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
@@ -91,8 +91,6 @@ def watch_linked(status):
         return False
     if type(synced) is not int:
         return None
-    if paired is None:
-        return True  # An older Bridge without paired_at: any sync came after the claim.
     return type(paired) is int and synced >= paired
 
 
@@ -104,7 +102,7 @@ def _cards(status):
     for card in (cards or {}).values() if isinstance(cards, dict) else ():
         if not isinstance(card, dict) or type(card.get("show_at")) is not int:
             continue
-        kind = "setup" if card.get("headline") in SETUP_HEADLINES else "real"
+        kind = "setup" if card.get("kind") == "setup" else "real"
         fetched = type(synced) is int and synced >= card["show_at"]
         viewed = type(card.get("views")) is int and card["views"] > 0
         out.append({"kind": kind, "show_at": card["show_at"], "ver": card.get("ver"), "fetched": fetched or viewed,
@@ -166,6 +164,10 @@ def garmin_stage(garmin):
         steps[0]["state"] = "done"
         steps[1]["state"] = "blocked"
         steps[1]["problem"] = "key_rejected"
+    elif garmin == "fixture":
+        # GARMIN_BRIEF_FIXTURE replaces Garmin with synthetic data, which says nothing about the key.
+        _first_open(steps)
+        steps[3].update(state="blocked", problem="garmin_fixture")
     elif garmin == "unreachable":
         for step in steps[:3]:
             step["state"] = "done"

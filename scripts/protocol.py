@@ -1,0 +1,148 @@
+"""The protocol between brief.py and the agent: run results, tasks and what a task's submit accepts.
+
+A command that needs the agent's words returns a run_result with status "needs_agent" and one or
+more tasks. Each task names the guide to follow, carries the evidence, and says how to hand the
+answer back: `python3 scripts/brief.py submit --task <task_id>` with one JSON object on stdin
+(schemas/submit_input.schema.json). The task and its evidence stay on this machine
+(state.save_task), so submit publishes from the same evidence without reading Garmin again.
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import jsonschema_lite
+import state
+from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
+
+SCHEMA_VERSION = 1
+# Tests turn this on to check every run_result and task against schemas/.
+CHECK_SCHEMAS = False
+
+CARDS_GUIDE = "references/cards.md"
+CHAT_GUIDE = "references/chat.md"
+SETUP_GUIDE = "references/setup.md"
+
+TASK_KINDS = {
+    # kind: (guide, decisions, default decision)
+    "morning_card": (CARDS_GUIDE, ("publish", "hold", "skip"), "publish"),
+    "morning_refresh": (CARDS_GUIDE, ("publish", "skip"), "publish"),
+    "activity_card": (CARDS_GUIDE, ("publish", "record_only"), "publish"),
+    "morning_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
+    "activity_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
+    "bedtime_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
+    "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
+}
+
+_ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
+_FIELDS = {
+    "detail": f"the recommendation, 1-{MAX_DETAIL} characters and {_ONE_PAGE}",
+    "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese",
+    "recovery_score": "your 0-100 recovery assessment; sets the pose (67+ push, 34-66 easy, 0-33 rest) and the "
+                      "Recovery data score",
+    "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese",
+    "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}; the unit is added',
+    "state": "pose: push, easy or rest",
+    "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
+    "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
+}
+_INPUT = {
+    "morning_card": {
+        "publish": {"required": ["detail", "headline or recovery_score", "sub or suggest"],
+                    "optional": ["state", "plan", "recovery_score", "headline"],
+                    "rules": ["A state that differs from the recovery_score pose needs a headline."]},
+        "hold": {"required": [], "optional": [],
+                 "rules": ["Clears today's training advice for a safety hold; publishes nothing."]},
+        "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
+    },
+    "morning_refresh": {
+        "publish": {"required": ["detail", "sub or suggest"],
+                    "optional": ["headline", "state", "recovery_score", "plan"],
+                    "rules": ["The card replaces today's long-press text quietly.",
+                              "Changing the pose (state or recovery_score) needs a headline."]},
+        "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
+    },
+    "activity_card": {
+        "publish": {"required": ["detail"], "optional": ["plan", "night_action"],
+                    "rules": ["plan confirms the remaining session with its reviewed title; omit it if "
+                              "the session is cancelled or uncertain."]},
+        "record_only": {"required": [], "optional": [], "rules": ["Records the workout without a card."]},
+    },
+}
+for _chat in ("morning_chat", "activity_chat", "bedtime_chat"):
+    _INPUT[_chat] = {
+        "delivered": {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]},
+        "skip": {"required": [], "optional": [], "rules": ["Nothing was sent; it is not offered again today."]},
+    }
+_INPUT["setup_outdated"] = {
+    "delivered": {"required": [], "optional": [],
+                  "rules": ['Follow "Set up again after an update" in the guide.',
+                            "Submit after the chat message was sent; the old jobs stay quiet for the rest of the "
+                            "day."]},
+}
+
+
+def input_shape(kind):
+    """What `submit` accepts for a task kind, for the agent to read."""
+    guide, decisions, default = TASK_KINDS[kind]
+    by_decision = _INPUT[kind]
+    fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
+    return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
+            "decisions": {d: by_decision[d] for d in decisions},
+            "fields": {f: _FIELDS[f] for f in fields}}
+
+
+def submit_command(task_id):
+    return f"python3 scripts/brief.py submit --task {task_id}"
+
+
+@dataclasses.dataclass
+class Step:
+    """What one step did: actions for the result, tasks for the agent, and the Stop that ended it."""
+
+    actions: list
+    tasks: list = dataclasses.field(default_factory=list)
+    stop: object = None
+    retry_at: str = None
+
+    @classmethod
+    def stopped(cls, step, stop, **extra):
+        """A step that ended with stop; extra goes in its action and, printed alone, in the stop."""
+        for key, value in extra.items():
+            if value is not None:
+                stop.details.setdefault(key, value)
+        return cls([action(step, stop.status, reason=stop.reason, **extra)], stop=stop)
+
+
+def action(step, result, **extra):
+    return {"step": step, "result": result, **{k: v for k, v in extra.items() if v is not None}}
+
+
+def new_task(kind, *, for_date, evidence, options, snapshot=None):
+    """Store a task on this machine and return what the agent sees."""
+    guide, _, _ = TASK_KINDS[kind]
+    task_id = state.new_task_id(kind, for_date)
+    state.save_task({"task_id": task_id, "kind": kind, "status": "open", "for_date": for_date,
+                     "options": options, "evidence": evidence, "snapshot": snapshot or {}})
+    task = {"task_id": task_id, "kind": kind, "for_date": for_date, "guide": guide,
+            "submit": {"command": submit_command(task_id), "stdin": "one JSON object as described in input"},
+            "input": input_shape(kind), "evidence": evidence}
+    check(task, "task")
+    return task
+
+
+def run_result(command, steps, *, reason=None, retry_at=None, **extra):
+    """The result of a run, a submit or a prepare command, built from its steps."""
+    actions = [a for s in steps for a in s.actions]
+    tasks = [t for s in steps for t in s.tasks]
+    retry = retry_at if retry_at is not None else next((s.retry_at for s in steps if s.retry_at), None)
+    result = {"kind": "run_result", "schema_version": SCHEMA_VERSION, "command": command,
+              "status": "needs_agent" if tasks else "done", "actions_taken": actions, "tasks": tasks,
+              "retry_at": retry, **({"reason": reason} if reason else {}), **extra}
+    return check(result, "run_result")
+
+
+def check(instance, name):
+    """Validate against schemas/<name>.schema.json when CHECK_SCHEMAS is on (tests)."""
+    if CHECK_SCHEMAS:
+        jsonschema_lite.validate(instance, name)
+    return instance

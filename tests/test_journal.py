@@ -1,31 +1,24 @@
-import contextlib
 import datetime as dt
-import io
 import json
 import os
 import pathlib
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
-# Never send anonymous failure reports to the real Wrist Bridge from tests.
-os.environ["PACEPAL_FAILURE_REPORT"] = "0"
+import support
+import errors
+import journal
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import brief  # noqa: E402
-import journal  # noqa: E402
-
+ROOT = support.ROOT
 EXAMPLE = ROOT / "journal" / "example-personal.json"
 
 
-def run_cli(argv, env):
-    out = io.StringIO()
-    with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stdout(out):
-        code = brief.main(argv)
-    return code, json.loads(out.getvalue())
+def example_questions():
+    questions, problems = journal.validate_personal(journal.load_personal(EXAMPLE), journal.load_library())
+    assert not problems, problems
+    return questions
 
 
 class LibraryTest(unittest.TestCase):
@@ -127,50 +120,53 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(result["feel_today"]["answered_days"], 0)
 
 
-class CliTest(unittest.TestCase):
+class CliTest(support.CliCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        super().setUp()
+        self.tmp = self.root
         self.env = {
             "GARMIN_BRIEF_TZ": "Asia/Taipei",
-            "GARMIN_BRIEF_STATE_DIR": self.tmp.name,
+            "GARMIN_BRIEF_STATE_DIR": str(self.root),
             "GARMIN_BRIEF_JOURNAL": str(EXAMPLE),
-            "GARMIN_BRIEF_JOURNAL_LOG": str(pathlib.Path(self.tmp.name) / "answers.jsonl"),
+            "GARMIN_BRIEF_JOURNAL_LOG": str(self.root / "answers.jsonl"),
         }
 
-    def tearDown(self):
-        self.tmp.cleanup()
+    def run_cli(self, argv, env, **kwargs):
+        with mock.patch.dict(os.environ, env, clear=False):
+            return self.call(*argv, **kwargs)
 
     def test_today_record_and_already_answered(self):
         now = "2026-12-03T09:15:00"
-        code, out = run_cli(["journal", "today", "--now", now], self.env)
+        code, out = self.run_cli(["journal", "today", "--now", now], self.env)
         self.assertEqual(code, 0)
         self.assertEqual(out["for_date"], "2026-12-02")
         self.assertEqual(len(out["questions"]), 5)
 
-        code, out = run_cli(["journal", "record", "--now", now, "--answer", "symptoms=ill",
+        code, out = self.run_cli(["journal", "record", "--now", now, "--answer", "symptoms=ill",
                              "--answer", "alcohol=none", "--note", "感冒第五天"], self.env)
         self.assertEqual(code, 0)
         self.assertTrue(out["symptom_reported"])
         self.assertEqual(sorted(out["unanswered"]), ["caffeine_last", "feel_today", "late_meal"])
         self.assertFalse(out["corrected"])
 
-        code, out = run_cli(["journal", "today", "--now", now], self.env)
+        code, out = self.run_cli(["journal", "today", "--now", now], self.env)
         self.assertEqual(code, 0)
         self.assertEqual([q["id"] for q in out["questions"]], ["feel_today", "caffeine_last", "late_meal"])
 
-        code, out = run_cli(["journal", "record", "--now", now, "--answer", "symptoms=none"], self.env)
+        code, out = self.run_cli(["journal", "record", "--now", now, "--answer", "symptoms=none"], self.env)
         self.assertTrue(out["corrected"])
-        latest = journal.read_answers(self.env["GARMIN_BRIEF_JOURNAL_LOG"])["2026-12-02"]
+        latest = journal.read_answers(self.env["GARMIN_BRIEF_JOURNAL_LOG"], example_questions())["2026-12-02"]
         self.assertEqual(latest["answers"], {"symptoms": "none", "alcohol": "none"})
         self.assertEqual(latest["note"], "感冒第五天")
-        run_cli(["journal", "record", "--now", now, "--answer", "feel_today=4", "--answer",
+        self.run_cli(["journal", "record", "--now", now, "--answer", "feel_today=4", "--answer",
                  "caffeine_last=none", "--answer", "late_meal=normal"], self.env)
-        self.assertEqual(run_cli(["journal", "today", "--now", now], self.env)[0], brief.EXIT_DONE)
+        code, out = self.run_cli(["journal", "today", "--now", now], self.env)
+        self.assertEqual((code, out["status"]), (errors.exit_code(errors.NOTHING_TO_DO), "already_answered"))
         mode = os.stat(self.env["GARMIN_BRIEF_JOURNAL_LOG"]).st_mode & 0o777
         self.assertEqual(mode, 0o600)
 
     def test_previous_set_across_fresh_processes(self):
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": self.tmp.name, **self.env}
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.tmp), "PACEPAL_FAILURE_REPORT": "0", **self.env}
         def cli(*args):
             result = subprocess.run([sys.executable, str(ROOT / "scripts" / "brief.py"), "journal", *args],
                                     env=env, capture_output=True, text=True, check=False)
@@ -187,36 +183,37 @@ class CliTest(unittest.TestCase):
         code, corrected = cli("record", "--answer", "alcohol=1_2", *later)
         self.assertEqual(code, 0)
         self.assertTrue(corrected["corrected"])
-        stored = journal.read_answers(self.env["GARMIN_BRIEF_JOURNAL_LOG"])
+        stored = journal.read_answers(self.env["GARMIN_BRIEF_JOURNAL_LOG"], example_questions())
         self.assertEqual(stored[first["for_date"]]["answers"]["alcohol"], "1_2")
         self.assertEqual(len(stored), 1)
 
     def test_dates_stale_sets_and_review(self):
         now = ["--now", "2026-12-03T09:15:00"]
-        _, today = run_cli(["journal", "today"] + now, self.env)
+        _, today = self.run_cli(["journal", "today"] + now, self.env)
         days = {q["id"]: q["observation_date"] for q in today["questions"]}
         self.assertEqual(days["symptoms"], "2026-12-03")
         self.assertEqual(days["alcohol"], "2026-12-02")
         record = ["journal", "record", "--answer", "alcohol=none"] + now
         for day in ("20261202", "2026-W49-3", "2026-12-04"):
-            self.assertEqual(run_cli(record + ["--date", day], self.env)[0], brief.EXIT_CONFIG)
-        self.assertEqual(run_cli(record + ["--set-digest", "stale"], self.env)[0], brief.EXIT_CONFIG)
-        self.assertEqual(run_cli(record + ["--set-digest", today["set_digest"]], self.env)[0], 0)
-        _, result = run_cli(["journal", "review"] + now, self.env)
+            self.assertEqual(self.run_cli(record + ["--date", day], self.env)[0], errors.exit_code(errors.CONFIG))
+        self.assertEqual(self.run_cli(record + ["--set-digest", "stale"], self.env)[0], errors.exit_code(errors.CONFIG))
+        self.assertEqual(self.run_cli(record + ["--set-digest", today["set_digest"]], self.env)[0], 0)
+        _, result = self.run_cli(["journal", "review"] + now, self.env)
         self.assertEqual((result["from"], result["to"]), ("2026-09-04", "2026-12-02"))
         alcohol = next(q for q in result["questions"] if q["id"] == "alcohol")
         self.assertEqual(alcohol["metric_mornings"]["usual"], ["2026-12-03"])
         personal = json.loads(EXAMPLE.read_text())
         next(q for q in personal["questions"] if q["id"] == "alcohol")["prompt"] = "Beer at lunch?"
-        changed = pathlib.Path(self.tmp.name) / "changed.json"
+        changed = pathlib.Path(str(self.tmp)) / "changed.json"
         changed.write_text(json.dumps(personal))
         env = dict(self.env, GARMIN_BRIEF_JOURNAL=str(changed))
-        _, result = run_cli(["journal", "review"] + now, env)
+        _, result = self.run_cli(["journal", "review"] + now, env)
         alcohol = next(q for q in result["questions"] if q["id"] == "alcohol")
         self.assertEqual((alcohol["answered_days"], alcohol["unmapped_answers"]), (0, 1))
 
     def test_invalid_personal_shapes_and_symptom_option(self):
-        base = {"questions": [{"id": "symptoms"}]}
+        base = {"version": 1, "questions": [{"id": "symptoms"}]}
+        self.assertEqual(journal.validate_personal(base, journal.load_library())[1], [])
         for change in ({"questions": [{"id": "custom_invalid=id"}]},
                        {"questions": [{"id": "symptoms "}]}, {"lang": 1}, {"questions": 8}, {"version": 7},
                        {"questions": [{"id": "symptoms", "usual": [{}]}]},
@@ -228,25 +225,27 @@ class CliTest(unittest.TestCase):
 
     def test_record_rejects_answers_outside_the_set(self):
         now = "2026-12-03T09:15:00"
-        code, out = run_cli(["journal", "record", "--now", now, "--answer", "stress=high"], self.env)
-        self.assertEqual(code, brief.EXIT_CONFIG)
-        self.assertEqual(out["status"], "invalid_answer")
-        code, out = run_cli(["journal", "record", "--now", now, "--answer", "alcohol=lots"], self.env)
-        self.assertEqual(code, brief.EXIT_CONFIG)
+        code, out = self.run_cli(["journal", "record", "--now", now, "--answer", "stress=high"], self.env)
+        self.assertEqual(code, errors.exit_code(errors.CONFIG))
+        self.assertEqual(out["error"]["kind"], errors.CONFIG)
+        self.assertIn("invalid answer", out["error"]["message"])
+        code, out = self.run_cli(["journal", "record", "--now", now, "--answer", "alcohol=lots"], self.env)
+        self.assertEqual(code, errors.exit_code(errors.CONFIG))
 
     def test_invalid_personal_file_is_a_config_error(self):
-        bad = pathlib.Path(self.tmp.name) / "bad.json"
+        bad = pathlib.Path(str(self.tmp)) / "bad.json"
         bad.write_text(json.dumps({"version": 1, "questions": [{"id": "alcohol"}]}), encoding="utf-8")
         env = dict(self.env, GARMIN_BRIEF_JOURNAL=str(bad))
-        code, out = run_cli(["journal", "validate"], env)
-        self.assertEqual(code, brief.EXIT_CONFIG)
-        self.assertEqual(out["status"], "invalid_journal")
+        code, out = self.run_cli(["journal", "validate"], env)
+        self.assertEqual(code, errors.exit_code(errors.CONFIG))
+        self.assertEqual((out["status"], out["error"]["kind"]), ("error", errors.CONFIG))
+        self.assertIn("invalid journal", out["error"]["message"])
 
     def test_library_and_review_commands(self):
-        code, out = run_cli(["journal", "library", "--lang", "en"], self.env)
+        code, out = self.run_cli(["journal", "library", "--lang", "en"], self.env)
         self.assertEqual(code, 0)
         self.assertEqual(out["hard_max_questions"], 10)
-        code, out = run_cli(["journal", "review", "--now", "2026-12-03T09:15:00"], self.env)
+        code, out = self.run_cli(["journal", "review", "--now", "2026-12-03T09:15:00"], self.env)
         self.assertEqual(code, 0)
         self.assertEqual(out["days_with_answers"], 0)
 
@@ -261,7 +260,7 @@ class CliTest(unittest.TestCase):
             for opt in q["options"]:
                 self.assertIn("zhs", opt["label"], f"{qid}.{opt['value']} missing zhs label")
                 self.assertTrue(opt["label"]["zhs"].strip(), f"{qid}.{opt['value']} blank zhs label")
-        code, out = run_cli(["journal", "library", "--lang", "zhs"], self.env)
+        code, out = self.run_cli(["journal", "library", "--lang", "zhs"], self.env)
         self.assertEqual(code, 0)
         self.assertEqual(out["lang"], "zhs")
         symptoms = next(q for q in out["questions"] if q["id"] == "symptoms")
@@ -270,7 +269,7 @@ class CliTest(unittest.TestCase):
 
     def test_daily_signals_and_morning_preview_integration(self):
         # Record yesterday's unusual answer (feel_today=1, alcohol=3_plus)
-        code, _ = run_cli(
+        code, _ = self.run_cli(
             ["journal", "record", "--now", "2026-12-03T08:00:00", "--date", "2026-12-02",
              "--answer", "symptoms=none", "--answer", "alcohol=3_plus"],
             self.env,
@@ -279,7 +278,7 @@ class CliTest(unittest.TestCase):
         personal = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         questions, errors = journal.validate_personal(personal, journal.load_library())
         self.assertFalse(errors)
-        by_date = journal.read_answers(pathlib.Path(self.env["GARMIN_BRIEF_JOURNAL_LOG"]))
+        by_date = journal.read_answers(pathlib.Path(self.env["GARMIN_BRIEF_JOURNAL_LOG"]), questions)
         signals = journal.daily_signals(questions, by_date, dt.date(2026, 12, 3))
         self.assertIsNotNone(signals)
         self.assertEqual(signals["for_date"], "2026-12-02")
@@ -289,12 +288,103 @@ class CliTest(unittest.TestCase):
         self.assertEqual(signals["no_variance_habits"], [])
 
         # Confirm morning --preview includes journal_signals when log exists
-        fixture = pathlib.Path(__file__).resolve().parent / "fixture_sample.json"
-        env = dict(self.env, GARMIN_BRIEF_FIXTURE=str(fixture))
-        code, preview = run_cli(["morning", "--preview", "--now", "2026-12-03T08:30:00"], env)
+        env = dict(self.env, GARMIN_BRIEF_FIXTURE=str(support.SAMPLE_FIXTURE))
+        code, preview = self.run_cli(["morning", "--preview", "--now", "2026-12-03T08:30:00"], env, factories=False)
         self.assertEqual(code, 0)
         self.assertIn("journal_signals", preview)
         self.assertEqual(preview["journal_signals"]["yesterday_unusual"][0]["id"], "alcohol")
+
+
+
+class MigrationTest(support.CliCase):
+    """User-authored journal files written before versioning are upgraded once, with a .bak copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.questions = example_questions()
+        personal = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        self.personal_path = self.root / "journal.json"
+        self.personal_path.write_text(json.dumps(personal, ensure_ascii=False), encoding="utf-8")
+        self.log = self.root / "answers.jsonl"
+        self.patch = mock.patch.dict(os.environ, {"GARMIN_BRIEF_TZ": support.TZ,
+                                                  "GARMIN_BRIEF_JOURNAL": str(self.personal_path),
+                                                  "GARMIN_BRIEF_JOURNAL_LOG": str(self.log)})
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_personal_file_without_version_gets_version_once_with_backup(self):
+        original = {k: v for k, v in json.loads(EXAMPLE.read_text(encoding="utf-8")).items() if k != "version"}
+        raw = json.dumps(original, ensure_ascii=False)
+        self.personal_path.write_text(raw, encoding="utf-8")
+        out = self.ok("journal", "validate")
+        self.assertEqual((out["status"], out["question_count"]), ("ok", 5))
+        migrated = json.loads(self.personal_path.read_text(encoding="utf-8"))
+        self.assertEqual(migrated, {"version": journal.PERSONAL_VERSION, **original})
+        backup = self.personal_path.with_name("journal.json.bak")
+        self.assertEqual(backup.read_text(encoding="utf-8"), raw)
+        self.personal_path.write_text(json.dumps(original), encoding="utf-8")
+        self.ok("journal", "validate")
+        self.assertEqual(backup.read_text(encoding="utf-8"), raw, "the first backup is never overwritten")
+
+    def test_unknown_personal_version_is_a_config_error(self):
+        self.personal_path.write_text(json.dumps({"version": 2, "questions": [{"id": "symptoms"}]}), encoding="utf-8")
+        code, out = self.call("journal", "validate")
+        self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+
+    def test_old_answers_log_is_folded_once_and_still_answers(self):
+        legacy = journal.set_digest(self.questions)
+        rows = [
+            {"for_date": "2026-12-01", "recorded_at": "2026-12-02T08:00:00+08:00", "set_digest": legacy,
+             "answers": {"symptoms": "none", "alcohol": "none"}},
+            {"for_date": "2026-12-01", "recorded_at": "2026-12-02T08:05:00+08:00", "set_digest": legacy,
+             "answers": {"symptoms": "ill"}, "update": True, "note": "sore throat"},
+            {"for_date": "2026-12-02", "recorded_at": "2026-12-03T08:00:00+08:00", "set_digest": legacy,
+             "answers": {"feel_today": "4"}},
+            # A snapshot row replaced the whole day in the old log.
+            {"for_date": "2026-12-02", "recorded_at": "2026-12-03T08:01:00+08:00", "set_digest": legacy,
+             "answers": {"alcohol": "none"}},
+            # Recorded under a set that no longer exists: kept, but it answers nothing today.
+            {"for_date": "2026-12-02", "recorded_at": "2026-12-03T08:02:00+08:00", "set_digest": "0123456789ab",
+             "answers": {"late_meal": "normal"}, "update": True},
+        ]
+        raw = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        self.log.write_text(raw, encoding="utf-8")
+
+        out = self.ok("journal", "today", "--now", "2026-12-03T09:15:00")
+        self.assertEqual(out["for_date"], "2026-12-02")
+        self.assertEqual([q["id"] for q in out["questions"]], ["symptoms", "feel_today", "caffeine_last", "late_meal"])
+
+        lines = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(lines[0], {"schema_version": journal.LOG_SCHEMA_VERSION})
+        self.assertEqual([line["for_date"] for line in lines[1:]], ["2026-12-01", "2026-12-02"])
+        self.assertEqual(self.log.with_name("answers.jsonl.bak").read_text(encoding="utf-8"), raw)
+
+        by_date = journal.read_answers(self.log, self.questions)
+        self.assertEqual(journal.matching_answers(by_date["2026-12-01"], self.questions),
+                         {"symptoms": "ill", "alcohol": "none"})
+        self.assertEqual(by_date["2026-12-01"]["note"], "sore throat")
+        self.assertEqual(journal.matching_answers(by_date["2026-12-02"], self.questions), {"alcohol": "none"})
+        self.assertEqual(by_date["2026-12-02"]["answers"]["late_meal"], "normal")
+
+        migrated = self.log.read_text(encoding="utf-8")
+        self.ok("journal", "record", "--now", "2026-12-03T09:20:00", "--answer", "feel_today=4")
+        after = self.log.read_text(encoding="utf-8")
+        self.assertTrue(after.startswith(migrated), "a migrated log is only appended to")
+        self.assertEqual(self.log.with_name("answers.jsonl.bak").read_text(encoding="utf-8"), raw)
+        self.assertEqual(journal.matching_answers(journal.read_answers(self.log, self.questions)["2026-12-02"],
+                                                  self.questions), {"alcohol": "none", "feel_today": "4"})
+
+    def test_new_log_starts_with_its_version_line(self):
+        self.ok("journal", "record", "--now", "2026-12-03T09:15:00", "--answer", "symptoms=none")
+        first = self.log.read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(json.loads(first), {"schema_version": journal.LOG_SCHEMA_VERSION})
+        self.assertFalse(self.log.with_name("answers.jsonl.bak").exists())
+
+    def test_broken_versioned_row_is_a_config_error(self):
+        self.log.write_text(json.dumps({"schema_version": 1}) + "\n" + json.dumps({"for_date": "2026-12-02",
+                            "answers": {"alcohol": "none"}}) + "\n", encoding="utf-8")
+        code, out = self.call("journal", "today", "--now", "2026-12-03T09:15:00")
+        self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
 
 
 if __name__ == "__main__":
