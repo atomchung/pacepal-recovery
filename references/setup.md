@@ -67,8 +67,8 @@ token, the storage did not survive, and the watch has to be paired again.
 ## Daily service
 
 For ongoing use, create the jobs as part of setup, without asking whether the user wants a
-schedule and without waiting for their wake time: when they have not given one, `setup` uses the
-median wake time from Garmin.
+schedule or waiting for their wake time: without one, `setup` uses the median wake time from
+Garmin.
 A request for a single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
 
@@ -81,7 +81,8 @@ PacePal never asks questions or sends reminders on its own, so create no journal
 2. **Save the setup.** Run
    `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
    the user gave a time. It prints `required_triggers`.
-3. **Create one host job per entry, with its `command` exactly as printed.**
+3. **Create one host job per entry that runs its `command`, exactly as printed, in the PacePal
+   checkout.**
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
      its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
