@@ -405,6 +405,20 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(self.submit(task, {"decision": "delivered"}, bridge=live)[0], 0)
         self.assertEqual(live.unpair_calls, 0)
 
+    def test_a_notice_bridge_did_not_hear_about_stays_quiet_for_the_rest_of_the_day(self):
+        bridge = ReplacedBridge()
+        code, out = self.replaced_run("morning", ["morning"], "2026-01-10T08:00:00+08:00", bridge)
+        task = self.task(out, "pairing_replaced")
+        down = errors.BriefError(errors.TRANSIENT, "Wrist Bridge is down")
+        with patch.object(ReplacedBridge, "unpair", side_effect=down):
+            self.assertNotEqual(self.submit(task, {"decision": "delivered"}, bridge=bridge)[0], 0)
+        self.assertIs(bridge.notice["notified"], False)
+        code, same_day = self.replaced_run("morning", ["morning"], "2026-01-10T09:00:00+08:00", bridge)
+        self.assertEqual((code, same_day["tasks"], same_day["actions_taken"][0]["result"]),
+                         (0, [], "already_sent"), same_day)
+        code, next_day = self.replaced_run("morning", ["morning"], "2026-01-11T08:00:00+08:00", bridge)
+        self.task(next_day, "pairing_replaced")
+
     def test_the_evening_job_tells_the_user_when_another_assistant_has_the_watch(self):
         for services in (["bedtime", "activity"], ["bedtime"]):
             with self.subTest(services=services):

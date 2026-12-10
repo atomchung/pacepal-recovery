@@ -574,7 +574,8 @@ def pairing_replaced(slot, notice, options, *, now=None):
     """A job whose watch another assistant took over: a chat task until the user was told, then quiet.
 
     Submitting the task unpairs the old token, which Wrist Bridge records as `notified`, so the user
-    hears it once on any host, including one whose runs start on a fresh machine.
+    hears it once on any host, including one whose runs start on a fresh machine. The local chat
+    ledger also keeps the rest of that day quiet when Wrist Bridge could not be told.
     notice: http_client.replaced_notice."""
     if notice.get("notified"):
         step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant and this "
@@ -585,6 +586,10 @@ def pairing_replaced(slot, notice, options, *, now=None):
     except errors.BriefError:
         tz = None
     today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    if state.chat_delivered(today, REPLACED):  # told today, but Wrist Bridge has not heard yet
+        step = Step.stopped("setup", done("already_sent", f"the user was told on {today} that another assistant "
+                                          "has the watch"))
+        return run_result(f"run {slot}", [step])
     since = notice.get("replaced_at")
     evidence = {"kind": REPLACED, "date": today, "job": slot, "assistant": assistant_name(notice.get("replaced_by")),
                 "replaced_on": dt.datetime.fromtimestamp(since, tz or dt.timezone.utc).date().isoformat()

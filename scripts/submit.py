@@ -241,7 +241,9 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     decision, data = parse_input(raw, task["kind"])
     kind = task["kind"]
     if kind == orch.REPLACED:
-        # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet.
+        # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
+        # the ledger keeps today quiet if Wrist Bridge cannot be reached.
+        state.record_chat(task["for_date"], orch.REPLACED)
         options = orch.Options.from_dict(task["options"])
         orch.acknowledge_replaced(make_bridge(options.bridge_url, options.token_file, bridge_factory))
         primary = Step([action("setup", decision)])
