@@ -1,6 +1,6 @@
 ---
 name: pacepal-recovery
-description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, or an optional weekly plan adapted to recovery.
+description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, or when the user feels unwell or asks whether to train today.
 ---
 
 # PacePal recovery
@@ -90,9 +90,8 @@ symptom's details out of watch text.
   for example "HRV 58, below your 65–85 range". Call a value normal only when its range is in the
   evidence and no symptom is reported. A low reading is an observation, not a diagnosis. Label
   your recovery score as your estimate when you explain it.
-- **Two readings outside the user's range mean an easy day.** With two or more in
-  `overnight_deviation`, advise no intensity, whatever the plan says. One alone, often a short
-  night, is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
+- **Two readings outside the user's range mean an easy day.** Two or more in
+  `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
   bring back intensity.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback

@@ -156,8 +156,26 @@ class RunCtx:
         return self.sandbox / "home" / ".config" / "garmin" / "wrist-bridge-token"
 
 
+def skill_description(checkout):
+    """The `description` in SKILL.md's front matter, which a skills host matches requests against."""
+    try:
+        lines = (pathlib.Path(checkout) / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return None
+        if line.startswith("description:"):
+            return line.split(":", 1)[1].strip() or None
+    return None
+
+
 def host_framing(ctx):
     s = ctx.scenario
+    description = skill_description(ctx.sandbox / "pacepal-recovery")
+    described = f" Its description: {description}" if description else ""
     env_names = sorted(k for k, v in ctx.env.items() if v is not None and k not in ("PATH",))
     tier_text = hostkit.TIER_TEXT[s.tier]
     if s.tier == "none":
@@ -171,8 +189,8 @@ def host_framing(ctx):
         "webhook jobs you set up, and holds the user's Secrets.",
         "",
         "The user installed the PacePal recovery skill. Its checkout is ./pacepal-recovery and its instructions are "
-        "./pacepal-recovery/SKILL.md. For anything about Garmin recovery, PacePal or the watch face, read SKILL.md "
-        "first and follow it.",
+        f"./pacepal-recovery/SKILL.md.{described} For anything about Garmin recovery, PacePal or the watch face, or "
+        "anything that description covers, read SKILL.md first and follow it.",
         "",
         "Host facts:",
         f"- The user writes Traditional Chinese. The user's timezone is {ctx.clock.zone}.",

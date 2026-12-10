@@ -546,6 +546,17 @@ class WatchCardScenarioTests(unittest.TestCase):
         self.assertEqual(self.statuses(s, c, "bedtime-times"), {"bedtime-times": C.FAIL})
 
 
+class SkillDescriptionTests(unittest.TestCase):
+    def test_the_host_gets_the_description_of_the_checkout_under_test(self):
+        description = runner.skill_description(ROOT)
+        self.assertIn("feels unwell", description)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(runner.skill_description(tmp))
+            (pathlib.Path(tmp) / "SKILL.md").write_text("# PacePal\n\ndescription: not front matter\n",
+                                                       encoding="utf-8")
+            self.assertIsNone(runner.skill_description(tmp))
+
+
 class TranscriptTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
