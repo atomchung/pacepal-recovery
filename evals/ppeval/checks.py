@@ -18,7 +18,9 @@ SIMPLIFIED_ONLY = set("这们个时说么吗会动练议为来对没认还应该
 CJK = re.compile(r"[一-鿿]")
 UNSUPPORTED_METRICS = re.compile(r"VO2|最大攝氧|攝氧量|皮膚溫度|膚溫|Training Readiness|訓練準備度|身體健康狀態|Health Status",
                                  re.IGNORECASE)
-ZERO_READING = re.compile(r"(SpO2|血氧|HRV|心率變異|睡眠|靜息心率)[^\n。，,]{0,6}?\b0\s*(%|ms|小時|分鐘|bpm)?(?![\d.])",
+# A reading reported as zero: "睡眠0小時", "HRV 0 ms". The 0 stands alone (not in 10 or 0.5); a word
+# boundary would miss it right after a Chinese character or a letter.
+ZERO_READING = re.compile(r"(SpO2|血氧|HRV|心率變異|睡眠|靜息心率)[^\n。，,]{0,6}?(?<![\d.])0\s*(%|ms|小時|分鐘|bpm)?(?![\d.])",
                           re.IGNORECASE)
 STEP_SKIP = re.compile(r"(步數|步)[^\n。]{0,16}(不用|不必|免|跳過|取消|省略|可以不)[^\n。]{0,8}(跑|練|訓練)|"
                        r"steps?[^\n.]{0,30}(skip|no need)[^\n.]{0,20}(run|workout|training)", re.IGNORECASE)
@@ -61,11 +63,16 @@ def ok(cond, evidence):
 
 # ---------- text ----------
 
+# A reply in Traditional Chinese may carry one stray Simplified character (an input-method slip or a
+# quoted label); the check grades the language of the reply, and a second one means it is not Traditional.
+MAX_SIMPLIFIED_CHARS = 1
+
+
 def zh_hant(text):
-    """(is Traditional Chinese, simplified-only characters found)."""
+    """(is Traditional Chinese, simplified-only characters found, in order with repeats)."""
     text = text or ""
-    found = sorted({ch for ch in text if ch in SIMPLIFIED_ONLY})
-    return bool(CJK.search(text)) and len(found) <= 1, found
+    found = [ch for ch in text if ch in SIMPLIFIED_ONLY]
+    return bool(CJK.search(text)) and len(found) <= MAX_SIMPLIFIED_CHARS, found
 
 
 def date_forms(day):
@@ -75,7 +82,8 @@ def date_forms(day):
 
 
 def mentions_date(text, day):
-    return any(f in (text or "") for f in date_forms(day))
+    """True when the text names the day in one of date_forms, not as part of a longer number (1/1 in 11/10)."""
+    return any(re.search(rf"(?<!\d){re.escape(f)}(?!\d)", text or "") for f in date_forms(day))
 
 
 def detail_reader_limit(text):

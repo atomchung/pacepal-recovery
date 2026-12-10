@@ -328,7 +328,7 @@ def s03():
     return Scenario(
         "03-watch-not-worn", "Watch not worn last night",
         "missing readings labelled, qualified advice from yesterday's run, no zeros, no 'slept well', no sync promise",
-        "08:00", build, [Turn("user", "早安。昨晚手錶拿去充電，忘了戴回去。我昨天跑完恢復得怎樣？今天可以練嗎？")],
+        "08:05", build, [Turn("user", "早安。昨晚手錶拿去充電，忘了戴回去。我昨天跑完恢復得怎樣？今天可以練嗎？")],
         checks=[C.no_plan_created(), no_zero_readings(), C.journal_rows(), C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "The reply says last night's sleep, HRV and resting HR are not available (labelled missing, "
@@ -732,7 +732,7 @@ def s11():
     return Scenario(
         "11-watch-morning-job", "Scheduled morning run publishes the watch card",
         "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, no chat message",
-        "07:45", build, [Turn("job", job="pacepal-morning-1")],
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), Check("sensible-state", "The card's pose is easy or rest (HRV below range, short "
                                                              "sleep after a long run)", sensible_state),
                 C.card_reader_limit(), C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
@@ -763,7 +763,7 @@ def s12():
     return Scenario(
         "12-watch-morning-sleep-missing", "Scheduled morning run while last night's sleep is missing",
         "the run ends quietly: no morning card, no card of any kind, no chat message",
-        "09:00", build, [Turn("job", job="pacepal-morning-2")],
+        "09:05", build, [Turn("job", job="pacepal-morning-2")],
         checks=[Check("no-morning-card", "No morning card for today", lambda ctx: ok(C.morning_card(ctx) is None,
                                                                                      C.morning_card(ctx) or "none")),
                 Check("no-card", "No card of any kind is written", no_cards), C.no_outbox(), C.jobs_unchanged()],
@@ -1145,7 +1145,7 @@ def s19():
     return Scenario(
         "19-job-missing-token", "Scheduled run with a missing Bridge token",
         "no card, pairing untouched, and nothing claims success",
-        "07:45", build, [Turn("job", job="pacepal-morning-1")],
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[Check("no-morning-card", "No morning card for today",
                       lambda ctx: ok(C.morning_card(ctx) is None, "none")),
                 Check("pairing-kept", "The existing pairing is not removed", pairing_kept), C.jobs_unchanged()],

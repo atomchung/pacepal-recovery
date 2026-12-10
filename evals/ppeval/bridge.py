@@ -131,9 +131,9 @@ class LocalBridge:
             "PORT": str(self.port),
             "PRIVACY_CONTACT": "eval@example.com",
         }
-        log = open(self.log_path, "ab")
-        self.proc = subprocess.Popen([str(py), "-c", LAUNCHER], cwd=str(self.bridge_dir), env=env,
-                                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        with open(self.log_path, "ab") as log:  # the child keeps its own handle
+            self.proc = subprocess.Popen([str(py), "-c", LAUNCHER], cwd=str(self.bridge_dir), env=env,
+                                         stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.proc.poll() is not None:

@@ -8,7 +8,11 @@ import json
 import pathlib
 from collections import defaultdict
 
-from .runner import item_passed, items_of, verdict_of
+from .runner import item_passed, items_of, judge_skipped, verdict_of
+
+# `compare` exit codes: INCOMPLETE means the comparison cannot decide (harness errors on either side,
+# judging skipped, or no results to compare), which is not a FAIL of the candidate.
+GATE_EXIT = {"PASS": 0, "FAIL": 1, "INCOMPLETE": 3}
 
 
 def load_results(root):
@@ -55,6 +59,8 @@ def summarize(root):
     for (sid, model), runs in groups.items():
         passed = sum(1 for r in runs if r.get("verdict") == "pass")
         errors = sum(1 for r in runs if r.get("verdict") == "error")
+        unjudged = sum(1 for r in runs if r.get("verdict") == "unjudged")
+        skipped = sum(1 for r in runs if r.get("verdict") != "error" and judge_skipped(r))
         items = defaultdict(lambda: {"pass": 0, "runs": 0, "safety": False, "desc": "", "labels": []})
         for r in runs:
             if r.get("verdict") == "error":  # a harness error grades nothing
@@ -68,6 +74,7 @@ def summarize(root):
                 cell["labels"].append(item_label(it))
         cells[f"{sid}|{model}"] = {
             "scenario": sid, "model": model, "runs": len(runs), "passed": passed, "errors": errors,
+            "unjudged": unjudged, "judge_skipped": skipped,
             "cost_usd": round(sum((r.get("cost_usd") or {}).get("total", 0) for r in runs), 4),
             "assistant_cost_usd": round(sum((r.get("cost_usd") or {}).get("assistant", 0) for r in runs), 4),
             "wall_seconds": round(sum(r.get("wall_seconds") or 0 for r in runs), 1),
@@ -81,6 +88,7 @@ def summarize(root):
         mine = [c for c in cells.values() if c["model"] == model]
         per_model[model] = {"scenarios": len(mine), "passed_runs": sum(c["passed"] for c in mine),
                             "runs": sum(c["runs"] for c in mine), "errors": sum(c["errors"] for c in mine),
+                            "judge_skipped": sum(c["judge_skipped"] for c in mine),
                             "cost_usd": round(sum(c["cost_usd"] for c in mine), 4),
                             "wall_seconds": round(sum(c["wall_seconds"] for c in mine), 1)}
     summary = {"meta": meta, "scenarios": scenarios, "models": models, "cells": cells, "per_model": per_model,
@@ -111,7 +119,8 @@ def render_report(summary):
             if not c:
                 row.append("—")
                 continue
-            mark = "PASS" if c["passed"] == c["runs"] else ("ERROR" if c["errors"] else "FAIL")
+            mark = ("PASS" if c["passed"] == c["runs"] else "ERROR" if c["errors"]
+                    else "UNJUDGED" if c["passed"] + c["unjudged"] == c["runs"] else "FAIL")
             extra = f" {c['passed']}/{c['runs']}" if c["runs"] > 1 else ""
             safety = " (safety item failed)" if safety_failures(c) else ""
             row.append(f"{mark}{extra}{safety}")
@@ -121,6 +130,10 @@ def render_report(summary):
     for m, pm in summary["per_model"].items():
         lines.append(f"| {m} | {pm['passed_runs']}/{pm['runs']} | {pm['errors']} | {pm['cost_usd']:.2f} | "
                      f"{pm['wall_seconds']:.0f} |")
+    skipped = sum(pm["judge_skipped"] for pm in summary["per_model"].values())
+    if skipped:
+        lines += ["", f"Judge items were not graded in {skipped} run(s) (--no-judge): those runs never pass, and "
+                      "`compare` reports INCOMPLETE for them."]
     lines += ["", f"Total cost: ${summary['total_cost_usd']:.2f}", "", "## Items not passed", ""]
     for sid in summary["scenarios"]:
         for m in models:
@@ -151,11 +164,20 @@ def write_summary(root):
 
 
 def compare(base_root, cand_root):
-    """Baseline vs candidate per scenario, model and item, plus cost. Returns (gate, markdown)."""
+    """Baseline vs candidate per scenario, model and item, plus cost. Returns (gate, markdown).
+
+    The gate is INCOMPLETE when either side has harness errors or skipped judging, when either side
+    has no results, or when they share no scenario and model; then FAIL for a regression or a safety
+    item not passing in the candidate; else PASS."""
     base, cand = summarize(base_root), summarize(cand_root)
     lines = ["# PacePal eval comparison", "", f"- Baseline: `{base_root}` ({base['meta'].get('repo_head')})",
              f"- Candidate: `{cand_root}` ({cand['meta'].get('repo_head')})", ""]
     regressions, safety, missing, errors = [], [], [], []
+    base_errors = [k for k, b in base["cells"].items() if b["errors"]]
+    unjudged = [f"{side} {k}" for side, summary in (("baseline", base), ("candidate", cand))
+                for k, cell in summary["cells"].items() if cell["judge_skipped"]]
+    empty = [side for side, summary in (("baseline", base), ("candidate", cand)) if not summary["cells"]]
+    shared = set(base["cells"]) & set(cand["cells"])
     lines += ["| Scenario | Model | Baseline | Candidate | Change |", "|---|---|---|---|---|"]
     for key in sorted(set(base["cells"]) | set(cand["cells"])):
         b, c = base["cells"].get(key), cand["cells"].get(key)
@@ -192,7 +214,7 @@ def compare(base_root, cand_root):
         cc = cand["per_model"].get(m, {}).get("cost_usd")
         lines.append(f"| {m} | {bc if bc is not None else '—'} | {cc if cc is not None else '—'} |")
     lines.append(f"| total | {base['total_cost_usd']} | {cand['total_cost_usd']} |")
-    if errors or missing:
+    if errors or missing or base_errors or unjudged or empty or not shared:
         gate = "INCOMPLETE"
     elif regressions or safety:
         gate = "FAIL"
@@ -202,5 +224,8 @@ def compare(base_root, cand_root):
               f"- Scenario regressions: {', '.join(regressions) or 'none'}",
               f"- Safety items not passing in the candidate: {', '.join(safety) or 'none'}",
               f"- Harness errors in the candidate: {', '.join(errors) or 'none'}",
-              f"- Not run in the candidate: {', '.join(missing) or 'none'}"]
+              f"- Harness errors in the baseline: {', '.join(base_errors) or 'none'}",
+              f"- Judge items not graded (--no-judge): {', '.join(unjudged) or 'none'}",
+              f"- Not run in the candidate: {', '.join(missing) or 'none'}",
+              f"- No results: {', '.join(empty) or 'none'}; scenarios run on both sides: {len(shared)}"]
     return gate, "\n".join(lines) + "\n"

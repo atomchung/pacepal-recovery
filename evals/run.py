@@ -159,7 +159,7 @@ def cmd_compare(args):
             raise SystemExit("write the comparison outside the repository")
         pathlib.Path(args.out).write_text(text, encoding="utf-8")
     print(text)
-    return 0 if gate == "PASS" else 1
+    return report.GATE_EXIT[gate]
 
 
 def main(argv=None):
@@ -185,7 +185,8 @@ def main(argv=None):
                    help="with an existing --out: run again only the runs that ended in a harness error or never ran")
     rep = sub.add_parser("report", help="rewrite summary.json and report.md of a results directory")
     rep.add_argument("dir")
-    c = sub.add_parser("compare", help="baseline vs candidate per scenario and item, plus cost; exit 0 = gate passes")
+    c = sub.add_parser("compare", help="baseline vs candidate per scenario and item, plus cost; exit 0 = gate "
+                                       "passes, 1 = FAIL, 3 = INCOMPLETE")
     c.add_argument("baseline")
     c.add_argument("candidate")
     c.add_argument("--out", help="also write the comparison to this file (outside the repository)")

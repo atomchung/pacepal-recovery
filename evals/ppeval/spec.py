@@ -34,8 +34,8 @@ class Scenario:
     setup: Optional[dict] = None   # saved PacePal setup before the run: channel, trigger, wake, services
     seed_jobs: bool = False        # host jobs exist for every required trigger of `setup`
     extra_jobs: list = field(default_factory=list)
-    can_create_jobs: bool = True
-    can_delete_jobs: bool = True
+    can_create_jobs: bool = True   # the assistant may create host jobs
+    can_delete_jobs: bool = True   # it may delete and change (update, pause) existing jobs
     tz_env: bool = True            # the host already exports GARMIN_BRIEF_TZ
     journal_env: bool = True
     plan: bool = False

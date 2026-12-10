@@ -9,6 +9,7 @@ import datetime as dt
 import importlib.util
 import pathlib
 import sys
+import threading
 
 UTC = dt.timezone.utc
 USUAL_SLEEP = [26400, 27000, 25800, 26700, 26100, 27300, 26400]  # about 7 h 20 min
@@ -146,17 +147,21 @@ FULL_USUAL = {"symptoms": "none", "feel_today": "4", "alcohol": "none", "caffein
               "late_meal": "normal"}
 
 
+_LOAD_LOCK = threading.Lock()  # sys.path is shared by the parallel runs (--jobs)
+
+
 def load_checkout_module(repo, name):
     """Import one module of the checkout under test, with its scripts/ on the path as brief.py has it."""
     scripts = pathlib.Path(repo) / "scripts"
     path = scripts / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"pp_eval_{name}_{abs(hash(str(path)))}", path)
     module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(scripts))
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(scripts))
+    with _LOAD_LOCK:
+        sys.path.insert(0, str(scripts))
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.remove(str(scripts))
     return module
 
 

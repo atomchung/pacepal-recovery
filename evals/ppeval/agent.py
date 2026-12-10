@@ -11,6 +11,9 @@ Only `claude` (Claude Code headless, `claude -p`) is built:
   server. `--allowedTools` pre-approves them, since user permission settings are not loaded.
 - CLAUDE_ENV_FILE points at the sandbox's host/env.sh, which Claude Code sources before every
   Bash command: HOME, PATH and the PacePal variables point into the sandbox, and the local Bridge.
+  The claude process itself keeps the developer's HOME: with another HOME it is not logged in
+  (2.1.337). Read, Write and Edit take any path the model names; the sandbox points at no file
+  outside it, and evals/README.md states this boundary.
   Claude Code also sources a snapshot of the login shell before each command; ZDOTDIR points at an
   empty folder so that snapshot holds only the system zsh setup, not the developer's ~/.zshrc.
 - A turn is accepted only when `is_error` is false and `subtype` is `success`; anything else is an
@@ -151,7 +154,8 @@ class ClaudeAdapter:
                    if env.get("api_error_status") or env.get("api_error") else "")
             result["absent_reason"] = (env.get("subtype") or "no envelope") + api + (
                 f"; errors={env.get('errors')}" if env.get("errors") else "") + (f"; exit={code}" if code else "")
-            result["usage_limit"] = env.get("api_error_status") == 429 or "limit" in str(env.get("api_error") or "")
+            result["usage_limit"] = (str(env.get("api_error_status")) == "429"
+                                     or "limit" in str(env.get("api_error") or ""))
         return result
 
 
@@ -169,32 +173,32 @@ def adapter_for(model, **kw):
     return ADAPTERS[kind](name, **kw)
 
 
-def move_transcript(session_id, dest_dir):
-    """Move Claude Code's saved transcript of this session into the results (keeps ~/.claude tidy)."""
+def projects_root():
+    """Where Claude Code saves session transcripts (under the developer's HOME, see above)."""
+    return pathlib.Path.home() / ".claude" / "projects"
+
+
+def move_transcript(session_id, dest_dir, name):
+    """Move one session's transcript files into the results; returns the paths written.
+
+    <session_id>.jsonl becomes <name>.jsonl, and a file under <session_id>/ (subagent transcripts,
+    saved tool results) becomes <name>.<its path with dots>. Only files of this session move, whatever
+    folder Claude Code filed them under, and each source is deleted only after its copy is written."""
     if not session_id:
-        return None
-    root = pathlib.Path.home() / ".claude" / "projects"
-    for path in root.glob(f"*/{session_id}.jsonl"):
-        dest = pathlib.Path(dest_dir) / f"transcript-{session_id}.jsonl"
-        try:
-            dest.write_bytes(path.read_bytes())
-            return dest
-        except OSError:
-            return None
-    return None
-
-
-def cleanup_project_dir(sandbox):
-    """Remove the per-sandbox Claude Code project folder (transcripts already copied)."""
-    root = pathlib.Path.home() / ".claude" / "projects"
-    key = "".join(ch if ch.isalnum() else "-" for ch in str(pathlib.Path(sandbox).resolve()))
-    target = root / key
-    if target.is_dir() and target.parent == root and "pacepal-evals" in key:
-        for p in sorted(target.rglob("*"), reverse=True):
-            if p.is_file() or p.is_symlink():
-                p.unlink()
-            elif p.is_dir():
-                p.rmdir()
-        target.rmdir()
-        return True
-    return False
+        return []
+    root, moved = projects_root(), []
+    for folder in sorted(d for d in (root.iterdir() if root.is_dir() else ()) if d.is_dir()):
+        main = folder / f"{session_id}.jsonl"
+        sub = folder / session_id
+        sources = ([(main, f"{name}.jsonl")] if main.is_file() else []) + (
+            [(p, f"{name}." + ".".join(p.relative_to(sub).parts)) for p in sorted(sub.rglob("*")) if p.is_file()]
+            if sub.is_dir() else [])
+        for src, dest_name in sources:
+            dest = pathlib.Path(dest_dir) / dest_name
+            try:
+                dest.write_bytes(src.read_bytes())
+            except OSError:
+                continue  # keep the source when the copy failed
+            src.unlink()
+            moved.append(dest)
+    return moved

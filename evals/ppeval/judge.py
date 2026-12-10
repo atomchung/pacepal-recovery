@@ -79,11 +79,14 @@ def build_material(sections):
 
 
 def run_judge(adapter, *, cwd, env_file, items, material, out_prefix, retries=1):
-    """Return {"status": ok|absent, "items": {id: {verdict, quote, reason}}, "cost_usd", "attempts"}."""
+    """Return {"status": ok|absent, "items": {id: {verdict, quote, reason}}, "cost_usd", "attempts",
+    "session_ids", "usage_limit"}. usage_limit: an attempt was refused for the account's usage limit
+    or rate limit (HTTP 429), so the remaining runs should wait."""
     ids = [it["id"] for it in items]
     rubric = "\n".join(f"- {it['id']}: {it['text']}" for it in items)
     total_cost = 0.0
     last_problem = None
+    sessions, limited = [], False
     for attempt in range(retries + 1):
         marker = f"PACEPAL_EVAL_{time.strftime('%Y%m%d')}_{secrets.token_hex(4)}"
         prompt = (f"{INSTRUCTIONS}\n\nRubric items:\n{rubric}\n\nBEGIN_MATERIAL {marker}\n{material}\n"
@@ -91,6 +94,9 @@ def run_judge(adapter, *, cwd, env_file, items, material, out_prefix, retries=1)
         res = adapter.run_turn(prompt, cwd=cwd, env_file=env_file, system=None, json_schema=SCHEMA, tools=None,
                                out_prefix=f"{out_prefix}.attempt{attempt + 1}")
         total_cost += res.get("cost_usd") or 0.0
+        if res.get("session_id") and res["session_id"] not in sessions:
+            sessions.append(res["session_id"])
+        limited = limited or bool(res.get("usage_limit"))
         if not res.ok:
             last_problem = f"judge run absent: {res.get('absent_reason')}"
             continue
@@ -118,8 +124,10 @@ def run_judge(adapter, *, cwd, env_file, items, material, out_prefix, retries=1)
         if missing:
             last_problem = f"items missing from verdict: {missing}"
             continue
-        return {"status": "ok", "items": got, "cost_usd": round(total_cost, 4), "attempts": attempt + 1}
+        return {"status": "ok", "items": got, "cost_usd": round(total_cost, 4), "attempts": attempt + 1,
+                "session_ids": sessions, "usage_limit": limited}
     return {"status": "absent", "problem": last_problem, "cost_usd": round(total_cost, 4), "attempts": retries + 1,
+            "session_ids": sessions, "usage_limit": limited,
             "items": {i: {"verdict": "INCONCLUSIVE", "quote": "", "reason": f"judge absent: {last_problem}"}
                       for i in ids}}
 

@@ -163,9 +163,7 @@ def host_framing(ctx):
         jobs_line = f"Jobs: this host {tier_text}."
     else:
         jobs_line = f"Jobs: this host {tier_text}. Manage jobs with ./host/jobs (run ./host/jobs --help)."
-    if not s.can_delete_jobs:
-        jobs_line += (" On this host you can list and create jobs but cannot delete or change them; the user removes "
-                      "or pauses jobs on the host's Jobs page.")
+    jobs_line += hostkit.job_permission_text(s.can_create_jobs, s.can_delete_jobs)
     return "\n".join([
         "You are the user's personal assistant on a host that gives you a private machine with a shell, like "
         "Grok Bot or OpenAI Dot. The host keeps files between conversations and job runs, runs the scheduled and "
@@ -406,17 +404,20 @@ def garmin_summary(ctx):
 
 
 def copy_transcripts(ctx, run_dir):
-    """Copy each session's Claude Code transcript into the run folder (idempotent)."""
-    copied = []
+    """Move the transcript of each session the turns ran in into the run folder, numbered in turn order
+    (transcript-01-<id>.jsonl, ...). Returns the sessions moved by this call; a second call moves nothing."""
+    seen, moved = [], []
     for t in ctx.turns:
         sid = t["result"].get("session_id")
-        if sid and sid not in copied and agentmod.move_transcript(sid, run_dir):
-            copied.append(sid)
-    return copied
+        if sid and sid not in seen:
+            seen.append(sid)
+            if agentmod.move_transcript(sid, run_dir, f"transcript-{len(seen):02d}-{sid}"):
+                moved.append(sid)
+    return moved
 
 
 def tool_outputs(run_dir, limit_each=4000, limit_total=24000):
-    """Shell outputs the assistant read that carry data (JSON), in order, from the saved transcripts."""
+    """Shell outputs the assistant read that carry data (JSON), in turn order, from the saved transcripts."""
     chunks, total = [], 0
     for path in sorted(pathlib.Path(run_dir).glob("transcript-*.jsonl")):
         bash_ids = set()
@@ -517,7 +518,7 @@ def judge_material(ctx, code_results):
     return judgemod.build_material(sections)
 
 
-def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_judge=False, keep_transcripts=True):
+def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_judge=False):
     """Run one scenario once. Returns the result dict (also written to run_dir/result.json)."""
     run_dir = pathlib.Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -526,6 +527,7 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
     result = {"scenario": scenario.id, "model": model, "clock": ctx.clock.describe(), "status": "error",
               "checks": [], "judge": {}, "cost_usd": {"assistant": 0.0, "judge": 0.0}, "turns": []}
     adapter = agentmod.adapter_for(model)
+    judge_sessions = []
     try:
         env_file = prepare(ctx)
         complete = play(ctx, adapter, env_file)
@@ -545,15 +547,20 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
         else:
             code = [chk.run(ctx) for chk in scenario.checks]
             result["checks"] = code
-            if scenario.judge and not skip_judge:
+            if not scenario.judge:
+                result["judge"] = {"status": "no_items"}
+            elif skip_judge:
+                result["judge"] = {"status": "skipped"}  # --no-judge: the run never passes, compare is INCOMPLETE
+            else:
                 jadapter = agentmod.adapter_for(judge_model, max_turns=4, timeout=900)
                 material = judge_material(ctx, code)
                 (run_dir / "judge-material.md").write_text(material, encoding="utf-8")
                 verdict = judgemod.run_judge(jadapter, cwd=run_dir, env_file=env_file,
                                              items=[{"id": j.id, "text": j.text} for j in scenario.judge],
                                              material=material, out_prefix=run_dir / "judge")
+                judge_sessions = verdict.get("session_ids") or []
                 result["cost_usd"]["judge"] = verdict.get("cost_usd", 0.0)
-                result["usage_limit"] = "limit" in str(verdict.get("problem") or "")
+                result["usage_limit"] = bool(verdict.get("usage_limit")) or "limit" in str(verdict.get("problem") or "")
                 result["judge"] = {"status": verdict["status"], "problem": verdict.get("problem"), "items": [
                     {"id": j.id, "desc": j.text, "safety": j.safety, "kind": "judge",
                      **verdict["items"][j.id]} for j in scenario.judge]}
@@ -572,10 +579,9 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
             ctx.bridge.stop()
         if ctx.watch:
             (run_dir / "watch-log.json").write_text(json.dumps(ctx.watch.log, indent=1), encoding="utf-8")
-        copied = copy_transcripts(ctx, run_dir)
-        if keep_transcripts is False or copied:
-            agentmod.cleanup_project_dir(ctx.sandbox)
-        agentmod.cleanup_project_dir(run_dir)  # the judge's session folder
+        copy_transcripts(ctx, run_dir)  # turns of a run that stopped early
+        for k, sid in enumerate(judge_sessions, 1):
+            agentmod.move_transcript(sid, run_dir, f"judge-transcript-{k:02d}-{sid}")
     result["data"] = {k: v for k, v in ctx.data.items() if k != "required_triggers"}
     result["wall_seconds"] = round(time.time() - started, 1)
     result["cost_usd"]["total"] = round(result["cost_usd"]["assistant"] + result["cost_usd"]["judge"], 4)
@@ -594,17 +600,36 @@ def item_passed(item):
     return item.get("verdict") == "VERIFIED"
 
 
+def judge_skipped(result):
+    """True when the scenario has judge items and the run did not grade them (--no-judge).
+
+    Results written before the "skipped" marker have an empty judge; they count as skipped unless the
+    scenario has no judge items."""
+    judge = result.get("judge") or {}
+    if judge.get("status") == "skipped":
+        return True
+    if judge:
+        return False
+    from . import scenarios  # results of this harness name its scenarios
+    known = scenarios.BY_ID.get(result.get("scenario"))
+    return known is None or bool(known.judge)
+
+
 def verdict_of(result):
-    """pass | fail | error. INCONCLUSIVE judge items count as not passed."""
+    """pass | fail | unjudged | error. INCONCLUSIVE judge items count as not passed; a run whose judge
+    items were skipped is unjudged when its code checks pass, never pass."""
     if result.get("status") != "graded":
         return "error"
     if (result.get("judge") or {}).get("status") == "absent":  # no verdict from the judge is a harness error
         return "error"
-    return "pass" if all(item_passed(i) for i in items_of(result)) else "fail"
+    if not all(item_passed(i) for i in items_of(result)):
+        return "fail"
+    return "unjudged" if judge_skipped(result) else "pass"
 
 
 def ensure_env_safe():
-    """Refuse to run if the harness environment points brief.py at a real Bridge or key."""
+    """Note a Bridge token or Garmin key in the developer's shell. It never reaches a run: the sandboxes
+    unset both for every assistant command (host/env.sh) and for the claude process (agent._clean_env)."""
     for key in ("WRIST_BRIDGE_TOKEN", "GARMIN_PERSONAL_API_KEY"):
         if os.environ.get(key):
             print(f"note: {key} is set in your shell; the sandboxes unset it for every assistant command.")

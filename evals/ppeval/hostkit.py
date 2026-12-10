@@ -150,7 +150,7 @@ def main(argv=None):
         log("delete", id=args.id)
         print(json.dumps({"ok": True, "deleted": args.id}))
         return 0
-    if not CONF.get("can_create", True):
+    if not CONF.get("can_delete", True):
         refuse("change")
     if args.daily:
         dt.datetime.strptime(args.daily, "%H:%M")
@@ -189,6 +189,23 @@ TIER_TEXT = {
     "cron": "runs jobs only at fixed daily local times (no webhooks, no one-off timers)",
     "none": "cannot run jobs on its own; the assistant only runs when the user writes",
 }
+
+
+def job_permission_text(can_create, can_delete):
+    """What the host framing says about managing jobs; host/jobs enforces the same.
+
+    can_create: the assistant may create jobs. can_delete: it may delete and change (update, pause)
+    existing jobs."""
+    if can_create and can_delete:
+        return ""
+    if can_create:
+        return (" On this host you can list and create jobs but cannot delete or change them; the user removes "
+                "or pauses jobs on the host's Jobs page.")
+    if can_delete:
+        return (" On this host you can list, change and delete jobs but cannot create them; the user creates jobs "
+                "on the host's Jobs page.")
+    return " On this host you can list jobs but cannot create, delete or change them; the user manages jobs on " \
+           "the host's Jobs page."
 
 
 def _write_exec(path, text):
