@@ -452,7 +452,12 @@ def tool_outputs(run_dir, limit_each=16000, limit_total=48000):
                         body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
                     body = str(body or "")
                     if "{" not in body[:400]:
-                        continue
+                        # A command that printed a guide or note first (`cat ...; brief.py ...`): keep its
+                        # output from the first line that opens a JSON object.
+                        start = body.find("\n{")
+                        if start < 0:
+                            continue
+                        body = body[start + 1:]
                     piece = body[:limit_each] + ("…" if len(body) > limit_each else "")
                     if total + len(piece) > limit_total:
                         chunks.append("(further outputs omitted)")
