@@ -135,24 +135,27 @@ class WatchQuestionsTest(support.CliCase):
 
 
 class FirstCardFromChatTest(support.CliCase):
-    """A card made from the chat before the morning run carries a run of such nights through today."""
+    """A card made from the chat before the morning run brings the daily questions as that run would."""
 
     def refresh(self, garmin):
         return self.ok("morning", "--refresh", *AT_8, garmin=garmin, bridge=FakeBridge())
 
-    def test_a_night_not_yet_in_garmin_continues_the_run(self):
-        state.record_chat(YESTERDAY, "journal")
-        self.refresh(FakeGarmin(nights=NIGHTS_BEFORE_SYNC))
-        self.assertTrue(state.chat_delivered(DAY, "journal"))
+    def test_a_night_outside_the_range_brings_the_questions_with_the_card(self):
+        result = self.refresh(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
+        self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card", "journal_chat"])
+        # Recorded when the chat task is submitted, as from the morning run.
+        self.assertFalse(state.chat_delivered(DAY, "journal"))
 
-    def test_a_night_outside_the_range_counts_as_covered_without_a_question(self):
+    def test_a_run_already_asked_goes_on_through_today(self):
+        state.record_chat(YESTERDAY, "journal")
         result = self.refresh(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
         self.assertTrue(state.chat_delivered(DAY, "journal"))
 
-    def test_an_ordinary_night_ends_the_run(self):
+    def test_a_night_not_yet_in_garmin_records_nothing(self):
         state.record_chat(YESTERDAY, "journal")
-        self.refresh(FakeGarmin())
+        result = self.refresh(FakeGarmin(nights=NIGHTS_BEFORE_SYNC))
+        self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
         self.assertFalse(state.chat_delivered(DAY, "journal"))
 
 

@@ -55,7 +55,8 @@ questions, and comes once for a run of such nights.
    高 6 下；HRV 41，低於你的 45–60」.
 2. Ask `symptoms` first, then the questions that could explain the night, such as alcohol or a late
    meal.
-3. Submit `skip` instead when yesterday's training explains the readings, for example a race.
+3. Submit `skip` instead when yesterday's training explains the readings, for example a race, or
+   when the user has just told you how they feel.
 
 Submit as [chat.md](chat.md) describes. When the user replies, record the answers as above with the
 `for_date` and `set_digest` in `journal_ask`.

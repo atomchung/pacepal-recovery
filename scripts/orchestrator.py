@@ -137,16 +137,18 @@ def journal_ask(ctx, facts):
     return ev.optional_open_questions(ctx.now.date())
 
 
-def journal_covered_in_chat(ctx, facts):
-    """The user is in the chat today, so a run of nights outside the range goes on through today
-    without a question. A night whose readings have not arrived continues a run already going."""
-    if facts.get("overnight_deviation") is None:
-        yesterday = (ctx.now.date() - dt.timedelta(days=1)).isoformat()
-        covered = state.chat_delivered(yesterday, "journal")
-    else:
-        covered = journal_ask(ctx, facts) is not None
-    if covered:
-        state.record_chat(ctx.today, "journal")
+def add_journal_question(ctx, step, facts):
+    """Add the daily questions to a morning card step after a night outside the range. A watch
+    setup reaches the user only through a chat task, so they come as journal_chat."""
+    ask = journal_ask(ctx, facts)
+    if ask is None:
+        return
+    question = ctx.task("journal_chat", ctx.today, {
+        "date": ctx.today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
+        "yesterday_activities": facts["yesterday_activities"],
+        "personal_training_load": facts["personal_training_load"]})
+    step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
+    step.tasks.append(question)
 
 
 # ---------- publishing ----------
@@ -240,15 +242,7 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
                 step.retry_at = ctx.local(recheck[0])
             return step
     step, facts = morning_card_task(ctx, status, history, replace=force)
-    ask = journal_ask(ctx, facts)
-    if ask is not None:
-        # A watch setup reaches the user only through a chat task: the daily questions go there.
-        question = ctx.task("journal_chat", today, {
-            "date": today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
-            "yesterday_activities": facts["yesterday_activities"],
-            "personal_training_load": facts["personal_training_load"]})
-        step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
-        step.tasks.append(question)
+    add_journal_question(ctx, step, facts)
     return step
 
 
@@ -306,7 +300,7 @@ def refresh(ctx, *, first_card=False):
     if current is None:
         if first_card:
             step, facts = morning_card_task(ctx, status)
-            journal_covered_in_chat(ctx, facts)
+            add_journal_question(ctx, step, facts)
             return step
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
     garmin = ctx.garmin
