@@ -66,8 +66,9 @@ A `morning_refresh` task comes after one of three things:
 `detail` and the second face line say what is left of today. Subtract what `today_activities` shows
 is done, for example "Run done; stretch and be in bed by 23:00".
 
-**Keep the morning's assessment and any rest decision.** `today_load` (steps, intensity minutes,
-stress) describes the day so far. Steps alone never mean the training is done.
+**Keep the morning's assessment and any rest decision.** Leave out `headline`, so the face keeps
+the morning's call; what is done goes in `detail` and the second line. `today_load` (steps,
+intensity minutes, stress) describes the day so far. Steps alone never mean the training is done.
 
 Choose `skip` when the advice does not change. The refresh replaces the long-press text quietly;
 the face does not pop it up.

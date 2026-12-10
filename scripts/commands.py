@@ -19,7 +19,7 @@ from bridge_client import agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
 from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
                       timezone_or_utc, usual_wake_at)
-from garmin_client import Garmin, api_key, fetch_activities_range, fixture_path, make_garmin
+from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
 from pairing import FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card
 
 
@@ -337,10 +337,15 @@ def check(args, *, garmin_factory=None, bridge_factory=None, opener=None):
         make_garmin(args.key_file)  # reads the fixture, so a broken file fails here
         result.update(key_source="fixture", key_verified=False)
     elif garmin_factory is None:
-        garmin = Garmin(api_key(args.key_file), **({"opener": opener} if opener else {}))
-        garmin.token(force=True)
-        result.update(key_source="env" if os.environ.get("GARMIN_PERSONAL_API_KEY", "").strip() else "file",
-                      key_verified=True,
+        key, host_token = credentials(args.key_file)
+        garmin = Garmin(key, access_token=host_token, **({"opener": opener} if opener else {}))
+        if host_token is not None:
+            garmin.heart_rate(now.date().isoformat())  # one read proves Garmin accepts the host's token
+        else:
+            garmin.token(force=True)
+        source = ("host_token" if garmin.used_host_token
+                  else "env" if os.environ.get("GARMIN_PERSONAL_API_KEY", "").strip() else "file")
+        result.update(key_source=source, key_verified=True,
                       token_hours_left=round(max(0, garmin.token_expires_at - time.time()) / 3600, 1))
         state.mark_onboarding(garmin_verified_at=int(time.time()))
     if args.bridge:
@@ -368,7 +373,8 @@ def onboarding_garmin(key_file, garmin_factory=None, opener=None):
     if garmin_factory is not None:
         return "verified"
     try:
-        Garmin(api_key(key_file), **({"opener": opener} if opener else {})).token()
+        key, host_token = credentials(key_file)
+        Garmin(key, access_token=host_token, **({"opener": opener} if opener else {})).token()
     except errors.BriefError as err:
         return {errors.CONFIG: "missing", errors.AUTH: "rejected"}.get(err.kind, "unreachable")
     return "verified"

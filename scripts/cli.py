@@ -111,7 +111,7 @@ def parse_args(argv):
     _garmin_options(run)
     _bridge_options(run)
 
-    sub.add_parser("update", help="fast-forward this checkout to the published main; host jobs run it first")
+    sub.add_parser("update", help="fast-forward this checkout to its published branch (main for users); host jobs run it first")
 
     sub_cmd = sub.add_parser("submit", help="hand back the agent's answer to a task as JSON on stdin")
     sub_cmd.add_argument("--task", required=True, help="the task_id from the run result")

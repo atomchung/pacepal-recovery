@@ -21,7 +21,7 @@ import limits
 from limits import CHECKIN_REASONS
 
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
-AGENT_HOSTS = ("dot", "grok", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
+AGENT_HOSTS = ("dot", "grok", "muse", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
 TIMEOUT_SECONDS = 15
 FAILURE_REPORT_TIMEOUT_SECONDS = 5
 SLOTS = ("morning", "day", "bedtime")

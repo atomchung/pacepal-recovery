@@ -22,6 +22,9 @@ import onboarding
 CONFIG_DIR = pathlib.Path.home() / ".config/garmin"
 DEFAULT_KEY_FILE = CONFIG_DIR / "connect-personal-api-key"
 DEFAULT_BRIDGE_TOKEN_FILE = CONFIG_DIR / "wrist-bridge-token"
+# A Garmin bearer token the host exchanged itself, for hosts whose credential store keeps the key
+# out of this script's reach (Meta Muse connectors). See garmin_client.host_access_token.
+DEFAULT_ACCESS_TOKEN_FILE = CONFIG_DIR / "connect-access-token"
 # Which assistant runs this copy. Sent to Wrist Bridge only as "(agent=<kind>)" so
 # the maintainer can tell which hosts lose their token; Bridge keeps fixed kinds only.
 DEFAULT_AGENT_HOST_FILE = CONFIG_DIR / "agent-host"
@@ -79,6 +82,12 @@ def bridge_token_file(explicit=None):
     """The Wrist Bridge token file: --token-file, WRIST_BRIDGE_TOKEN_FILE, else the default."""
     raw = (explicit or os.environ.get("WRIST_BRIDGE_TOKEN_FILE") or "").strip()
     return pathlib.Path(raw).expanduser() if raw else DEFAULT_BRIDGE_TOKEN_FILE
+
+
+def access_token_file():
+    """The host-provided Garmin token file: GARMIN_ACCESS_TOKEN_FILE, else the default."""
+    raw = os.environ.get("GARMIN_ACCESS_TOKEN_FILE", "").strip()
+    return pathlib.Path(raw).expanduser() if raw else DEFAULT_ACCESS_TOKEN_FILE
 
 
 def pending_token_file(explicit=None):
