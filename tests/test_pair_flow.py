@@ -150,6 +150,7 @@ class PairFlowTest(support.CliCase):
         say = self.assert_next(out, pairing.WAIT_COMMAND, "now")
         self.assertIn("WXYZ6789", say)
         self.assertIn("Connect IQ", say)
+        self.assertIn("one assistant at a time", say)
         self.assertNotIn(TOKEN, json.dumps(out))
         self.assertEqual(self.pending.read_text().strip(), TOKEN)
         self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
