@@ -227,15 +227,7 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
             if ctx.options.trigger == "timer" and recheck:
                 step.retry_at = ctx.local(recheck[0])
             return step
-    facts = ev.morning(garmin, ctx.tz, ctx.now, history=history)
-    # A card carries no sync hint: a usual wearer waited for sleep above, and someone who rarely
-    # records sleep gets the card without it.
-    facts.pop("overnight_upload_pending")
-    facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
-    journal_evidence(ctx, facts)
-    task = ctx.task("morning_card", today, facts, expected_slot_ver=slot_revision(status, "morning"),
-                    card_lang=card_lang(ctx.options.lang, status), replace=force)
-    step = Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
+    step, facts = morning_card_task(ctx, status, history, replace=force)
     ask = journal_ask(ctx, facts)
     if ask is not None:
         # A watch setup reaches the user only through a chat task: the daily questions go there.
@@ -277,12 +269,31 @@ def morning_chat(ctx, *, force=False):
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def refresh(ctx):
-    """Evidence for a quiet rewrite of today's morning card for the rest of the day."""
+def morning_card_task(ctx, status, history=None, *, replace=False):
+    """The morning card task and its evidence."""
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history)
+    # A card carries no sync hint: a usual wearer waited for sleep, and someone who rarely records
+    # sleep, or a card made from the chat, goes without it.
+    facts.pop("overnight_upload_pending")
+    facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
+    journal_evidence(ctx, facts)
+    task = ctx.task("morning_card", ctx.today, facts, expected_slot_ver=slot_revision(status, "morning"),
+                    card_lang=card_lang(ctx.options.lang, status), replace=replace)
+    return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task]), facts
+
+
+def refresh(ctx, *, first_card=False):
+    """Evidence for a quiet rewrite of today's morning card for the rest of the day.
+
+    With first_card (the chat changed the day), a day without a morning card gets its first card
+    now, without the wait for sleep: the morning run then finds it published, whatever that run can
+    read of the chat."""
     status = watch_status(ctx)
     today = ctx.today
     current = slot_card(status, "morning", today)
     if current is None:
+        if first_card:
+            return morning_card_task(ctx, status)[0]
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
     garmin = ctx.garmin
     _, _, complete, done_today = ev.fetch_morning_activities(garmin, ctx.tz, ctx.now)
