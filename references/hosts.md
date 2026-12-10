@@ -40,15 +40,15 @@ exit `config` or `auth`; exchange a new one and run again.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
 token in `~/.config/garmin/wrist-bridge-token`, where `pair --wait` saves it; chat and scheduled
-jobs share the home directory. Do not use `--print-token` on Muse. If a later run finds no token,
-Muse replaced the machine: pair again.
+jobs share the home directory. Do not use `--print-token` on Muse. If a later run finds no token file,
+for example because Muse replaced the machine, pair again.
 
 **Approvals.** Muse holds a request to a site it has not been allowed to reach on a review card,
 which appears in the side panel's shield tab or above the message box as a task that needs review.
-Three sites need it: GitHub (cloning and `update`), `personal.connectapi.garmin.com` and
-`wrist-bridge-production.up.railway.app`. On each card the user picks the option that always allows
-the site (Chinese interface: 「這個網站一律允許」). That covers the chat and every scheduled job,
-including one that has read health data. The option that allows only one scheduled task has to be
+Three sites need it: GitHub (cloning and `update`), Garmin (the card names `garmin.com`, which
+covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway.app`. On each card the user picks the option that always allows
+the site (Chinese interface: 「這個網站一律允許」). That covers the chat and scheduled jobs: verified
+for Garmin and Wrist Bridge, including a job that has read health data, and expected for GitHub. The option that allows only one scheduled task has to be
 picked again for each job and each site, and a card left unanswered times out and skips that run,
 so do not suggest it. Ask for the three approvals during setup in chat, before any job is created.
 A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
