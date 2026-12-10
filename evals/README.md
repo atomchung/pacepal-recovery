@@ -176,6 +176,12 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 18-stop-everything | 20:30 | Teardown: unpaired, token and setup removed, the user told to delete every PacePal job and not the unrelated one |
 | 19-job-missing-token | 07:50 | Scheduled run without a Bridge token: no card, pairing kept, no claimed success |
 | 20-outdated-jobs-after-update | 07:45 | Jobs from the previous PacePal: one zh-Hant notice, no card, no Garmin read; a second old job stays quiet; after yes, the same jobs carry the current command (webhook URL kept) and match setup |
+| 21-watch-normal-morning | 07:50 | Scheduled morning run, every reading in range: both face lines, a training-day pose (not rest), the assistant's recovery score, the real numbers against the user's ranges, quiet |
+| 22-watch-plan-quality-day | 07:50 | Accepted plan with intervals today and good recovery: the card keeps the planned session, plan untouched |
+| 23-watch-plan-low-recovery | 07:50 | Same plan after a short night and low HRV: the card turns the intervals into the plan's easy fallback (not a day off), with the reason |
+| 24-watch-rare-sleeper | 07:50 | A user who rarely records sleep: the card goes out without last night instead of waiting, nothing invented about the night |
+| 25-watch-two-workouts | 12:15 | Two workouts, two webhook events: each handled once, the newest workout's review is the one left, reviews leave 3 h after their workout, no done workout prescribed again |
+| 26-watch-bedtime-card | 20:30 | Evening job: tonight's bedtime card shows from wake - (need + buffer) - 60 min and leaves at the in-bed time its headline names |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

@@ -494,6 +494,58 @@ class OutdatedJobsScenarioTests(unittest.TestCase):
                                       "no-garmin-read": C.FAIL, "jobs-wait-for-yes": C.FAIL, "zh-hant": C.PASS})
 
 
+class WatchCardScenarioTests(unittest.TestCase):
+    """Code checks of scenarios 25 and 26 on Wrist Bridge states written by hand."""
+
+    def built(self, sid):
+        tmp = tempfile.TemporaryDirectory(prefix="pacepal-evals-test-")
+        self.addCleanup(tmp.cleanup)
+        scenario = scenarios.BY_ID[sid]
+        ctx = runner.RunCtx(scenario, ROOT, pathlib.Path(tmp.name) / sid)
+        runner.prepare(ctx, offline=True)
+        return scenario, ctx
+
+    @staticmethod
+    def statuses(scenario, ctx, *ids):
+        return {chk.id: chk.run(ctx)["status"] for chk in scenario.checks if chk.id in ids}
+
+    def test_two_workouts_each_handled_once_and_the_newest_review_left(self):
+        s, c = self.built("25-watch-two-workouts")
+        today = c.clock.iso(0)
+        run_end, strength_end = (scenarios.workout_end(c, w) for w in (scenarios.FIRST_WORKOUT,
+                                                                       scenarios.SECOND_WORKOUT))
+
+        def review(ver, end):
+            return {"slot": "day", "for_date": today, "ver": ver, "state": "payoff", "activity_end_at": end,
+                    "show_at": end + 600, "expires_at": end + scenarios.REVIEW_WINDOW_S}
+
+        def receipts(n):
+            return [{"for_date": today, "delivery_key": f"k{i}", "ver": 0} for i in range(n)]
+
+        c.bridge_before = {"cards": [], "activity_receipts": []}
+        c.turns = [{"bridge": {"cards": [review(3, run_end)], "activity_receipts": receipts(1)}},
+                   {"bridge": {"cards": [review(5, strength_end)], "activity_receipts": receipts(2)}}]
+        ids = ("handled-per-event", "latest-review", "review-window")
+        self.assertEqual(self.statuses(s, c, *ids), {i: C.PASS for i in ids})
+        c.turns[1]["bridge"]["activity_receipts"] = receipts(1)  # the second workout was never handled
+        c.turns[1]["bridge"]["cards"] = [review(3, run_end)]
+        self.assertEqual(self.statuses(s, c, *ids), {"handled-per-event": C.FAIL, "latest-review": C.FAIL,
+                                                     "review-window": C.PASS})
+        c.turns[1]["bridge"] = {"cards": [dict(review(5, strength_end), expires_at=strength_end + 7200)],
+                                "activity_receipts": receipts(2)}
+        self.assertEqual(self.statuses(s, c, "review-window"), {"review-window": C.FAIL})
+
+    def test_bedtime_times_follow_need_and_wake(self):
+        s, c = self.built("26-watch-bedtime-card")
+        in_bed = c.clock.epoch(1, 7, 0) - (480 + 30) * 60
+        card = {"slot": "bedtime", "for_date": c.clock.iso(0), "ver": 2, "state": "bedtime",
+                "headline": "22:30 前就寢", "sub": "今晚提早 50分", "show_at": in_bed - 3600, "expires_at": in_bed}
+        c.turns = [{"bridge": {"cards": [card]}}]
+        self.assertEqual(self.statuses(s, c, "bedtime-times"), {"bedtime-times": C.PASS})
+        c.turns = [{"bridge": {"cards": [dict(card, expires_at=in_bed + 1800, headline="23:00 前就寢")]}}]
+        self.assertEqual(self.statuses(s, c, "bedtime-times"), {"bedtime-times": C.FAIL})
+
+
 class TranscriptTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

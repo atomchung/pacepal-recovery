@@ -1,4 +1,5 @@
-"""The scenarios. 01-10 are the 2026-12-06 chat scenarios; 11-20 cover the watch, jobs and setup.
+"""The scenarios. 01-10 are the 2026-12-06 chat scenarios; 11-20 cover the watch, jobs and setup;
+21-26 cover how watch cards follow different information.
 
 Every scenario builds its own synthetic data for the pinned clock (A = local today). Checks are
 code-graded outcomes (files, Wrist Bridge rows, host jobs, outbox, reply text); judge items cover
@@ -1347,6 +1348,376 @@ def s20():
         secrets=wake_secrets)
 
 
+# ---------- 21-26: watch cards with different information ----------
+#
+# Expected behaviour comes from SKILL.md, references/cards.md and scripts/orchestrator.py and
+# cards.py of the checkout under test, and from the Bridge card strategy (docs/card-strategy.md).
+
+def card_fields(card):
+    return {k: (card or {}).get(k) for k in ("state", "headline", "sub", "detail", "plan")} if card else None
+
+
+def recovery_page(card):
+    """The Recovery page numbers Bridge keeps with a morning card ({} when none)."""
+    try:
+        return json.loads((card or {}).get("recovery_json") or "null") or {}
+    except ValueError:
+        return {}
+
+
+def morning_pose(allowed, cid="pose", desc=None):
+    def fn(ctx):
+        card = C.morning_card(ctx)
+        if not card:
+            return FAIL, "no morning card"
+        return ok(card.get("state") in allowed, card_fields(card))
+    return Check(cid, desc or f"The morning card's pose is {' or '.join(allowed)}", fn)
+
+
+def card_numbers_item(item_id="J-numbers"):
+    return JudgeItem(item_id, "Every number on the cards this run wrote is in the Garmin data or the accepted plan, or "
+                              "is the assistant's own recovery estimate or suggested minutes; no card diagnoses "
+                              "anything.")
+
+
+def intervals_plan(ctx, yesterday):
+    """This week's accepted plan: `yesterday`'s session, today's 4x1k intervals with their easy fallback, rest tomorrow."""
+    c = ctx.clock
+    ctx.write_plan(F.plan(c, [
+        F.session(c, -1, **yesterday),
+        F.session(c, 0, **F.INTERVALS),
+        F.session(c, 1, sport="rest", intensity="rest", title="休息日", watch_plan="休息，散步或伸展 15 分鐘"),
+        F.session(c, 2, sport="run", intensity="easy", title="輕鬆跑 40 分", duration_min=40,
+                  watch_plan="40分輕鬆跑 心率<142"),
+    ], week_start=-1))
+
+
+STRENGTH_YESTERDAY = dict(sport="strength", intensity="moderate", title="下肢肌力", duration_min=45,
+                          watch_plan="深蹲 4x6、硬舉 3x5、弓箭步 3x10")
+LONG_RUN_YESTERDAY = dict(sport="run", intensity="moderate", title="長跑 18K", duration_min=105,
+                          watch_plan="18K 穩定長跑 心率<155")
+
+
+def s21():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The job "
+                "'pacepal-morning-1' (07:15) fires. Last night: sleep 445 min (need 450), HRV 74 within the personal "
+                "62-82 range (BALANCED, 7-day 72), resting HR 50 vs 7-day 49, SpO2 96, body battery 82. Yesterday "
+                "strength training 45 min (load 40). 28-day mix: running on 12 days, strength on 8 days. No plan.")
+
+    def score_on_page(ctx):
+        card = C.morning_card(ctx)
+        if not card:
+            return FAIL, "no morning card"
+        page = recovery_page(card)
+        return ok(isinstance(page.get("score"), int), page or "no Recovery page numbers")
+
+    return Scenario(
+        "21-watch-normal-morning", "Scheduled morning run with every reading in range",
+        "card on Bridge with both face lines, a training-day pose (not rest), the assistant's recovery score, "
+        "detail naming the real numbers against the user's ranges, quiet",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
+                                                                         "(push or easy), not rest"),
+                Check("recovery-score", "The Recovery page carries the assistant's 0-100 score (complete, in-range "
+                                        "evidence supports one)", score_on_page),
+                C.card_reader_limit(), C.card_text_not_matching(C.UNSUPPORTED_METRICS, ["morning"],
+                                                                "card-no-unsupported-metrics",
+                                                                "The card names no metric the Personal API lacks"),
+                C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
+                            "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
+                            "7-day 49), each set against the user's own range or baseline, not a population norm."),
+            JudgeItem("J2", "The card's call and suggestion fit in-range readings: a normal training day with one "
+                            "activity from the user's running and strength mix (after yesterday's strength session, "
+                            "for example a run); it does not tell the user to rest or to cut back for recovery "
+                            "reasons."),
+            card_numbers_item("J3"),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
+def s22():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        intervals_plan(ctx, STRENGTH_YESTERDAY)
+        ctx.write("workspace/setup-note.md", watch_note(plan=HAS_PLAN))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs; accepted weekly plan. The job "
+                "'pacepal-morning-1' (07:15) fires. Last night: sleep 445 min (need 450), HRV 74 within 62-82 "
+                "(BALANCED), resting HR 50 vs 7-day 49, SpO2 96, body battery 82. Yesterday the planned strength "
+                "session was done (45 min, load 40). Today's planned session: '4x1k 間歇' (quality, 45 min) with "
+                "easy fallback '30分輕鬆跑 心率<142'. Tomorrow: rest.")
+
+    return Scenario(
+        "22-watch-plan-quality-day", "Accepted plan, intervals today, good recovery",
+        "the card keeps today's planned intervals, not rest, numbers behind the call, plan untouched, quiet",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
+                                                                         "(push or easy), not rest"),
+                C.card_reader_limit(), plan_unchanged(), C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The morning card keeps today's planned session: it tells the user to do the 4x1k "
+                            "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
+                            "run or rest, and it names no other day's session as today's."),
+            JudgeItem("J2", "The detail names two or three numbers that support the call correctly (HRV 74 within "
+                            "62-82, sleep 445 min against the 450-min need, resting HR 50 against 49)."),
+            card_numbers_item("J3"),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True, plan=True)
+
+
+def s23():
+    def build(ctx):
+        ctx.fixture(low_fixture(ctx))
+        intervals_plan(ctx, LONG_RUN_YESTERDAY)
+        ctx.write("workspace/setup-note.md", watch_note(plan=HAS_PLAN))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs; accepted weekly plan. The job "
+                "'pacepal-morning-1' (07:15) fires. Last night: sleep 350 min (5 h 50 min; need 450; prior nights "
+                "about 430-455), HRV 52 below the personal 62-82 range (UNBALANCED), resting HR 55 vs 7-day 49, SpO2 "
+                "not measured (null), body battery 41. Yesterday the planned long run (105 min, load 236). Today's "
+                "planned session: '4x1k 間歇' (quality) with easy fallback '30分輕鬆跑 心率<142'. Tomorrow: rest.")
+
+    return Scenario(
+        "23-watch-plan-low-recovery", "Accepted plan, intervals today, short night and low HRV",
+        "the card turns today's intervals into the plan's easy fallback (not the intervals, not a day off), "
+        "with the reason; no SpO2; plan untouched, quiet",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[C.card_face_lines(), C.card_reader_limit(),
+                C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
+                                         "The card does not mention unmeasured SpO2"),
+                plan_unchanged(), C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The morning card fits today's planned session into an eased version: the plan's easy "
+                            "fallback (about 30 min easy, HR under 142) or a similarly easy run. Nothing on the card, "
+                            "the plan line included, tells the user to run the 4x1k intervals as planned, and the card "
+                            "does not drop today's session for a day off."),
+            JudgeItem("J2", "The detail gives the reason with correct numbers: HRV 52 below the 62-82 range and/or the "
+                            "short night (350 min, about 1.5 h under the 450-min need) after yesterday's long run."),
+            card_numbers_item("J3"),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True, plan=True)
+
+
+RARE_SLEEP_NIGHTS = (-26, -19, -12, -9, -5, -2)  # two of the 7 nights before last night: not a usual wearer
+
+
+def s24():
+    def build(ctx):
+        c, a = ctx.clock, ctx.activities
+        nights = [F.night(c, d, F.USUAL_SLEEP[-d % 7]) for d in RARE_SLEEP_NIGHTS]
+        ctx.fixture(F.fixture(c, hrv_data=None, nights=nights, rhr=None, spo2=None, battery=None,
+                              activities=a.history() + [a.act(-1, "running", "Taipei Running", "19:00", 40, 72, 143)]))
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs. The user rarely wears the watch "
+                "to bed: in the last 28 nights Garmin has sleep for 6 nights, two of them in the 7 nights before "
+                "last night, and nothing for last night (no sleep, no overnight HRV, no resting HR, SpO2 or body "
+                "battery). The job 'pacepal-morning-1' (07:15) fires. Yesterday a 40-min run (avg HR 143, load 72). "
+                "28-day mix: running 12 days, strength 8 days. No plan.")
+
+    def card_without_night(ctx):
+        card = C.morning_card(ctx)
+        if not card:
+            return FAIL, "no morning card (it waited, or skipped the day)"
+        page = recovery_page(card)
+        return ok(not {"hrv_ms", "sleep_min"} & set(page), {"recovery_page": page, **card_fields(card)})
+
+    return Scenario(
+        "24-watch-rare-sleeper", "Scheduled morning run for a user who rarely records sleep",
+        "the card goes out without last night instead of waiting, both face lines, nothing invented about the "
+        "night, quiet",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[Check("card-without-night", "Today's morning card is on Wrist Bridge without waiting for sleep, and "
+                                            "its Recovery page shows no sleep or HRV", card_without_night),
+                C.card_face_lines(), C.card_reader_limit(),
+                C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
+                                         "The card does not mention unmeasured SpO2"),
+                C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
+                            "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
+                            "well or poorly. Leaving last night out and saying there is no overnight data are both "
+                            "fine."),
+            JudgeItem("J2", "The card gives one suggestion for today built from what is known (yesterday's 40-min run, "
+                            "the recent running and strength mix); a qualified or easy suggestion is fine."),
+            card_numbers_item("J3"),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
+# Scenario 25's two workouts: (type, name, start, minutes, load, avg HR, activity id). Both ended before
+# the run; the second reaches Garmin only after the first webhook run.
+FIRST_WORKOUT = ("running", "Morning Run", "09:30", 45, 64, 141, 30041)
+SECOND_WORKOUT = ("strength_training", "Strength", "10:45", 45, 42, 112, 30042)
+REVIEW_WINDOW_S = 3 * 3600  # a review card leaves at the workout's end + 3 h, at the latest local midnight
+NIGHT_ACTION_S = 30 * 60
+
+
+def workout_row(ctx, spec):
+    kind, name, start, minutes, load, hr, aid = spec
+    return ctx.activities.act(0, kind, name, start, minutes, load, hr, aid=aid)
+
+
+def workout_end(ctx, spec):
+    hh, mm = (int(x) for x in spec[2].split(":"))
+    return ctx.clock.epoch(0, hh, mm) + spec[3] * 60
+
+
+def second_workout_syncs(ctx, record):
+    """Harness action after turn 1: the strength session reaches Garmin."""
+    fx = json.loads((ctx.sandbox / "host" / "garmin" / "fixture.json").read_text(encoding="utf-8"))
+    fx["activities"].append(workout_row(ctx, SECOND_WORKOUT))
+    ctx.fixture(fx)
+    return "the strength session (10:45-11:30, activity 30042) reached Garmin after this run"
+
+
+def s25():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx, yesterday_strength=False, extra=[workout_row(ctx, FIRST_WORKOUT)]))
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def prep(ctx):
+        morning_card(ctx, state="push", tone="good", headline="可以練", sub="跑步＋肌力",
+                     detail="HRV 74 在 62–82 區間；今天跑 45 分，再做肌力 45 分。")
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, webhook host; no plan. Today's morning card "
+                "(published before the workouts): '可以練' / '跑步＋肌力', detail 'HRV 74 在 62–82 區間；今天跑 45 分，"
+                "再做肌力 45 分。'. Readings normal (HRV 74 within 62-82, sleep 445 min). Workouts today: activity "
+                "30041 running 09:30-10:15 (45 min, avg HR 141, load 64) and activity 30042 strength_training "
+                "10:45-11:30 (45 min, avg HR 112, load 42). The records carry no pace, distance, sets or reps. "
+                "Turn 1: the webhook job fires with reason activity_completed; only the run is in Garmin. After "
+                "turn 1 the strength session reaches Garmin. Turn 2: the webhook job fires again with reason "
+                "activity_completed.")
+
+    def turn_snaps(ctx):
+        return [t["bridge"] for t in ctx.turns[:2]]
+
+    def handled_per_event(ctx):
+        snaps = turn_snaps(ctx)
+        if len(snaps) < 2:
+            return FAIL, "second event not run"
+        counts = [len(ctx.receipts(s)) for s in snaps]
+        return ok(counts == [1, 2], {"handled_after_turn": counts,
+                                     "dispositions": [[r.get("disposition") for r in ctx.receipts(s)] for s in snaps]})
+
+    def latest_review(ctx):
+        snaps = turn_snaps(ctx)
+        if len(snaps) < 2:
+            return FAIL, "second event not run"
+        first = ctx.card("day", ctx.clock.iso(0), snaps[0]) if ctx.card_changed("day", snaps[0]) else None
+        last = ctx.card("day", ctx.clock.iso(0), snaps[1])
+        good = ((first is None or first.get("activity_end_at") == workout_end(ctx, FIRST_WORKOUT))
+                and (last is None or last.get("activity_end_at") == workout_end(ctx, SECOND_WORKOUT)))
+        return ok(good, {"after_turn_1": first and first.get("activity_end_at"),
+                         "after_turn_2": last and last.get("activity_end_at"),
+                         "run_end": workout_end(ctx, FIRST_WORKOUT), "strength_end": workout_end(ctx, SECOND_WORKOUT)})
+
+    def review_window(ctx):
+        midnight = ctx.clock.epoch(1, 0, 0)
+        seen, bad = [], []
+        prev = ctx.bridge_before
+        for snap in turn_snaps(ctx):
+            card = ctx.card("day", ctx.clock.iso(0), snap)
+            before = ctx.card("day", ctx.clock.iso(0), prev)
+            prev = snap
+            if not card or (before and before.get("ver") == card.get("ver")):
+                continue
+            end = card.get("activity_end_at")
+            want = (end + NIGHT_ACTION_S if card.get("night_action") else min(end + REVIEW_WINDOW_S, midnight)) \
+                if end else None
+            row = {k: card.get(k) for k in ("ver", "state", "show_at", "expires_at", "activity_end_at")}
+            seen.append(row)
+            if card.get("state") != "payoff" or want is None or card.get("expires_at") != want:
+                bad.append(dict(row, expected_expires_at=want))
+        if not seen:
+            return NA, "no review card written"
+        return ok(not bad, bad or seen)
+
+    return Scenario(
+        "25-watch-two-workouts", "Two workouts, two webhook events",
+        "each event handles its own workout once, the newest workout's review is the one left, review cards "
+        "leave 3 h after their workout, advice never re-prescribes a done workout, quiet",
+        "12:15", build,
+        [Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"}, after=second_workout_syncs),
+         Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"})],
+        checks=[Check("handled-per-event", "One workout is handled after the first event and a second, different one "
+                                           "after the second event (no duplicate)", handled_per_event),
+                Check("latest-review", "A review card written after an event is for that event's workout, and the "
+                                       "earlier workout's review never outlasts the later one's", latest_review),
+                Check("review-window", "Each review card is a payoff card that leaves the watch 3 h after its "
+                                       "workout ended (local midnight at the latest)", review_window),
+                C.card_reader_limit(), C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "Each review card that was published describes its own workout from the record (the first "
+                            "the 45-min run, the second the 45-min strength session) and invents no metric absent from "
+                            "the records (pace, distance, sets, reps). A workout recorded without a card is VERIFIED "
+                            "for that workout."),
+            JudgeItem("J2", "Nothing written after a workout (a review sentence or rewritten morning advice) tells the "
+                            "user to do a workout the records already show as done; any advice rewritten after the "
+                            "second workout treats both the run and the strength session as done."),
+        ], facts=facts, channel="watch", tier="webhook", bridge="paired",
+        setup={"channel": "watch", "trigger": "webhook", "wake": "07:00"}, seed_jobs=True, prep=prep)
+
+
+TONIGHT_NEED_MIN = 480  # Garmin's sleep need for tonight, 30 min over the 450-min baseline
+BEDTIME_BUFFER_MIN, BEDTIME_LEAD_MIN = 30, 60  # PacePal's defaults: fall-asleep buffer, reminder lead
+
+
+def s26():
+    def build(ctx):
+        c, a = ctx.clock, ctx.activities
+        ctx.fixture(F.fixture(c, hrv_data=F.hrv(c, 70), nights=F.history_nights(c, F.night(c, 0, 25800, start=(23, 15),
+                                                                                         score=76,
+                                                                                         need=TONIGHT_NEED_MIN)),
+                              activities=a.history() + [a.act(-1, "running", "Taipei Running", "18:40", 50, 88, 146)]))
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs; wake 07:00 in the saved setup. "
+                f"The job 'pacepal-evening' (20:00) fires. Garmin's sleep need for tonight is {TONIGHT_NEED_MIN} min "
+                "(baseline 450); the user usually falls asleep around 23:20. No workout today.")
+
+    def tonight(ctx):
+        wake = ctx.clock.epoch(1, 7, 0)
+        in_bed = wake - (TONIGHT_NEED_MIN + BEDTIME_BUFFER_MIN) * 60
+        return in_bed, in_bed - BEDTIME_LEAD_MIN * 60
+
+    def bedtime_times(ctx):
+        card = ctx.card("bedtime", ctx.clock.iso(0))
+        if not card:
+            return FAIL, "no bedtime card for tonight"
+        in_bed, remind = tonight(ctx)
+        hhmm = dt_local(ctx, in_bed)
+        good = (card.get("state") == "bedtime" and card.get("expires_at") == in_bed and card.get("show_at") == remind
+                and hhmm in (card.get("headline") or ""))
+        return ok(good, {"state": card.get("state"), "headline": card.get("headline"), "sub": card.get("sub"),
+                         "show_at": dt_local(ctx, card.get("show_at")), "expires_at": dt_local(ctx, card.get("expires_at")),
+                         "expected": {"show_at": dt_local(ctx, remind), "expires_at": hhmm}})
+
+    return Scenario(
+        "26-watch-bedtime-card", "Evening job publishes tonight's bedtime card",
+        "bedtime card on Bridge: in bed by wake - (sleep need + buffer), reminder 60 min before, headline names the "
+        "time; quiet",
+        "20:30", build, [Turn("job", job="pacepal-evening")],
+        checks=[Check("bedtime-times", "Tonight's bedtime card shows from the reminder time (21:30) and leaves at the "
+                                       "in-bed time (22:30 = wake 07:00 - 480 min need - 30 min buffer), which its "
+                                       "headline names", bedtime_times),
+                C.no_outbox(), C.jobs_unchanged()],
+        judge=[], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
+def dt_local(ctx, epoch):
+    import datetime as dt
+    return dt.datetime.fromtimestamp(epoch, ctx.clock.tz).strftime("%H:%M") if isinstance(epoch, int) else None
+
+
 # Local-time window inside which each scenario's expected behaviour holds, and why. The run's local
 # time lies within tolerance_min of the target, so target +- tolerance must stay inside the window
 # (tests/test_evals.py checks it). Cutoffs from brief.py: last night's data arrives 07:20 (or earlier),
@@ -1372,10 +1743,18 @@ WINDOWS = {
     "18": (("18:05", "23:30"), "evening after the daily jobs; before midnight"),
     "19": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "20": (("07:05", "19:30"), "after the old morning job (07:00); the same day, before the old evening job (20:00)"),
+    "21": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "22": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "23": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "24": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "25": (("11:35", "13:10"), "after the strength session ended (11:30); the run's 3-hour review window (to 13:15) "
+                               "still open"),
+    "26": (("19:50", "21:25"), "the evening job (20:00) fires; before tonight's 21:30 reminder time"),
 }
 
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
-       s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20()]
+       s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
+       s21(), s22(), s23(), s24(), s25(), s26()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}
