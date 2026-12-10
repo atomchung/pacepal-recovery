@@ -322,6 +322,16 @@ def matching_answers(entry, questions):
             if q["id"] in answers and hashes.get(q["id"]) == question_digest(q)}
 
 
+def open_questions(questions, by_date, for_date, *, include_answered=False):
+    """The questions to ask for `for_date`, each with the date it describes: a morning question
+    describes the next morning."""
+    anchor = dt.date.fromisoformat(for_date)
+    answered = {} if include_answered else matching_answers(by_date.get(for_date, {}), questions)
+    return [{"id": q["id"], "prompt": q["prompt"], "options": q["options"],
+             "observation_date": (anchor + dt.timedelta(days=1)).isoformat() if q["period"] == "morning" else for_date}
+            for q in questions if q["id"] not in answered]
+
+
 def parse_answer_pairs(pairs):
     out = {}
     for pair in pairs or []:

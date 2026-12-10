@@ -262,7 +262,7 @@ class ActivityDeliveryTest(support.CliCase):
                               ({"detail": "Walk.", "plan": " "}, "plan"),
                               ({"detail": "Walk.", "plan": "a" * 73}, "plan"),
                               ({"detail": "Walk.", "plan": "Walk\nRun"}, "plan"),
-                              ({"decision": "hold"}, "decision")):
+                              ({"decision": "delivered"}, "decision")):
             with self.subTest(answer=answer):
                 code, out = self.submit(task, answer, now=at("19:41"))
                 self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
@@ -327,7 +327,7 @@ class ActivityDeliveryTest(support.CliCase):
     def test_withdraw_clears_todays_workout_card(self):
         code, out = self.call("activity", "--withdraw", "--tz", TZ, "--now", at("21:00"))
         self.assertEqual((code, out["actions_taken"]), (0, [{"step": "activity", "result": "withdrawn", "for_date": DAY}]))
-        self.assertEqual(self.bridge.clear_calls, [("day", DAY, False)])
+        self.assertEqual(self.bridge.clear_calls, [("day", DAY)])
 
     def next_session_task(self):
         """A review of the 08:00 strength session with the 19:00 run in the plan."""

@@ -1,7 +1,9 @@
 # Chat replies
 
 Read this for a `morning_chat`, `activity_chat` or `bedtime_chat` task, a bedtime question, or
-journal answers. Write chat messages in the shape from SKILL.md's "Replying in chat".
+journal answers. Write chat messages in the shape from SKILL.md's "Replying in chat". A
+`morning_chat` task that carries `journal_ask` also asks those questions after the reading, as
+[journal.md](journal.md) describes.
 
 **Submitting a chat task.** Write the message from the task's `evidence` and send it in the user's
 private chat. Then submit:

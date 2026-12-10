@@ -785,30 +785,20 @@ class MorningWaitTest(support.CliCase):
             code, out = self.submit(task, ANSWER, now="2026-01-10T07:20", garmin=garmin, bridge=other)
         self.assertEqual((code, out["status"]), (NOTHING, "superseded"))
 
-    def test_hold_during_the_wait_ends_it(self):
-        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="08:30")
-        self.prepare(bridge, garmin, "07:20")
-        now = self.at(bridge, garmin, "08:00")
-        code, out = self.call("morning", "--hold", "--tz", TZ, "--now", now, garmin=garmin, bridge=bridge)
-        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "held"))
-        self.assertEqual(bridge.clear_calls, [("morning", "2026-01-10", True)])
+    def test_a_skip_answer_closes_the_day_without_a_card(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="00:00")
+        task = self.task(self.prepare(bridge, garmin, "07:20")[1])
+        code, out = self.submit(task, {"decision": "skip"}, now="2026-01-10T07:20", garmin=garmin, bridge=bridge)
+        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "skipped"))
+        self.assertEqual(bridge.clear_calls, [])
+        self.assertEqual(bridge.morning_checkins()[-1]["result"], "quiet")
+        self.assertEqual([s for s, _ in bridge.put_calls if s == "morning"], [])
         code, out = self.prepare(bridge, garmin, "09:00")
-        self.assertEqual((code, out["status"], bridge.put_calls), (NOTHING, "already_done", []))
-
-    def test_hold_and_skip_answers_close_the_day_without_a_card(self):
-        for decision, cleared in (("hold", [("morning", "2026-01-10", True)]), ("skip", [])):
-            with self.subTest(decision=decision):
-                bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="00:00")
-                task = self.task(self.prepare(bridge, garmin, "07:20")[1])
-                code, out = self.submit(task, {"decision": decision}, now="2026-01-10T07:20", garmin=garmin,
-                                        bridge=bridge)
-                self.assertEqual((code, out["actions_taken"][0]["result"]),
-                                 (0, "held" if decision == "hold" else "skipped"))
-                self.assertEqual(bridge.clear_calls, cleared)
-                self.assertEqual(bridge.morning_checkins()[-1]["result"], "quiet")
-                self.assertEqual([s for s, _ in bridge.put_calls if s == "morning"], [])
-                code, out = self.prepare(bridge, garmin, "09:00")
-                self.assertEqual((code, out["status"]), (NOTHING, "already_done"))
+        self.assertEqual((code, out["status"]), (NOTHING, "already_done"))
+        # A hold is no longer an answer.
+        code, out = self.submit(self.task(self.prepare(WaitBridge(), garmin, "07:20")[1]), {"decision": "hold"},
+                                now="2026-01-10T07:20", bridge=WaitBridge())
+        self.assertEqual(code, CONFIG)
         # A decision takes no card fields.
         bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="00:00")
         task = self.task(self.prepare(bridge, garmin, "07:20")[1])

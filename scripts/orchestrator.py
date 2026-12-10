@@ -121,6 +121,19 @@ def journal_evidence(ctx, facts):
     return facts
 
 
+def journal_ask(ctx, facts):
+    """Yesterday's open daily questions when last night left the user's range, for the chat to ask.
+
+    They are asked once for a run of such nights: not again the day after they were asked."""
+    deviation = facts.get("overnight_deviation")
+    if deviation is None or deviation["count"] < ev.DEVIATION_SIGNAL:
+        return None
+    yesterday = (ctx.now.date() - dt.timedelta(days=1)).isoformat()
+    if state.chat_delivered(ctx.today, "journal") or state.chat_delivered(yesterday, "journal"):
+        return None
+    return ev.optional_open_questions(ctx.now.date())
+
+
 # ---------- publishing ----------
 
 def _ours(live, payload):
@@ -193,8 +206,6 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
     """Morning card evidence for the agent, after the wait for last night's sleep."""
     status = watch_status(ctx)
     today = ctx.today
-    if status.get("hold_date") == today:
-        return Step.stopped("morning", done("held", f"today ({today}) is a hold day; the morning card stays cleared"))
     current = slot_card(status, "morning", today)
     if current and not force:
         return Step.stopped("morning", done("already_published", "today's morning card is on Wrist Bridge"),
@@ -221,7 +232,17 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
     journal_evidence(ctx, facts)
     task = ctx.task("morning_card", today, facts, expected_slot_ver=slot_revision(status, "morning"),
                     card_lang=card_lang(ctx.options.lang, status), replace=force)
-    return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
+    step = Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
+    ask = journal_ask(ctx, facts)
+    if ask is not None:
+        # A watch setup reaches the user only through a chat task: the daily questions go there.
+        question = ctx.task("journal_chat", today, {
+            "date": today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
+            "yesterday_activities": facts["yesterday_activities"],
+            "personal_training_load": facts["personal_training_load"]})
+        step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
+        step.tasks.append(question)
+    return step
 
 
 def morning_chat(ctx, *, force=False):
@@ -246,6 +267,9 @@ def morning_chat(ctx, *, force=False):
     if not any(v is not None for v in arrived) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
+    ask = journal_ask(ctx, facts)
+    if ask is not None:
+        facts["journal_ask"] = ask
     task = ctx.task("morning_chat", today, facts)
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -254,8 +278,6 @@ def refresh(ctx):
     """Evidence for a quiet rewrite of today's morning card for the rest of the day."""
     status = watch_status(ctx)
     today = ctx.today
-    if status.get("hold_date") == today:
-        return Step.stopped("morning_refresh", done("held", f"today ({today}) is a hold day"))
     current = slot_card(status, "morning", today)
     if current is None:
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
@@ -269,23 +291,6 @@ def refresh(ctx):
     task = ctx.task("morning_refresh", today, facts, expected_slot_ver=slot_revision(status, "morning"),
                     card_lang=card_lang(ctx.options.lang, status), current=current)
     return Step([action("morning_refresh", "awaiting_agent", task_id=task["task_id"])], [task])
-
-
-def hold(ctx):
-    """Clear today's training advice for a safety hold.
-
-    A chat-only setup without a watch token has no advice on a watch: the result is `no_watch` and
-    nothing changes. A watch setup without its token is an error, because its card would stay."""
-    try:
-        bridge = ctx.bridge
-    except errors.BriefError as exc:
-        selection = services.saved_setup()
-        if exc.report == "token_missing" and selection is not None and selection["channel"] == "chat":
-            return Step([action("morning", "no_watch", for_date=ctx.today,
-                                reason="chat-only setup: no watch card exists, so nothing was changed")])
-        raise
-    receipt = bridge.clear_card("morning", ctx.today, hold=True)
-    return Step([action("morning", "held", for_date=receipt["for_date"])])
 
 
 def withdraw(ctx, slot):

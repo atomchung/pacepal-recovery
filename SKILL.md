@@ -44,8 +44,7 @@ stays in the host's run log.
 | How recovery looks today | `morning --preview` |
 | Today's workouts reviewed in chat | `activity --channel chat` |
 | Tonight's bedtime | `bedtime --preview` |
-| Today's watch advice revised after the chat changed the plan (fatigue, schedule) | `morning --refresh` |
-| A reported symptom | `morning --hold` (see Safety) |
+| Today's watch advice revised after the chat changed the plan (a symptom, fatigue, schedule) | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | What is enabled, or whether the watch is syncing | `services status --jobs FILE`, `watch-status [--receipts]` |
 
@@ -75,7 +74,8 @@ only when they help. A reported symptom replaces this shape with the one under S
 
 When the user reports pain, illness, chest pain or tightness, or dizziness:
 
-- Run `morning --hold`. It clears today's training advice from the watch.
+- With a watch paired, run `morning --refresh`: today's advice becomes a day without training, such
+  as「今天不練，輕鬆走走可以」.
 - Reply in chat:
   1. The first line stops training, including any planned session.
   2. The second line advises medical care and names the warning signs that need urgent care.
@@ -83,7 +83,7 @@ When the user reports pain, illness, chest pain or tightness, or dizziness:
      out.
 
 A wearable reading cannot clear a symptom, so reassurance from one could delay care. Keep the
-symptom's details out of watch text. While the hold lasts, workouts are recorded without cards.
+symptom's details out of watch text.
 
 ## Judging the evidence
 
@@ -91,6 +91,10 @@ symptom's details out of watch text. While the hold lasts, workouts are recorded
   for example "HRV 58, below your 65–85 range". Call a value normal only when its range is in the
   evidence and no symptom is reported. A low reading is an observation, not a diagnosis. Label
   your recovery score as your estimate when you explain it.
+- **Two readings outside the user's range mean an easy day.** `overnight_deviation` lists last
+  night's readings outside the user's range. With two or more, advise no intensity, whatever the
+  plan says, until they are back. One alone, often a short night, is your call. What the user says
+  can only make the advice easier: 「我覺得很好」 does not bring back intensity.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when the user asks.
@@ -114,8 +118,8 @@ symptom's details out of watch text. While the hold lasts, workouts are recorded
 Keep a short `context.md` in the user's persistent workspace, separate from the setup note. Read it
 before a recommendation.
 
-**What goes in.** Only facts the user stated that affect recovery or scheduling (an injury, travel,
-a race), each with:
+**What goes in.** Only facts the user stated that affect recovery or scheduling (an illness, an
+injury, travel, a race), each with:
 
 - the user's words;
 - the date they said it;
@@ -127,8 +131,9 @@ user "overtrained".
 **Keeping it current.**
 
 - A correction replaces the old fact. Remove a fact when the user asks.
-- Leave out a fact past its stated end date. An undated fact has no expiry, and a symptom does not
-  resolve because time passed.
+- Leave out a fact past its stated end date. An undated fact has no expiry, except an illness: it
+  counts on the day the user said it and the next morning, then the readings decide without asking
+  the user.
 
 If the file cannot be read, say the context is unknown, and do not claim memory across
 conversations.

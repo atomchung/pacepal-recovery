@@ -163,14 +163,8 @@ class DayRefreshTest(support.CliCase):
                 self.assertIn("no morning card", out["error"]["message"])
                 self.assertEqual(bridge.put_calls, [])
 
-    def test_refresh_on_a_hold_day_reports_held(self):
-        bridge = support.FakeBridge(cards={"morning": morning_card()})
-        with patch.object(bridge, "status", return_value=dict(bridge.status(), hold_date=DAY)):
-            code, out = self.refresh("12:00", bridge=bridge)
-        self.assertEqual((code, out["status"]), (NOTHING, "held"))
-
     def test_refresh_rejects_conflicting_flags(self):
-        for extra in (("--channel", "watch"), ("--force",), ("--preview",), ("--hold",), ("--withdraw",)):
+        for extra in (("--channel", "watch"), ("--force",), ("--preview",), ("--withdraw",)):
             with self.subTest(extra=extra):
                 code, out = self.refresh("12:00", *extra, bridge=support.FakeBridge(cards={"morning": morning_card()}))
                 self.assertEqual((code, out["error"]["kind"]), (CONFIG, "config"))

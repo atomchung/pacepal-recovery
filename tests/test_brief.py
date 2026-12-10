@@ -110,7 +110,7 @@ class MorningEvidenceTest(Case):
     def test_preview_rejects_delivery_flags_before_contacting_services(self):
         def no_garmin():
             raise AssertionError("Garmin must not be read")
-        for flags in [("--channel", "watch"), ("--hold",), ("--force",)]:
+        for flags in [("--channel", "watch"), ("--withdraw",), ("--force",)]:
             with self.subTest(flags=flags):
                 code, out = self.call("morning", "--preview", "--tz", TZ, *flags, garmin=no_garmin)
                 self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
@@ -416,39 +416,19 @@ class MorningCardTest(Case):
         self.assertTrue(task["submit"]["command"].endswith(task["task_id"]))
         self.assertEqual((self.bridge.put_calls, self.bridge.checkin_calls), ([], []))
 
-    def test_hold_clears_existing_advice_without_garmin(self):
-        bridge = FakeBridge(cards={"morning": {"state": "push", "for_date": DAY}})
-        result = self.ok("morning", "--hold", "--tz", TZ, "--now", f"{DAY}T08:00", bridge=bridge,
-                         garmin=lambda: self.fail("unexpected Garmin call"))
-        self.assertEqual(result["actions_taken"], [{"step": "morning", "result": "held", "for_date": DAY}])
-        self.assertIsNone(bridge.cards["morning"])
-        self.assertEqual((bridge.put_calls, bridge.clear_calls), ([], [("morning", DAY, True)]))
-        self.assertEqual(bridge.checkins["morning"]["result"], "quiet")
-
-    def test_hold_without_a_watch_token_changes_nothing_on_a_chat_setup(self):
-        hold = ("morning", "--hold", "--tz", TZ, "--now", f"{DAY}T08:00")
-        self.ok("setup", "--channel", "watch", "--trigger", "none", "--tz", TZ, "--wake", "07:00")
-        code, out = self.call(*hold, factories=False)
-        self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
-        self.ok("setup", "--channel", "chat", "--trigger", "none", "--tz", TZ, "--wake", "07:00")
-        result = self.ok(*hold, factories=False)
-        self.assertEqual(result["actions_taken"],
-                         [{"step": "morning", "result": "no_watch", "for_date": DAY,
-                           "reason": "chat-only setup: no watch card exists, so nothing was changed"}])
-
-    def test_hold_and_withdraw_require_a_confirmed_dated_receipt(self):
-        for command, flag, slot in (("morning", "--hold", "morning"), ("activity", "--withdraw", "day")):
+    def test_withdraw_requires_a_confirmed_dated_receipt(self):
+        for command, slot in (("morning", "morning"), ("activity", "day")):
             correct = {"cleared": True, "slot": slot, "for_date": DAY, "result": "quiet"}
             for receipt in ({}, dict(correct, slot="bedtime"), dict(correct, cleared=False),
                             dict(correct, for_date="2026-01-09"), dict(correct, result="card"), correct):
-                with self.subTest(flag=flag, receipt=receipt):
+                with self.subTest(command=command, receipt=receipt):
                     client = bridge_client.BridgeClient(
                         "https://bridge.test", "synthetic",
                         opener=lambda req, timeout, receipt=receipt: Response(json.dumps(receipt).encode()))
-                    code, out = self.call(command, flag, "--tz", TZ, "--now", f"{DAY}T10:00", bridge=lambda c=client: c)
+                    code, out = self.call(command, "--withdraw", "--tz", TZ, "--now", f"{DAY}T10:00",
+                                          bridge=lambda c=client: c)
                     if receipt is correct:
-                        self.assertEqual((code, out["actions_taken"][0]["result"]),
-                                         (0, "held" if flag == "--hold" else "withdrawn"))
+                        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "withdrawn"))
                     else:
                         self.assertEqual((code, self.error_kind(out)), (TRANSIENT, errors.TRANSIENT))
 
