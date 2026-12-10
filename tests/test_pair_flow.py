@@ -35,7 +35,7 @@ class PairingEndpoints:
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
-            self.issued.append((json.loads(req.data or b"{}"), req.get_header("X-pacepal-maintainer")))
+            self.issued.append(json.loads(req.data or b"{}"))
             return self._json({"code": "WXYZ6789", "token": TOKEN, "expires_in": 900})
         if path == "/v1/agent/pair" and req.get_method() == "DELETE":
             self.unpaired.append(req.get_header("Authorization"))
@@ -148,12 +148,10 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((step["command"], step["run"], step["guide"]), (command, run, protocol.SETUP_GUIDE))
         return step["say"]
 
-    def test_issue_tells_bridge_the_source_and_the_maintainer_mark(self):
+    def test_issue_tells_bridge_where_setup_started(self):
         self.pair("--source", "site")
-        self.assertEqual(self.endpoints.issued, [({"source": "site"}, None)])
-        with mock.patch.dict(os.environ, {"PACEPAL_MAINTAINER_KEY": "k" * 32}):
-            self.pair("--new")
-        self.assertEqual(self.endpoints.issued[1], ({}, "k" * 32))
+        self.pair("--new")
+        self.assertEqual(self.endpoints.issued, [{"source": "site"}, {}])
 
     def test_issue_saves_token_as_pending_and_shows_code(self):
         code, out = self.cli()
