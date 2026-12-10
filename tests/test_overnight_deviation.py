@@ -113,6 +113,13 @@ class WatchQuestionsTest(support.CliCase):
         state.record_chat(YESTERDAY, "journal")
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
+        # Today joins the run, so a third such night is not asked either.
+        self.assertTrue(state.chat_delivered(DAY, "journal"))
+
+    def test_an_ordinary_night_ends_the_run(self):
+        state.record_chat(YESTERDAY, "journal")
+        self.morning(FakeGarmin(rhr=FEVERISH_RHR))
+        self.assertFalse(state.chat_delivered(DAY, "journal"))
 
     def test_answered_questions_are_not_asked_again(self):
         self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", YESTERDAY,

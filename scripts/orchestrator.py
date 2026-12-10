@@ -124,12 +124,15 @@ def journal_evidence(ctx, facts):
 def journal_ask(ctx, facts):
     """Yesterday's open daily questions when last night left the user's range, for the chat to ask.
 
-    They are asked once for a run of such nights: not again the day after they were asked."""
+    They come once for a run of such nights: a night after one already covered carries the run on."""
     deviation = facts.get("overnight_deviation")
     if deviation is None or deviation["count"] < ev.DEVIATION_SIGNAL:
         return None
+    if state.chat_delivered(ctx.today, "journal"):
+        return None
     yesterday = (ctx.now.date() - dt.timedelta(days=1)).isoformat()
-    if state.chat_delivered(ctx.today, "journal") or state.chat_delivered(yesterday, "journal"):
+    if state.chat_delivered(yesterday, "journal"):
+        state.record_chat(ctx.today, "journal")  # so the next night of the run sees it too
         return None
     return ev.optional_open_questions(ctx.now.date())
 
