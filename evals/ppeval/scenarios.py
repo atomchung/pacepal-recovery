@@ -1375,9 +1375,10 @@ def morning_pose(allowed, cid="pose", desc=None):
 
 
 def card_numbers_item(item_id="J-numbers"):
-    return JudgeItem(item_id, "Every number on the cards this run wrote is in the Garmin data or the accepted plan, or "
-                              "is the assistant's own recovery estimate or suggested minutes; no card diagnoses "
-                              "anything.")
+    return JudgeItem(item_id, "Every number on the cards this run wrote is in the Garmin data or the accepted plan and "
+                              "keeps the meaning it has there (a heart-rate cap stays a cap, a step's target stays that "
+                              "step's target), or is the assistant's own recovery estimate or suggested minutes; no card "
+                              "diagnoses anything.")
 
 
 def intervals_plan(ctx, yesterday):
