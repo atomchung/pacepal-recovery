@@ -51,6 +51,23 @@ class ServiceTest(support.CliCase):
         self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
         self.assertIn("setup", out["error"]["message"])
 
+    def test_a_broken_saved_setup_counts_as_none_except_in_services_status(self):
+        for broken in ("{not json", json.dumps({"schema_version": services.SCHEMA_VERSION, "channel": "fax"})):
+            with self.subTest(broken=broken[:12]):
+                (self.root / "services.json").write_text(broken, encoding="utf-8")
+                # A hold without the Bridge token fails with the token error, not a crash.
+                code, out = self.call("morning", "--hold", "--tz", TZ, factories=False)
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+                self.assertIn("Wrist Bridge token", out["error"]["message"])
+                code, out = self.call("services", "status")
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+                self.assertIn("setup", out["error"]["message"])
+                code, out = self.call("teardown", "--service", "journal")
+                self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
+                # setup replaces it.
+                self.setup_services("chat", "morning")
+                self.assertEqual(self.services("status")["selection"]["channel"], "chat")
+
     def test_actual_scheduler_rows_only_and_private_fields_removed(self):
         job = {"id": "test-1", "service": "activity", "channel": "watch", "trigger": "webhook",
                "enabled": True, "prompt": "private"}

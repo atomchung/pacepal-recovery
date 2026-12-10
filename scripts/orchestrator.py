@@ -45,6 +45,7 @@ class Options:
     key_file: str = None
     bridge_url: str = None
     token_file: str = None
+    host: str = None  # the assistant kind from --host; submit names it to Bridge as the run did
 
     def to_dict(self):
         return {k: list(v) if isinstance(v, tuple) else v for k, v in dataclasses.asdict(self).items()}
@@ -273,7 +274,7 @@ def hold(ctx):
     try:
         bridge = ctx.bridge
     except errors.BriefError as exc:
-        selection = services.load_preference(services.saved_path())
+        selection = services.saved_setup()
         if exc.report == "token_missing" and selection is not None and selection["channel"] == "chat":
             return Step([action("morning", "no_watch", for_date=ctx.today,
                                 reason="chat-only setup: no watch card exists, so nothing was changed")])
@@ -498,11 +499,12 @@ def after_morning_card(ctx):
 
 
 def after_activity_card(ctx, published):
-    """Follow-up of a submitted workout: the next workout, else a quiet refresh of today's advice."""
+    """Follow-up of a submitted workout: the next workout, else a quiet refresh of today's advice
+    when the morning service runs (the refresh rewrites its card)."""
     if ctx.options.channel != "watch":
         return [activity_chat(ctx)]
     nxt = activity_watch(ctx, catch_up=True)
-    if nxt.tasks or not published:
+    if nxt.tasks or not published or "morning" not in ctx.options.services:
         return [nxt]
     if slot_card(ctx.bridge.status(), "morning", ctx.today) is None:
         return [nxt]
@@ -530,6 +532,9 @@ def run_job(ctx, slot, event=None, host_jobs=None):
                  else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
     elif reason == "activity_completed":
         steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
-    else:
+    elif slot == "evening":
         steps = evening_flow(ctx)
+    else:
+        # A contract reason or slot added without its flow here.
+        raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     return run_result(f"run {slot}", steps, reason=reason)

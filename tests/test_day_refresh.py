@@ -373,6 +373,18 @@ class DayRefreshTest(support.CliCase):
         code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T08:00", garmin=garmin, bridge=bridge)
         self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "published", []))
 
+    def test_no_refresh_follows_a_review_when_the_morning_service_is_off(self):
+        # Like the step_goal wake: a stopped morning service's card is left alone.
+        garmin = LoadGarmin(acts=[run_workout(101, "15:00")])
+        bridge = support.FakeBridge(cards={"morning": morning_card()})
+        code, res = self.run_webhook("--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                                     "--services", "bedtime", "activity",
+                                     event={"reason": "activity_completed"}, bridge=bridge, garmin=garmin)
+        task = self.task(res, "activity_card")
+        code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T16:01", garmin=garmin, bridge=bridge)
+        self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "published", []))
+        self.assertNotIn("morning_refresh", [a["step"] for a in out["actions_taken"]])
+
     def test_the_next_fresh_workout_follows_before_the_refresh(self):
         garmin = LoadGarmin(acts=[run_workout(101, "07:00"), run_workout(102, "08:00")])
         bridge = support.FakeBridge(cards={"morning": morning_card()})

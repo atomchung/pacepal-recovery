@@ -109,12 +109,86 @@ class SchemaTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 jsonschema_lite.validate(bad, "submit_input")
 
+    def test_run_result_tasks_follow_the_task_schema(self):
+        task_id = "morning_card-2026-01-10-0a1b2c"
+        task = {"task_id": task_id, "kind": "morning_card", "for_date": "2026-01-10", "guide": protocol.CARDS_GUIDE,
+                "submit": {"command": protocol.submit_command(task_id), "stdin": "one JSON object"},
+                "input": protocol.input_shape("morning_card"), "evidence": {}}
+        jsonschema_lite.validate(task, "task")
+        result ={"kind": "run_result", "schema_version": 1, "command": "run morning", "status": "needs_agent",
+                  "actions_taken": [], "tasks": [task], "retry_at": None}
+        jsonschema_lite.validate(result, "run_result")
+        without_date = {k: v for k, v in task.items() if k != "for_date"}
+        chat_default = dict(task, input=dict(task["input"], default_decision="delivered"))
+        for bad in (without_date, chat_default):
+            with self.subTest(bad=sorted(set(task) ^ set(bad)) or "default_decision"), self.assertRaises(ValueError):
+                jsonschema_lite.validate(dict(result, tasks=[bad]), "run_result")
+
     def test_every_task_kind_documents_its_input(self):
         for kind, (guide, decisions, default) in protocol.TASK_KINDS.items():
             with self.subTest(kind=kind):
                 shape = protocol.input_shape(kind)
                 self.assertEqual((set(shape["decisions"]), shape["default_decision"]), (set(decisions), default))
                 self.assertTrue((support.ROOT / guide).exists())
+
+
+def schema_keywords(schema, where="$"):
+    """(location, keyword) for every keyword of a schema and its subschemas."""
+    if not isinstance(schema, dict):
+        return
+    for key, value in schema.items():
+        yield where, key
+        if key in ("properties", "$defs"):
+            for name, sub in value.items():
+                yield from schema_keywords(sub, f"{where}.{key}.{name}")
+        elif key in ("allOf", "anyOf", "oneOf"):
+            for index, sub in enumerate(value):
+                yield from schema_keywords(sub, f"{where}.{key}[{index}]")
+        elif key in ("items", "not", "if", "then", "additionalProperties"):
+            yield from schema_keywords(value, f"{where}.{key}")
+
+
+class SchemaKeywordTest(unittest.TestCase):
+    """jsonschema_lite ignores keywords it does not know; a schema may only use the ones it enforces."""
+
+    # One instance per keyword that only that keyword refuses.
+    REFUSED = {
+        "type": ({"type": "string"}, 1),
+        "enum": ({"enum": ["a"]}, "b"),
+        "const": ({"const": 1}, 2),
+        "properties": ({"properties": {"a": {"type": "string"}}}, {"a": 1}),
+        "required": ({"required": ["a"]}, {}),
+        "additionalProperties": ({"additionalProperties": False}, {"a": 1}),
+        "items": ({"items": {"type": "string"}}, [1]),
+        "minItems": ({"minItems": 1}, []),
+        "maxItems": ({"maxItems": 0}, [1]),
+        "minimum": ({"minimum": 1}, 0),
+        "maximum": ({"maximum": 1}, 2),
+        "minLength": ({"minLength": 2}, "a"),
+        "maxLength": ({"maxLength": 1}, "ab"),
+        "pattern": ({"pattern": "^a$"}, "b"),
+        "allOf": ({"allOf": [{"const": 1}]}, 2),
+        "anyOf": ({"anyOf": [{"const": 1}]}, 2),
+        "oneOf": ({"oneOf": [{"type": "integer"}, {"minimum": 0}]}, 1),
+        "not": ({"not": {"const": 1}}, 1),
+        "if": ({"if": {"const": 1}, "then": {"type": "string"}}, 1),
+        "then": ({"if": {"const": 1}, "then": {"type": "string"}}, 1),
+        "$ref": ({"$ref": "#/$defs/one", "$defs": {"one": {"const": 1}}}, 2),
+    }
+
+    def test_every_supported_keyword_is_enforced(self):
+        self.assertEqual(set(self.REFUSED), set(jsonschema_lite.KEYWORDS))
+        for keyword, (schema, instance) in self.REFUSED.items():
+            with self.subTest(keyword=keyword):
+                self.assertTrue(jsonschema_lite.errors(instance, schema))
+
+    def test_schemas_use_only_supported_keywords(self):
+        allowed = jsonschema_lite.KEYWORDS | jsonschema_lite.ANNOTATIONS
+        for path in sorted((support.ROOT / "schemas").glob("*.schema.json")):
+            schema = jsonschema_lite.load(path.name[:-len(".schema.json")])
+            unknown = [f"{where}.{key}" for where, key in schema_keywords(schema) if key not in allowed]
+            self.assertEqual(unknown, [], path.name)
+        self.assertEqual([k for _, k in schema_keywords({"if": {"const": 1}, "else": {}})], ["if", "const", "else"])
 
 
 class ActivityPlanTest(support.CliCase):

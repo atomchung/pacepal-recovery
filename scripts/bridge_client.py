@@ -17,6 +17,7 @@ import errors
 import http_client
 import state
 from garmin_client import CLIENT_VERSION, USER_AGENT
+import limits
 from limits import CHECKIN_REASONS
 
 DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
@@ -102,15 +103,15 @@ def bad_answer(what):
 
 
 def issue_pairing(url, *, opener=urllib.request.urlopen):
-    """POST /v1/agent/pairings: a new 8-character code and the token it will activate. Never repeated."""
+    """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated."""
     issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload={},
                       retry=False, opener=opener)
     code, token = issued.get("code"), issued.get("token")
-    if not (isinstance(code, str) and len(code) == 8 and code.isalnum() and code.isupper()
+    if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and code.isalnum() and code.isupper()
             and isinstance(token, str) and token):
         raise bad_answer("requesting a pairing code")
     expires = issued.get("expires_in")
-    return code, token, expires if type(expires) is int and expires > 0 else 900
+    return code, token, expires if type(expires) is int and expires > 0 else limits.PAIRING_CODE_TTL_SECONDS
 
 
 def pairing_progress(url, token, *, opener=urllib.request.urlopen):

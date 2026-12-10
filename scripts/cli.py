@@ -228,7 +228,8 @@ def options(args):
         buffer=services.DEFAULT_BUFFER_MIN if getattr(args, "buffer", None) is None else args.buffer,
         lead=services.DEFAULT_LEAD_MIN if getattr(args, "lead", None) is None else args.lead,
         plan=getattr(args, "plan", None), lang=getattr(args, "lang", None), key_file=getattr(args, "key_file", None),
-        bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None))
+        bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None),
+        host=getattr(args, "host", None))
 
 
 def single(command, step):
@@ -326,10 +327,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     if command == "teardown":
         return run_teardown(args, bridge_factory=bridge_factory)
     if command == "services":
-        try:
-            return services.run(args, state.state_dir() / "services.json")
-        except (OSError, ValueError) as err:
-            raise errors.BriefError(errors.CONFIG, str(err)) from None
+        return services.run(args)
     if command == "wake":
         return configure_wake(args, bridge_factory)
     if command == "watch-status":
@@ -363,9 +361,19 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
 
 
 def uses_bridge(args):
-    """True for runs that talk to Wrist Bridge; chat-only runs never report a failure to it."""
-    if args.command in ("pair", "watch-status", "wake", "submit", "teardown"):
+    """True for runs that talk to Wrist Bridge; chat-only runs never report a failure to it.
+
+    submit follows the channel stored with its task, teardown the saved setup's channel; teardown
+    without a saved setup may still unpair, so it counts as a watch run. Call it before the command
+    runs: teardown deletes the saved setup."""
+    if args.command in ("pair", "watch-status", "wake"):
         return True
+    if args.command == "submit":
+        task = state.load_task(args.task)
+        return task is not None and (task.get("options") or {}).get("channel") == "watch"
+    if args.command == "teardown":
+        saved = services.saved_setup()
+        return saved is None or saved["channel"] == "watch"
     if args.command in ("run", "morning", "bedtime", "activity"):
         return getattr(args, "channel", None) == "watch" or any(
             getattr(args, flag, False) for flag in ("refresh", "hold", "withdraw"))
@@ -375,14 +383,15 @@ def uses_bridge(args):
 def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin=None, stdout=None):
     """Run one command, print its JSON and return the exit code (errors.EXITS)."""
     out = stdout or sys.stdout
-    args = None
+    report = False
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
+        injected = opener is not None or bridge_factory is not None or garmin_factory is not None
+        report = not injected and uses_bridge(args)
         result = dispatch(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener,
                           stdin=stdin)
     except errors.BriefError as err:
-        injected = opener is not None or bridge_factory is not None or garmin_factory is not None
-        if err.report and args is not None and not injected and uses_bridge(args):
+        if err.report and report:
             report_failure(getattr(args, "bridge_url", None), err.report)
         print(json.dumps(err.payload(), ensure_ascii=False), file=out)
         return err.code

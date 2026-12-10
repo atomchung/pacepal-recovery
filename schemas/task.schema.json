@@ -109,6 +109,13 @@
         "properties": {
           "guide": {
             "const": "references/cards.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "publish"
+              }
+            }
           }
         }
       }

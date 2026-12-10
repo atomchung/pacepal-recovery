@@ -1,4 +1,8 @@
-"""Private service preferences and read-only reconciliation with host scheduler rows."""
+"""Private service preferences and read-only reconciliation with host scheduler rows.
+
+The saved setup (services.json) is read and written only here: saved_setup, save_setup and
+remove_setup.
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -7,6 +11,7 @@ import shlex
 from pathlib import Path
 import sys
 
+import errors
 import state
 
 SCHEMA_VERSION = 1
@@ -82,12 +87,12 @@ def preference(data):
     return result
 
 
-def saved_path():
-    """Where `setup` saves the service selection."""
+def _path():
+    """Where `setup` saves the service selection. Only this module reads or writes the file."""
     return state.state_dir() / "services.json"
 
 
-def load_preference(path):
+def _load(path):
     """Validated saved service preferences, or None when none are saved under this schema version."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -96,6 +101,29 @@ def load_preference(path):
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         return None  # a setup saved before versioning: run setup again
     return {"schema_version": SCHEMA_VERSION, **preference(data)}
+
+
+def saved_setup(*, strict=False):
+    """The saved setup, or None when none is saved under this schema version.
+
+    A file that cannot be read or does not validate counts as no saved setup, because `setup`
+    replaces it. With strict=True (`services status`) it is a config error that says so."""
+    try:
+        return _load(_path())
+    except (OSError, ValueError) as err:
+        if strict:
+            raise errors.BriefError(errors.CONFIG, f"the saved setup cannot be read ({err}); "
+                                    "run `brief.py setup` again") from None
+        return None
+
+
+def save_setup(config):
+    """Save the setup privately; raises OSError when the state directory is not writable."""
+    state.write_private_json(_path(), config)
+
+
+def remove_setup():
+    _path().unlink(missing_ok=True)
 
 
 def cron_morning_checkpoints(wake):
@@ -334,12 +362,15 @@ def next_host_morning_run(jobs, now_ts, until):
     return min(times) if times else None
 
 
-def run(args, path):
+def run(args):
     """Reading never schedules, pairs, posts, or verifies a host run."""
-    selected = load_preference(path)
+    selected = saved_setup(strict=True)
     jobs = None
     if args.jobs:
-        jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
+        try:
+            jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
+        except (OSError, ValueError) as err:
+            raise errors.BriefError(errors.CONFIG, f"invalid --jobs listing: {err}") from None
     result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
     if selected is not None:
         expected = plan_for(selected)

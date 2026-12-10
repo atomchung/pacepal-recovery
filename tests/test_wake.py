@@ -116,6 +116,18 @@ class WakeTest(support.CliCase):
                 self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
         self.assertFalse(self.requests)
 
+    def test_wake_secrets_longer_than_the_contract_allows_are_refused_before_bridge(self):
+        lengths = support.load_limits()["max_lengths"]
+        prefix = len("Authorization: Bearer ")
+        fits = {"PACEPAL_WAKE_URL": ENDPOINT + "x" * (lengths["webhook_url"] - len(ENDPOINT)),
+                "PACEPAL_WAKE_AUTHORIZATION": "Bearer " + "x" * (lengths["webhook_auth_header"] - prefix)}
+        for name, value in fits.items():
+            with self.subTest(name=name), patch.dict(os.environ, {name: value + "x"}):
+                self.assertEqual(self.wake("wake", "register")[0], errors.exit_code(errors.CONFIG))
+        self.assertFalse(self.requests)
+        with patch.dict(os.environ, fits):
+            self.assertEqual(self.wake("wake", "register")[0], 0)
+
     def test_registration_masks_echoing_error_and_does_not_rotate_key_by_retrying(self):
         self.reply = {"error": " ".join(SECRETS)}
         for status, kind in [(401, errors.AUTH), (422, errors.CONFIG), (429, errors.RATE_LIMIT),

@@ -1,9 +1,8 @@
 """A small JSON Schema validator for the schemas under schemas/ (standard library only).
 
-Supports the keywords those schemas use: type, enum, const, properties, required,
-additionalProperties, items, minItems, maxItems, minimum, maximum, minLength, maxLength, pattern,
-allOf, anyOf, oneOf, not, if/then, and $ref to "#/$defs/<name>". Unknown keywords are ignored, as in
-JSON Schema.
+Enforces the keywords in KEYWORDS; $ref names "#/$defs/<name>" or another file of schemas/
+("<name>.schema.json"). Other keywords are ignored, as in JSON Schema, so tests/test_protocol.py
+refuses a schema that uses a keyword outside KEYWORDS and ANNOTATIONS.
 """
 from __future__ import annotations
 
@@ -12,6 +11,11 @@ import pathlib
 import re
 
 SCHEMA_DIR = pathlib.Path(__file__).resolve().parent.parent / "schemas"
+KEYWORDS = frozenset({"type", "enum", "const", "properties", "required", "additionalProperties", "items",
+                      "minItems", "maxItems", "minimum", "maximum", "minLength", "maxLength", "pattern",
+                      "allOf", "anyOf", "oneOf", "not", "if", "then", "$ref"})
+ANNOTATIONS = frozenset({"$schema", "$id", "$defs", "title", "description"})
+_FILE_REF = re.compile(r"([a-z_]+)\.schema\.json")
 
 _TYPES = {
     "object": lambda v: isinstance(v, dict),
@@ -35,9 +39,17 @@ def errors(instance, schema, root=None, path="$"):
     found = []
     if "$ref" in schema:
         ref = schema["$ref"]
-        if not ref.startswith("#/$defs/"):
+        target, _, pointer = ref.partition("#")
+        if target:
+            match = _FILE_REF.fullmatch(target)
+            if not match:
+                raise ValueError(f"unsupported $ref {ref}")
+            root = load(match[1])
+        if not pointer:
+            return errors(instance, root, root, path)
+        if not pointer.startswith("/$defs/"):
             raise ValueError(f"unsupported $ref {ref}")
-        return errors(instance, root["$defs"][ref[len("#/$defs/"):]], root, path)
+        return errors(instance, root["$defs"][pointer[len("/$defs/"):]], root, path)
     kind = schema.get("type")
     if kind is not None:
         kinds = kind if isinstance(kind, list) else [kind]

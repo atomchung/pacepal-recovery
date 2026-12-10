@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 
 import coach
 import errors
@@ -236,6 +237,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
                     previous=task.get("result"))
     decision, data = parse_input(raw, task["kind"])
     options = orch.Options.from_dict(task["options"])
+    if options.host:
+        os.environ["PACEPAL_AGENT_HOST"] = options.host  # as `run --host` did for the run
     ctx = orch.Context(options, now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     kind = task["kind"]
     if kind == "morning_card":

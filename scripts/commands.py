@@ -10,6 +10,7 @@ import time
 import coach
 import errors
 import journal
+import limits
 import onboarding
 import services
 import state
@@ -23,14 +24,6 @@ from pairing import remove_pairing, send_setup_card
 
 def config_error(message, **details):
     return errors.BriefError(errors.CONFIG, message, details=details)
-
-
-def saved_setup():
-    """The saved setup, or None when there is none (or it predates schema_version)."""
-    try:
-        return services.load_preference(services.saved_path())
-    except (OSError, ValueError):
-        return None
 
 
 def load_plan_strict(path):
@@ -293,14 +286,17 @@ def configure_wake(args, bridge_factory=None):
         raw = os.environ.get("PACEPAL_WAKE_AUTHORIZATION", "")
         if not url or not raw.strip():
             raise config_error("set both PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION in host Secrets")
+        if len(url) > limits.MAX_WEBHOOK_URL:
+            raise config_error(f"PACEPAL_WAKE_URL is longer than {limits.MAX_WEBHOOK_URL} characters")
         if "\r" in raw or "\n" in raw:
             raise config_error("wake authorization must be a single header value")
         auth = re.sub(r"^Authorization:[ \t]*", "", raw.strip(), count=1, flags=re.I)
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._+-]* [!-~][ -~]*", auth):
             raise config_error("wake authorization requires a complete scheme and credential")
         auth = "Authorization: " + auth  # The Bridge accepts named headers and splits at the first colon.
-        if len(auth) > 1024:
-            raise config_error("the full wake authorization header exceeds 1024 characters")
+        if len(auth) > limits.MAX_WEBHOOK_AUTH_HEADER:
+            raise config_error("the full wake authorization header exceeds "
+                               f"{limits.MAX_WEBHOOK_AUTH_HEADER} characters")
     result = make_bridge(args.bridge_url, args.token_file, bridge_factory).set_wake(url, auth)
     if result.get("configured") is not register:
         raise errors.BriefError(errors.TRANSIENT, "Wrist Bridge did not confirm the requested wake configuration")
@@ -416,7 +412,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     """Recompute setup progress from evidence; the assistant presents it in its own words."""
     for report in args.user_reports:
         state.mark_onboarding(**{report + "_reported_at": int(time.time())})
-    selection = saved_setup()
+    selection = services.saved_setup()
     tz_name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or (selection or {}).get("timezone") or "").strip()
     tz = timezone_or_utc(tz_name)
     now = parse_now(args.now, tz)
@@ -457,7 +453,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
 
 def run_setup(args, garmin_factory=None):
     """Save the setup and print the host jobs to create; each job command carries every choice."""
-    saved = saved_setup()
+    saved = services.saved_setup()
     tz = timezone(args.tz)
     now = parse_now(args.now, tz)
     if args.wake:
@@ -483,7 +479,7 @@ def run_setup(args, garmin_factory=None):
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {})}
     local_fs_ok = True
     try:
-        state.write_private_json(services.saved_path(), config)
+        services.save_setup(config)
     except OSError:
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
@@ -499,7 +495,7 @@ def run_teardown(args, bridge_factory=None):
     """Disable selected or all services while preserving shared webhooks when still needed."""
     if not args.all and not args.service:
         raise config_error("pass --all or at least one --service NAME to teardown")
-    saved = saved_setup()
+    saved = services.saved_setup()
     if saved is None and not args.all:
         # Without the saved selection the remaining services are unknown; guessing would remove
         # jobs and the Wrist Bridge webhook that the user keeps.
@@ -510,11 +506,11 @@ def run_teardown(args, bridge_factory=None):
     if saved is not None:
         if plan["remaining_services"]:
             updated = dict(saved, services=plan["remaining_services"], schema_version=services.SCHEMA_VERSION)
-            state.write_private_json(services.saved_path(), updated)
+            services.save_setup(updated)
             # Kept jobs need the shorter --services list in their commands.
             triggers = services.plan_for(services.preference(updated))
         else:
-            services.saved_path().unlink(missing_ok=True)
+            services.remove_setup()
     webhook_action = "keep" if plan["webhook_still_needed"] else "not_configured"
     if not plan["webhook_still_needed"] and not args.keep_bridge_wake:
         try:

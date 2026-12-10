@@ -7,7 +7,7 @@
 5. 本 repo 公開，CI 跑 gitleaks，`tests/test_public_paths.py` 限定可追蹤的路徑：不要提交憑證、配對碼、個人健康資料或私有紀錄；驗收結果寫在對應 issue。
 6. 改 `SKILL.md` 或 `references/` 時：
    - `SKILL.md` 只放每次執行都用得到的內容：PacePal 是什麼、任務怎麼交回、安全規則與判斷原則。某類工作才用到的細節放 `references/`，一個主題一個檔，從 `SKILL.md` 連過去。
-   - 能寫成程式的流程（步驟順序、時間判斷、重試、後續步驟）寫進 `brief.py`，透過任務的 `guide`、`input` 與 `submit` 交給助理，不寫成文字步驟。
+   - 能寫成程式的流程（步驟順序、時間判斷、重試、後續步驟）寫進 `scripts/orchestrator.py`，任務與 `submit` 的格式在 `scripts/protocol.py`；`brief.py` 只是入口，透過任務的 `guide`、`input` 與 `submit` 交給助理，不寫成文字步驟。
    - 每件事只寫一次。欄位與長度上限由任務的 `input` 和 `bridge/contracts/limits.json` 提供，文件不重抄。
    - 寫要達成的結果，理由只在會改變做法時附上。禁止句只留有具體風險或評測重現過的失誤，不用大寫強調（MUST、NEVER）。
    - `tests/test_skill_docs.py` 檢查大小上限、連結、重複句子、強調字，以及文件裡的指令能否解析；超過上限時先刪內容，不調高上限。

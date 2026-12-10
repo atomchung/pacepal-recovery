@@ -8,8 +8,10 @@ import unittest
 from unittest.mock import patch
 
 import support
+import bridge_client
 import cli
 import errors
+import limits
 import orchestrator
 import pairing
 import services
@@ -294,6 +296,80 @@ class RunEntrypointTest(support.CliCase):
             self.assertEqual(code, CONFIG)
             self.assertEqual(json.loads(out.getvalue())["error"]["kind"], errors.CONFIG)
             self.assertEqual(reported, ["token_missing"] if channel == "watch" else [])
+
+    def submit_unaided(self, task, answer, now):
+        """submit without injected clients: (exit code, failure kinds reported to Wrist Bridge)."""
+        reported = []
+        with patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
+                patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+            code = cli.main(["submit", "--task", task["task_id"], "--now", now],
+                            stdin=io.StringIO(json.dumps(answer)), stdout=io.StringIO())
+        return code, reported
+
+    def test_submit_reports_a_lost_credential_only_for_a_watch_task(self):
+        # The chat review's follow-up reads Garmin without a key; the morning card needs the Bridge token.
+        self.garmin = garmin(acts=[workout(99002, "18:30")])
+        chat = self.task(self.ok("activity", "--channel", "chat", "--tz", TZ, "--now", "2026-01-10T20:00:00+08:00"),
+                         "activity_chat")
+        self.assertFalse(cli.uses_bridge(cli.parse_args(["submit", "--task", chat["task_id"]])))
+        self.assertEqual(self.submit_unaided(chat, {}, "2026-01-10T20:01:00+08:00"), (CONFIG, []))
+        self.garmin = garmin()
+        code, res = self.run_watch("morning", "2026-01-10T09:00:00+08:00")
+        card = self.task(res, "morning_card")
+        self.assertTrue(cli.uses_bridge(cli.parse_args(["submit", "--task", card["task_id"]])))
+        answer = {"recovery_score": 60, "detail": "Easy run today.", "sub": "Easy 30min"}
+        self.assertEqual(self.submit_unaided(card, answer, "2026-01-10T09:01:00+08:00"), (CONFIG, ["token_missing"]))
+
+    def test_teardown_reports_by_the_saved_setup_channel(self):
+        for channel in ("chat", "watch"):
+            self.setup_jobs(channel, "cron")
+            self.assertEqual(cli.uses_bridge(cli.parse_args(["teardown", "--all"])), channel == "watch")
+        (self.root / "services.json").unlink()
+        self.assertTrue(cli.uses_bridge(cli.parse_args(["teardown", "--all"])))
+        # teardown deletes the saved setup, so the channel is read before the command runs.
+        self.setup_jobs("chat", "cron")
+
+        def failing_teardown(args, bridge_factory=None):
+            (self.root / "services.json").unlink()
+            raise errors.BriefError(errors.TRANSIENT, "unpair failed", report="token_missing")
+
+        reported = []
+        with patch.object(cli, "run_teardown", failing_teardown), \
+                patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+            code = cli.main(["teardown", "--all"], stdout=io.StringIO())
+        self.assertEqual((code, reported), (errors.exit_code(errors.TRANSIENT), []))
+
+    def test_submit_keeps_the_host_named_by_the_run(self):
+        # A host without files between runs names itself only on the job command (--host).
+        hosts = []
+
+        class HostBridge(TeardownBridge):
+            def put_card(self, slot, card):
+                hosts.append(bridge_client.agent_host())
+                return super().put_card(slot, card)
+
+        self.bridge = HostBridge()
+        self.addCleanup(os.environ.pop, "PACEPAL_AGENT_HOST", None)
+        with patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host"):
+            code, res = self.run_watch("morning", "2026-01-10T09:00:00+08:00", "--host", "grok")
+            task = self.task(res, "morning_card")
+            os.environ.pop("PACEPAL_AGENT_HOST", None)  # submit runs in a new process
+            code, out = self.submit(task, {"recovery_score": 60, "detail": "Easy run today.", "sub": "Easy 30min"},
+                                    now="2026-01-10T09:01:00+08:00")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(hosts[0], "grok")
+
+    def test_a_job_slot_or_webhook_reason_without_a_flow_is_a_bug_not_an_evening_run(self):
+        evening = []
+        with patch.object(orchestrator.limits, "WEBHOOK_REASONS", (*limits.WEBHOOK_REASONS, "new_reason")), \
+                patch.object(orchestrator, "evening_flow", lambda ctx: evening.append(ctx) or []):
+            code, out = self.run_watch("webhook", "2026-01-10T20:00:00+08:00", event={"reason": "new_reason"})
+            ctx = orchestrator.Context(orchestrator.Options(tz=TZ), "2026-01-10T20:00:00+08:00")
+            with self.assertRaises(errors.BriefError) as raised:
+                orchestrator.run_job(ctx, "noon")
+        self.assertEqual((code, out["error"]["kind"], evening), (errors.exit_code(errors.INTERNAL), errors.INTERNAL, []))
+        self.assertIn("new_reason", out["error"]["message"])
+        self.assertEqual(raised.exception.kind, errors.INTERNAL)
 
     # --- run webhook: Bridge's event on stdin ---
 

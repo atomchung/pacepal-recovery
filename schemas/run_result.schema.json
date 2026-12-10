@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "schemas/run_result.schema.json",
   "title": "What run, submit and the prepare commands print",
-  "description": "status needs_agent means tasks holds at least one task (schemas/task.schema.json); done means none.",
+  "description": "status needs_agent means tasks holds at least one task; done means none.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -50,15 +50,7 @@
     "tasks": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": [
-          "task_id",
-          "kind",
-          "guide",
-          "submit",
-          "input",
-          "evidence"
-        ]
+        "$ref": "task.schema.json"
       }
     },
     "retry_at": {

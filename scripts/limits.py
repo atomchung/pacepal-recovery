@@ -1,8 +1,8 @@
 """The Wrist Bridge contract limits shipped with this release (bridge/contracts/limits.json).
 
-Every card and check-in limit the assistant enforces comes from that file. Face-line limits for
-Chinese text (9 and 12 characters) and the one-page reader limits are assistant rules; they live
-in coach.py.
+Every card, check-in, wake and pairing limit the assistant enforces comes from that file, and only
+this module reads it. Face-line limits for Chinese text (9 and 12 characters) and the one-page
+reader limits are assistant rules; they live in coach.py.
 """
 from __future__ import annotations
 
@@ -52,6 +52,10 @@ MAX_HEADLINE = get("max_lengths", "headline", data=_DATA)
 MAX_SUB = get("max_lengths", "sub", data=_DATA)
 MAX_DETAIL = get("max_lengths", "detail", data=_DATA)
 MAX_PLAN = get("max_lengths", "plan", data=_DATA)
+MAX_WEBHOOK_URL = get("max_lengths", "webhook_url", data=_DATA)
+MAX_WEBHOOK_AUTH_HEADER = get("max_lengths", "webhook_auth_header", data=_DATA)
+PAIRING_CODE_LENGTH = get("pairing", "code_length", data=_DATA)
+PAIRING_CODE_TTL_SECONDS = get("pairing", "code_ttl_seconds", data=_DATA)
 MAX_CARD_TTL_SECONDS = get("max_card_ttl_seconds", data=_DATA)
 CHECKIN_RESULTS = tuple(_DATA.get("checkin_results") or ())
 CHECKIN_REASONS = tuple(_DATA.get("checkin_reasons") or ())
