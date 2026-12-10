@@ -1,15 +1,16 @@
 # PacePal 助理開發入口
 
 1. 三個 PacePal repo 的分工、只用 `main`、審查級別與紀錄位置見 [Bridge repo 的 AGENTS.md](https://github.com/atomchung/garmin-watch-face-bridge/blob/main/AGENTS.md)（私有）。從最新 `origin/main` 開分支，PR 開到 `main`。
-2. 助理的程式、`SKILL.md`、`references/`、題庫與指南頁只在本 repo 改。卡片文案遵循 [卡片文案規範](COPY_AND_TYPOGRAPHY_SPEC.md)。
-3. `bridge/contracts/limits.json` 是 Bridge 契約的逐字副本：要改契約先改 garmin-watch-face-bridge 的 `bridge/contracts/limits.json`，同一組改動再複製過來；Bridge 的測試在兩份不同時失敗。
-4. 跑 `python3 -m unittest discover -s tests`。改到出卡或同步時，再在 garmin-watch-face-bridge 跑 `cd bridge && .venv/bin/python -m pytest`，它會用本 checkout 的 `scripts/brief.py`。
-5. 本 repo 公開，CI 跑 gitleaks，`tests/test_public_paths.py` 限定可追蹤的路徑：不要提交憑證、配對碼、個人健康資料或私有紀錄；驗收結果寫在對應 issue。
-6. 改 `SKILL.md` 或 `references/` 時：
+2. 產品行為（什麼時候出什麼卡、身體不適那天怎麼寫、聊天與記憶）的正本是 Bridge repo 的[產品規格](https://github.com/atomchung/garmin-watch-face-bridge/blob/main/docs/product-spec.md)（私有），這一階段的優先順序在同一處的[路線圖](https://github.com/atomchung/garmin-watch-face-bridge/blob/main/docs/roadmap.md)。列拍板題之前先查規格的已定規則與待決問題：已定的規則適用於新出現的子情況，不重問。新的產品決定寫進規格，不寫在本 repo 的 issue 或文件。`SKILL.md` 與 `references/` 是宿主執行時讀的指令，照規格寫成助理該怎麼做，不連到私有檔案。
+3. 助理的程式、`SKILL.md`、`references/`、題庫與指南頁只在本 repo 改。卡片文案遵循 [卡片文案規範](COPY_AND_TYPOGRAPHY_SPEC.md)。
+4. `bridge/contracts/limits.json` 是 Bridge 契約的逐字副本：要改契約先改 garmin-watch-face-bridge 的 `bridge/contracts/limits.json`，同一組改動再複製過來；Bridge 的測試在兩份不同時失敗。
+5. 跑 `python3 -m unittest discover -s tests`。改到出卡或同步時，再在 garmin-watch-face-bridge 跑 `cd bridge && .venv/bin/python -m pytest`，它會用本 checkout 的 `scripts/brief.py`。
+6. 本 repo 公開，CI 跑 gitleaks，`tests/test_public_paths.py` 限定可追蹤的路徑：不要提交憑證、配對碼、個人健康資料或私有紀錄；驗收結果寫在對應 issue。
+7. 改 `SKILL.md` 或 `references/` 時：
    - `SKILL.md` 只放每次執行都用得到的內容：PacePal 是什麼、任務怎麼交回、安全規則與判斷原則。某類工作才用到的細節放 `references/`，一個主題一個檔，從 `SKILL.md` 連過去。
    - 能寫成程式的流程（步驟順序、時間判斷、重試、後續步驟）寫進 `scripts/orchestrator.py`，任務與 `submit` 的格式在 `scripts/protocol.py`；`brief.py` 只是入口，透過任務的 `guide`、`input` 與 `submit` 交給助理，不寫成文字步驟。
    - 每件事只寫一次。欄位與長度上限由任務的 `input` 和 `bridge/contracts/limits.json` 提供，文件不重抄。
    - 寫要達成的結果，理由只在會改變做法時附上。禁止句只留有具體風險或評測重現過的失誤，不用大寫強調（MUST、NEVER）。
    - `tests/test_skill_docs.py` 檢查大小上限、連結、重複句子、強調字，以及文件裡的指令能否解析；超過上限時先刪內容，不調高上限。
    - 改到助理行為時，合併前跑 `evals/` 的完整評測。
-7. 改變 host job 命令的樣子（`services.run_command` 印出的內容）時，把 `services.JOBS_VERSION` 加一；版號不同的 job 執行時只會請使用者重新設定排程。
+8. 改變 host job 命令的樣子（`services.run_command` 印出的內容）時，把 `services.JOBS_VERSION` 加一；版號不同的 job 執行時只會請使用者重新設定排程。
