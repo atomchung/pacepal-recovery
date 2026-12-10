@@ -1,6 +1,6 @@
 # Watch cards
 
-Read this for a `morning_card`, `morning_refresh` or `activity_card` task.
+Read this for a `morning_card`, `morning_refresh`, `activity_card` or `bedtime_card` task.
 
 **What the task gives you.** The task carries:
 
@@ -54,11 +54,11 @@ For example, after a long run yesterday and an hour less sleep: "比平常少睡
 
 ## Refresh today's advice
 
-A `morning_refresh` task comes after one of three things:
+Today's advice is the morning card rewritten for the rest of the day. It reaches you in three ways:
 
-- a published workout review;
-- the user reaching the step goal;
-- `morning --refresh` run in a conversation.
+- `today` in your workout answer (see Workout review);
+- a `morning_refresh` task after the user reaches the step goal;
+- a `morning_refresh` task from `morning --refresh`, run when the chat changed the day.
 
 `detail` and the second face line say what is left of today. Subtract what `today_activities` shows
 is done, for example "Run done; stretch and be in bed by 23:00".
@@ -67,31 +67,51 @@ is done, for example "Run done; stretch and be in bed by 23:00".
 the morning's call; what is done goes in `detail` and the second line. `today_load` (steps,
 intensity minutes, stress) describes the day so far. Steps alone never mean the training is done.
 
-Choose `skip` when the advice does not change. The refresh replaces the long-press text quietly;
-the face does not pop it up.
+Choose `skip` when the advice does not change. Where the rewrite shows follows from the card that
+carries the moment: next to a workout review or the step-goal card it goes to the long-press only;
+from the chat, or with a workout recorded without a card, it goes on the face.
 
 ## Workout review
 
 An `activity_card` task covers one recorded workout, together with the same day's morning context,
-the plan and tonight's bedtime target.
+the plan and tonight's bedtime card. `activity.ended_minutes_ago` says how long ago it ended.
 
-**Write one sentence that helps the user decide what to do next.**
+**Publish by default.** Choose `record_only` only when a review would add nothing, for example a
+short walk on a rest day. How long ago the workout ended is no reason on its own: the card stays
+until local midnight, and tonight's bedtime card replaces it.
+
+**Write one sentence about this workout that helps the user decide what to do next.**
 
 - Keep the morning's intensity cut or rest decision.
 - Before a planned run after strength work, judge from today's evidence whether a break or a lighter
   run fits.
 - Give a time range only when the evidence supports one. If the evidence supports a condition but
   not a duration, say when to check again.
-- For sleep, use the bedtime target in the evidence; it holds across all of today's cards.
 - If the context is thin, state what was recorded.
 
 **Optional fields.**
 
 - `plan`: confirms a remaining session in its accepted slot, with the same revised activity as the
   sentence. Leave it out when the session was cancelled, moved or is uncertain.
-- `night_action`: only for an action within 30 minutes of a late workout.
-
-Choose `record_only` when the workout adds nothing the user should act on.
+- `night_action`: only for an action within 30 minutes of a late workout. The card then leaves 30
+  minutes after the workout; past those 30 minutes `submit` refuses it.
+- `today`: today's advice for the rest of the day, with the fields of a refresh. Give it in the same
+  answer when the workout changes what is left of today; the review covers only the workout. It
+  needs `morning_context`.
+- `bedtime`: tonight's bedtime card rewritten (`detail`, optional `headline` and `sub`) when the
+  workout changes the night, for example a hard late session. Its time window stays. It needs
+  `bedtime_context`.
 
 **What `brief.py` handles.** It matches workouts to the plan only where one match is clear. It
-reviews later workouts as further tasks, and it waits for Garmin when a workout has not synced.
+hands later workouts out as further tasks, oldest first, and it waits for Garmin when a workout has
+not synced. A wrong `today` or `bedtime` refuses the whole answer before anything is written.
+
+## Bedtime card
+
+`brief.py` publishes tonight's bedtime card from Garmin's sleep need and the wake time. The evening
+run then hands it to you once a night as a `bedtime_card` task, with the day's workouts, load and
+morning advice.
+
+Choose `publish` with `detail` when today's context changes the night: a hard day, a short night
+behind, an early start. Keep the in-bed time the card already shows; `headline` and `sub` stay
+unless you give them. Choose `skip` when the card already says it: the machine-made card stays.

@@ -601,8 +601,17 @@ class MorningCardTest(Case):
                 "sub": "輕鬆跑 30-45分鐘", "detail": self.ZH_DETAIL,
                 "show_at": 1796083200, "expires_at": 1796086800, **fields}
 
+    # Bridge's limit fits the largest review with Today; a lower one exercises the shortening.
+    SMALL_LIMIT = 829
+
+    def small_limit(self):
+        real = cards.limits.get
+        return patch.object(cards.limits, "get", lambda *keys, **kw: self.SMALL_LIMIT
+                                 if keys == ("max_sync_response_bytes",) else real(*keys, **kw))
+
     def test_a_long_chinese_plan_is_shortened_to_the_largest_size_bridge_accepts(self):
-        limit = load_limits()["max_sync_response_bytes"]
+        self.enterContext(self.small_limit())
+        limit = self.SMALL_LIMIT
         card = self.zh_card(plan=self.ZH_PLAN)
         self.assertEqual(cards.sync_response_bytes("morning", card), 856)
         self.assertEqual(cards.fit_plan_to_watch("morning", card), "shortened")
@@ -628,13 +637,14 @@ class MorningCardTest(Case):
                 self.assertLessEqual(cards.sync_response_bytes("morning", card), load_limits()["max_sync_response_bytes"])
 
     def test_a_plan_that_must_lose_more_than_half_is_dropped_with_its_time(self):
+        self.enterContext(self.small_limit())
         card = self.zh_card(state="payoff", tone="payoff", headline="練後回顧完成了今天的課表內容",
                             sub="下一堂課前先補水並伸展十分鐘以上讓身體恢復", plan=self.ZH_PLAN,
                             next_plan_until=1796090000, activity_end_at=1796080000, night_action=True)
         self.assertEqual(cards.fit_plan_to_watch("day", card), "dropped")
         self.assertNotIn("plan", card)
         self.assertNotIn("next_plan_until", card)
-        self.assertLessEqual(cards.sync_response_bytes("day", card), load_limits()["max_sync_response_bytes"])
+        self.assertLessEqual(cards.sync_response_bytes("day", card), self.SMALL_LIMIT)
 
     def zh_morning(self, detail, plan=None, lang="zht"):
         session = {"date": DAY, "sport": "run", "intensity": "easy", "title": "輕鬆跑"}

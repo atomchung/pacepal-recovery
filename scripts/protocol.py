@@ -28,6 +28,7 @@ TASK_KINDS = {
     "morning_card": (CARDS_GUIDE, ("publish", "skip"), "publish"),
     "morning_refresh": (CARDS_GUIDE, ("publish", "skip"), "publish"),
     "activity_card": (CARDS_GUIDE, ("publish", "record_only"), "publish"),
+    "bedtime_card": (CARDS_GUIDE, ("publish", "skip"), "publish"),
     "morning_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "activity_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
     "bedtime_chat": (CHAT_GUIDE, ("delivered", "skip"), "delivered"),
@@ -47,6 +48,11 @@ _FIELDS = {
     "state": "pose: push, easy or rest",
     "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
+    "today": "today's advice rewritten for the rest of the day, as an object with the morning_refresh fields "
+             "(detail, sub or suggest, and optionally headline, state, recovery_score, plan); only when the "
+             "evidence has morning_context; leave it out when today's advice does not change",
+    "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
+               "only when the evidence has bedtime_context; leave it out to keep the card",
 }
 _INPUT = {
     "morning_card": {
@@ -58,16 +64,27 @@ _INPUT = {
     "morning_refresh": {
         "publish": {"required": ["detail", "sub or suggest"],
                     "optional": ["headline", "state", "recovery_score", "plan"],
-                    "rules": ["The card replaces today's long-press text quietly.",
+                    "rules": ["The card replaces today's advice: on the face when the evidence says on_face, "
+                              "otherwise quietly on the long-press.",
                               "Leave out headline so the face keeps the morning's call; send one only with a "
                               "changed pose (state or recovery_score), which needs it."]},
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {
-        "publish": {"required": ["detail"], "optional": ["plan", "night_action"],
-                    "rules": ["plan confirms the remaining session with its reviewed title; omit it if "
-                              "the session is cancelled or uncertain."]},
-        "record_only": {"required": [], "optional": [], "rules": ["Records the workout without a card."]},
+        "publish": {"required": ["detail"], "optional": ["plan", "night_action", "today", "bedtime"],
+                    "rules": ["detail reviews this workout only; what is left of today goes in today.",
+                              "plan confirms the remaining session with its reviewed title; omit it if "
+                              "the session is cancelled or uncertain.",
+                              "today goes on the long-press after the review; the face shows the review."]},
+        "record_only": {"required": [], "optional": ["today", "bedtime"],
+                        "rules": ["Records the workout without a card: only when this workout adds nothing.",
+                                  "A today sent with record_only goes on the face, since no review carries it."]},
+    },
+    "bedtime_card": {
+        "publish": {"required": ["detail"], "optional": ["headline", "sub"],
+                    "rules": ["The in-bed time stays as computed; write it into the text.",
+                              "Leave out headline and sub to keep the current face lines."]},
+        "skip": {"required": [], "optional": [], "rules": ["Tonight's computed bedtime card stays as it is."]},
     },
 }
 for _chat in ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat"):

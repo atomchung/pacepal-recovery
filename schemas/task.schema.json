@@ -23,6 +23,7 @@
         "morning_card",
         "morning_refresh",
         "activity_card",
+        "bedtime_card",
         "morning_chat",
         "activity_chat",
         "bedtime_chat",
@@ -105,7 +106,8 @@
             "enum": [
               "morning_card",
               "morning_refresh",
-              "activity_card"
+              "activity_card",
+              "bedtime_card"
             ]
           }
         }

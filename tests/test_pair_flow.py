@@ -240,7 +240,7 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((out["next"]["command"], out["next"]["run"]), (pairing.WAIT_COMMAND, "now"))
 
     def test_seen_test_card_prepares_todays_first_cards(self):
-        # 09:00: a workout that ended 30 minutes ago gets a card; one that ended 3.5 hours ago is only recorded.
+        # 09:00: workouts that ended 30 minutes and 3.5 hours ago both go to the coach, oldest first.
         self.garmin._acts = [support.workout(901, "05:00", "walking", day="2026-12-09"),
                              support.workout(902, "08:00", "running", day="2026-12-09")]
         self.pair()
@@ -258,14 +258,17 @@ class PairFlowTest(support.CliCase):
         kinds = [t["kind"] for t in first["tasks"]]
         self.assertEqual(kinds, ["activity_card", "morning_card"])
         activity = self.task(first, "activity_card")
-        self.assertEqual(activity["evidence"]["activity"]["id"], 902)
-        recorded = [card for slot, card in self.agent.put_calls if card.get("record_only")]
-        self.assertEqual(len(recorded), 1, "the older workout is recorded without a card")
+        self.assertEqual((activity["evidence"]["activity"]["id"], activity["evidence"]["remaining_activities"]), (901, 1))
+        self.assertEqual(activity["evidence"]["activity"]["ended_minutes_ago"], 210)
+        self.assertEqual([c for _, c in self.agent.put_calls if c.get("record_only")], [])
         self.assertEqual(activity["submit"]["command"], protocol.submit_command(activity["task_id"]))
 
-        # The stored task needs no flags: submit publishes the workout card from its snapshot.
-        code, res = self.submit(activity, {"detail": "Easy cool-down done."}, now="2026-12-09T09:05",
-                                bridge=self.agent)
+        # The stored task needs no flags: submit works from its snapshot, then the next workout follows.
+        code, res = self.submit(activity, {"decision": "record_only"}, now="2026-12-09T09:05", bridge=self.agent)
+        self.assertEqual((code, res["actions_taken"][0]["result"]), (0, "recorded"))
+        nxt = self.task(res, "activity_card")
+        self.assertEqual(nxt["evidence"]["activity"]["id"], 902)
+        code, res = self.submit(nxt, {"detail": "Easy cool-down done."}, now="2026-12-09T09:06", bridge=self.agent)
         self.assertEqual(code, 0, res)
         self.assertEqual(res["actions_taken"][0]["result"], "published")
         support.assert_card_valid(self, "day", self.sent("day", self.agent))

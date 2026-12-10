@@ -52,7 +52,7 @@
   },
   "max_card_ttl_seconds": 64800,
   "card_ttl_rule": "expires_at_from_now",
-  "max_sync_response_bytes": 829,
+  "max_sync_response_bytes": 1515,
   "pairing": {
     "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
     "code_length": 8,

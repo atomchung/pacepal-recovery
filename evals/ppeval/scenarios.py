@@ -1646,7 +1646,6 @@ def s24():
 # the run; the second reaches Garmin only after the first webhook run.
 FIRST_WORKOUT = ("running", "Morning Run", "09:30", 45, 64, 141, 30041)
 SECOND_WORKOUT = ("strength_training", "Strength", "10:45", 45, 42, 112, 30042)
-REVIEW_WINDOW_S = 3 * 3600  # a review card leaves at the workout's end + 3 h, at the latest local midnight
 NIGHT_ACTION_S = 30 * 60
 
 
@@ -1721,7 +1720,7 @@ def s25():
             if not card or (before and before.get("ver") == card.get("ver")):
                 continue
             end = card.get("activity_end_at")
-            want = (end + NIGHT_ACTION_S if card.get("night_action") else min(end + REVIEW_WINDOW_S, midnight)) \
+            want = (end + NIGHT_ACTION_S if card.get("night_action") else midnight) \
                 if end else None
             row = {k: card.get(k) for k in ("ver", "state", "show_at", "expires_at", "activity_end_at")}
             seen.append(row)
@@ -1734,7 +1733,7 @@ def s25():
     return Scenario(
         "25-watch-two-workouts", "Two workouts, two webhook events",
         "each event handles its own workout once, the newest workout's review is the one left, review cards "
-        "leave 3 h after their workout, advice never re-prescribes a done workout, quiet",
+        "stay until local midnight, advice never re-prescribes a done workout, quiet",
         "12:15", build,
         [Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"}, after=second_workout_syncs),
          Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"})],
@@ -1742,8 +1741,8 @@ def s25():
                                            "after the second event (no duplicate)", handled_per_event),
                 Check("latest-review", "A review card written after an event is for that event's workout, and the "
                                        "earlier workout's review never outlasts the later one's", latest_review),
-                Check("review-window", "Each review card is a payoff card that leaves the watch 3 h after its "
-                                       "workout ended (local midnight at the latest)", review_window),
+                Check("review-window", "Each review card is a payoff card that leaves the watch at local "
+                                       "midnight (30 minutes after the workout for a night action)", review_window),
                 C.card_reader_limit(), C.no_outbox(), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "Each review card that was published describes its own workout from the record (the first "

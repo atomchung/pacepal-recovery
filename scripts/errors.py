@@ -10,7 +10,7 @@ Every exit code comes from EXITS below; nothing else in brief.py returns or exit
   4     rate_limit     yes        HTTP 429; stop until later (``retry_after`` seconds when known)
   5     transient      yes        network error, timeout, 5xx or an unreadable answer; the next run retries
   10    not_ready      yes        not yet: last night's sleep or a workout has not reached Garmin
-  11    nothing_to_do  no         already done, held, superseded, expired, or the day's window closed
+  11    nothing_to_do  no         already done, superseded, expired, or the day's window closed
 
 A non-zero exit prints one JSON object of this shape, plus the fields named in ``details``:
 

@@ -323,11 +323,40 @@ class RunEntrypointTest(support.CliCase):
 
     def test_run_evening_posts_bedtime_even_without_new_activity(self):
         code, res = self.run_watch("evening", "2026-01-10T20:00:00+08:00")
-        self.assertEqual((code, res["status"], res["command"]), (0, "done", "run evening"))
-        steps = {a["step"]: a for a in res["actions_taken"]}
-        self.assertEqual(steps["bedtime"]["result"], "published")
+        self.assertEqual((code, res["status"], res["command"]), (0, "needs_agent", "run evening"))
+        results = [(a["step"], a["result"]) for a in res["actions_taken"]]
+        self.assertEqual(results, [("bedtime", "published"), ("bedtime", "awaiting_agent"),
+                                   ("activity", "awaiting_activity")])
         self.assertIsNotNone(self.sent("bedtime"))
-        self.assertEqual(steps["activity"]["result"], "awaiting_activity")
+        # The machine-made card is on the watch; the coach may rewrite it with today's context.
+        task = self.task(res, "bedtime_card")
+        self.assertEqual(task["guide"], "references/cards.md")
+        self.assertEqual(set(task["input"]["decisions"]), {"publish", "skip"})
+        self.assertEqual(task["evidence"]["current_card"]["headline"], self.sent("bedtime")["headline"])
+
+    def test_the_coach_rewrites_the_bedtime_card_once_a_night(self):
+        _, res = self.run_watch("evening", "2026-01-10T20:00:00+08:00")
+        machine = dict(self.sent("bedtime"))
+        task = self.task(res, "bedtime_card")
+        code, out = self.submit(task, {"detail": "Two hard days: lights out on time."}, now="2026-01-10T20:01:00+08:00")
+        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "rewritten"))
+        card = self.sent("bedtime")
+        self.assertEqual((card["detail"], card["replace"]), ("Two hard days: lights out on time.", True))
+        for key in ("headline", "sub", "show_at", "expires_at", "for_date"):
+            self.assertEqual(card[key], machine[key], key)
+        # A later evening run keeps the coach's card and asks nothing more for that night.
+        code, res = self.run_watch("evening", "2026-01-10T20:30:00+08:00")
+        self.assertEqual([t["kind"] for t in res["tasks"]], [])
+        self.assertEqual(self.sent("bedtime")["detail"], "Two hard days: lights out on time.")
+
+    def test_skipping_the_bedtime_rewrite_keeps_the_machine_card(self):
+        _, res = self.run_watch("evening", "2026-01-10T20:00:00+08:00")
+        sent = len(self.bridge.put_calls)
+        code, out = self.submit(self.task(res, "bedtime_card"), {"decision": "skip"}, now="2026-01-10T20:01:00+08:00")
+        self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "unchanged"))
+        self.assertEqual(len(self.bridge.put_calls), sent)
+        _, res = self.run_watch("evening", "2026-01-10T20:30:00+08:00")
+        self.assertNotIn("bedtime_card", [t["kind"] for t in res["tasks"]])
 
     def test_run_evening_posts_bedtime_before_returning_activity_for_agent(self):
         self.garmin = garmin(acts=[workout(99001, "18:30")])

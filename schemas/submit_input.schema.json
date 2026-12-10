@@ -63,6 +63,84 @@
     },
     "night_action": {
       "type": "boolean"
+    },
+    "today": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detail"
+      ],
+      "description": "Today's advice rewritten together with the workout review (morning_refresh fields).",
+      "properties": {
+        "detail": {
+          "type": "string",
+          "description": "The recommendation shown on the watch's reader page."
+        },
+        "headline": {
+          "type": "string",
+          "description": "Face line 1: today's conclusion."
+        },
+        "recovery_score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "sub": {
+          "type": "string",
+          "description": "Face line 2."
+        },
+        "suggest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "activity",
+            "minutes"
+          ],
+          "description": "Face line 2 as a suggestion; the minutes unit is added in the card language.",
+          "properties": {
+            "activity": {
+              "type": "string"
+            },
+            "minutes": {
+              "type": "string",
+              "pattern": "^\\d{1,3}(-\\d{1,3})?$"
+            }
+          }
+        },
+        "state": {
+          "enum": [
+            "push",
+            "easy",
+            "rest"
+          ]
+        },
+        "plan": {
+          "type": "string",
+          "description": "Today's accepted plan line; only with a planned session."
+        }
+      }
+    },
+    "bedtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detail"
+      ],
+      "description": "Tonight's bedtime card rewritten together with the workout review.",
+      "properties": {
+        "detail": {
+          "type": "string",
+          "description": "The recommendation shown on the watch's reader page."
+        },
+        "headline": {
+          "type": "string",
+          "description": "Face line 1: today's conclusion."
+        },
+        "sub": {
+          "type": "string",
+          "description": "Face line 2."
+        }
+      }
     }
   }
 }
