@@ -137,6 +137,18 @@ def journal_ask(ctx, facts):
     return ev.optional_open_questions(ctx.now.date())
 
 
+def journal_covered_in_chat(ctx, facts):
+    """The user is in the chat today, so a run of nights outside the range goes on through today
+    without a question. A night whose readings have not arrived continues a run already going."""
+    if facts.get("overnight_deviation") is None:
+        yesterday = (ctx.now.date() - dt.timedelta(days=1)).isoformat()
+        covered = state.chat_delivered(yesterday, "journal")
+    else:
+        covered = journal_ask(ctx, facts) is not None
+    if covered:
+        state.record_chat(ctx.today, "journal")
+
+
 # ---------- publishing ----------
 
 def _ours(live, payload):
@@ -293,7 +305,9 @@ def refresh(ctx, *, first_card=False):
     current = slot_card(status, "morning", today)
     if current is None:
         if first_card:
-            return morning_card_task(ctx, status)[0]
+            step, facts = morning_card_task(ctx, status)
+            journal_covered_in_chat(ctx, facts)
+            return step
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
     garmin = ctx.garmin
     _, _, complete, done_today = ev.fetch_morning_activities(garmin, ctx.tz, ctx.now)
