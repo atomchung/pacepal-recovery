@@ -23,8 +23,8 @@ class SetupVerifiedTest(support.CliCase):
         super().setUp()
         self.bridge.setup_verified_at = None  # a pairing whose first scheduled run has not reported yet
 
-    def run_job(self, slot="morning", now=NOW, channel="watch", host=None, stdin=None):
-        argv = ["run", slot, *support.JOB, "--channel", channel, "--trigger", "webhook", "--tz", TZ,
+    def run_job(self, slot="morning", now=NOW, channel="watch", host=None, stdin=None, trigger="webhook"):
+        argv = ["run", slot, *support.JOB, "--channel", channel, "--trigger", trigger, "--tz", TZ,
                 "--services", *services.WATCH_DEFAULT_SERVICES, "--now", now]
         if host:
             argv += ["--host", host]
@@ -84,15 +84,9 @@ class SetupVerifiedTest(support.CliCase):
                 (self.root / state.CHAT_LEDGER).unlink(missing_ok=True)
                 self.assertTrue(self.report(self.run_job(host=host))["evidence"]["token"]["kept"])
 
-    def test_nothing_to_report(self):
-        cases = {
-            "verified": lambda: setattr(self.bridge, "setup_verified_at", 1767000000),
-            "bridge_without_the_field": lambda: setattr(self.bridge, "setup_verified_at", "absent"),
-        }
-        for name, arrange in cases.items():
-            with self.subTest(name):
-                arrange()
-                self.assertEqual([t["kind"] for t in self.run_job()["tasks"]], ["morning_card"])
+    def test_a_verified_setup_reports_nothing(self):
+        self.bridge.setup_verified_at = 1767000000
+        self.assertEqual([t["kind"] for t in self.run_job()["tasks"]], ["morning_card"])
 
     def test_chat_channel_ping_and_a_disabled_service_do_not_report(self):
         chat = self.run_job(channel="chat")
@@ -107,10 +101,16 @@ class SetupVerifiedTest(support.CliCase):
 
     def test_a_run_that_only_waits_for_sleep_reports_the_wait(self):
         self.garmin = test_run_entrypoint.garmin(slept=False)
-        result = self.run_job(now="2026-01-10T07:30:00+08:00")
+        result = self.run_job(now="2026-01-10T07:30:00+08:00", trigger="timer")
         task = self.report(result)
         self.assertEqual(task["evidence"]["card_tasks"], [])
         self.assertIn("awaiting_sleep", [a["result"] for a in task["evidence"]["outcome"]])
+        # A timer host schedules the next check from the result that ends with status done.
+        self.assertTrue(result["retry_at"])
+        self.assertEqual(task["evidence"]["retry_at"], result["retry_at"])
+        code, out = self.submit(task, {})
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["status"], out["retry_at"]), ("done", result["retry_at"]))
 
     def test_setting_up_jobs_again_starts_a_new_report(self):
         self.bridge.setup_verified_at = 1767000000

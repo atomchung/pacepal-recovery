@@ -127,12 +127,13 @@ _INPUT["setup_verified"] = {
                             "message in their language.",
                             "Say which job ran and when (job, ran_at) and what it did (outcome): the card you just "
                             "published, a card already on the watch, or that it waits for last night's sleep and "
-                            "checks again at the time given.",
+                            "checks again (at retry_at when given).",
                             "token.kept true: it found the watch's pairing where scheduled runs keep it, so setup "
                             "is complete.",
                             "token.kept false: it read the Bridge token only from this machine's file, which a run "
-                            "on a new machine would not find. Store the token in Secrets as WRIST_BRIDGE_TOKEN "
-                            "(references/hosts.md), and say the next scheduled run checks again.",
+                            "on a new machine would not find. Say the watch needs pairing again so its token is "
+                            "kept in Secrets, which you do when they next chat (Grok and Dot in "
+                            "references/hosts.md), and that the next scheduled run checks again.",
                             "Submit after the chat message was sent."]},
 }
 _INPUT["pairing_replaced"] = {

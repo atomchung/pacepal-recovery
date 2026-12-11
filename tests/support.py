@@ -144,9 +144,8 @@ class FakeBridge:
         self.put_answers = []  # queued replies for put_card, e.g. {"disposition": "superseded"}
         self.last_attempts = 1
         self.webhook = None
-        # A Bridge without the field (the default here) never asks for the first-run report;
-        # None means setup is not verified yet.
-        self.setup_verified_at = "absent"
+        # The user already heard how the first scheduled run went; None: not verified yet.
+        self.setup_verified_at = 1767000000
         self.setup_calls = []
 
     def __call__(self):
@@ -163,8 +162,7 @@ class FakeBridge:
                "activity_receipts": list(self.receipts), "morning_wait": self.morning_wait}
         if self.paired_at is not None:
             out["paired_at"] = self.paired_at
-        if self.setup_verified_at != "absent":
-            out["setup_verified_at"] = self.setup_verified_at
+        out["setup_verified_at"] = self.setup_verified_at
         return out
 
     def set_setup(self, verified):

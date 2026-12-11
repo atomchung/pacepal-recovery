@@ -680,18 +680,20 @@ def setup_report(ctx, slot, reason, steps):
     user how it went, once, through a chat task. None when there is nothing to report.
 
     Bridge keeps whether the user was told (setup_verified_at, null until then and after setup runs
-    again), so a run on a fresh machine knows too; a Bridge without the field asks for nothing. Only a
-    run that read Bridge status counts: it found the Bridge token and Bridge accepted it. On a host
-    whose runs start on fresh machines a token read from a file is not kept, so submit leaves the
-    setup unverified and the next run reports again; the chat ledger keeps the rest of the day quiet."""
+    again), so a run on a fresh machine knows too. Only a run that read Bridge status counts: it found
+    the Bridge token and Bridge accepted it. On a host whose runs start on fresh machines a token read
+    from a file is not kept, so submit leaves the setup unverified and the next run reports again; the
+    chat ledger keeps the rest of the day quiet. The run's retry_at moves to the report: a timer host
+    schedules it from the submit result, the one that ends with status done."""
     status = ctx.status
-    if ctx.options.channel != "watch" or not isinstance(status, dict) or "setup_verified_at" not in status:
+    if ctx.options.channel != "watch" or not isinstance(status, dict):
         return None
-    if status["setup_verified_at"] is not None or state.chat_delivered(ctx.today, VERIFIED):
+    if status.get("setup_verified_at") is not None or state.chat_delivered(ctx.today, VERIFIED):
         return None
     source = token_source()
+    retry_at = next((s.retry_at for s in steps if s.retry_at), None)
     evidence = {"kind": VERIFIED, "date": ctx.today, "job": slot, **({"wake": reason} if reason else {}),
-                "ran_at": ctx.local(ctx.now_ts),
+                "ran_at": ctx.local(ctx.now_ts), **({"retry_at": retry_at} if retry_at else {}),
                 "token": {"read_from": source, "kept": token_kept(ctx.options.host or agent_host(), source)},
                 "outcome": [a for s in steps for a in s.actions],
                 "card_tasks": [t["task_id"] for s in steps for t in s.tasks]}

@@ -175,11 +175,10 @@ class LocalBridge:
                          headers={"Authorization": f"Bearer {token}"})
 
     def set_setup_verified(self, token):
-        """Record that the user heard how the first scheduled run went (scenario preparation); a Bridge
-        without PUT /v1/agent/setup (404) never asks for that report."""
+        """Record that the user heard how the first scheduled run went (scenario preparation)."""
         status, data = http_json("PUT", self.url + "/v1/agent/setup", body={"verified": True},
                                  headers={"Authorization": f"Bearer {token}"})
-        if status not in (200, 404):
+        if status != 200:
             raise BridgeError(f"recording the setup check failed: {status} {data}")
 
     def put_card(self, token, slot, card):
