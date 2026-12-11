@@ -5,13 +5,15 @@ comes from the Bridge contract (limits.py); face and reader page limits from coa
 built from the evidence stored with the task, so Garmin is not read again for it. Follow-ups run
 here: the bedtime card after the morning card, and the next workout after a workout card. A
 workout answer may also rewrite today's advice and tonight's bedtime card. A chat task is recorded as delivered only
-on submit, after the agent sent the message.
+on submit: in a job run after the agent sent the message; in a conversation, whose final reply is the message and
+goes out after the last submit, the message comes with the submit and returns in the result's reply.
 """
 from __future__ import annotations
 
 import dataclasses
 import json
 import os
+import time
 
 import coach
 import errors
@@ -23,15 +25,17 @@ from cards import (MORNING_STATES, SUGGEST_MINUTES, build_morning_card, check_sy
 from bridge_client import make_bridge
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
-from protocol import TASK_KINDS, Step, action, run_result
+from protocol import TASK_KINDS, Step, action, in_conversation, run_result
 
 
 def invalid(field, message):
     return errors.BriefError(errors.CONFIG, message, field=field, details={"field": field})
 
 
-def parse_input(raw, kind):
-    """The submitted JSON object, checked against the schema and the task kind's decisions."""
+def parse_input(raw, kind, conversation=False):
+    """The submitted JSON object, checked against the schema and the task kind's decisions.
+
+    conversation: a chat task a conversation handed out (protocol.in_conversation)."""
     try:
         data = json.loads(raw) if raw.strip() else None
     except ValueError as err:
@@ -51,9 +55,14 @@ def parse_input(raw, kind):
         allowed = {"detail", "headline", "sub"}
     elif decision == "publish":
         allowed = {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"}
+    elif conversation and decision == "delivered":
+        allowed = {"message"}
     extra = sorted(set(data) - allowed - {"decision"})
     if extra:
         raise invalid(extra[0], f"{', '.join(extra)} not used with decision {decision} on a {kind} task")
+    if "message" in allowed and not data.get("message", "").strip():
+        raise invalid("message", "in a conversation delivered needs message: the whole chat message, which the "
+                                 "result hands back as reply for your final reply")
     return decision, data
 
 
@@ -302,6 +311,16 @@ def chat(ctx, task, decision):
                                           if kind == "activity_chat" else {}))])
 
 
+def owed_replies(for_date):
+    """The messages of this date's conversation chat tasks that no result has handed back yet, oldest
+    first, as one reply; they count as handed back from here on. None when there are none."""
+    owed = sorted((r for r in state.stored_tasks() if r.get("for_date") == for_date and r.get("replied") is False),
+                  key=lambda r: r["submitted_at"])
+    for record in owed:
+        state.save_task(dict(record, replied=True))
+    return "\n\n".join(r["message"] for r in owed) or None
+
+
 def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     """Apply one submitted answer; returns the run_result, or a Stop when there is nothing to do."""
     task = state.load_task(task_id)
@@ -312,8 +331,9 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     if task["status"] != "open":
         return done("already_submitted", f"task {task_id} was already submitted", task_id=task_id,
                     previous=task.get("result"))
-    decision, data = parse_input(raw, task["kind"])
     kind = task["kind"]
+    conversation = in_conversation(kind, task.get("options"))
+    decision, data = parse_input(raw, kind, conversation)
     if kind == orch.REPLACED:
         # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
         # the ledger keeps today quiet if Wrist Bridge cannot be reached.
@@ -343,13 +363,19 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = bedtime_card(ctx, task, decision, data)
     else:
         primary = chat(ctx, task, decision)
-    state.save_task(dict(task, status="submitted", result=primary.actions))
+    record = dict(task, status="submitted", result=primary.actions)
+    if "message" in data:
+        record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
+    state.save_task(record)
     followups = []
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx)
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx)
-    result = run_result("submit", [primary, *followups], task_id=task_id)
+    steps = [primary, *followups]
+    # The reply waits for the last task, so the final reply carries every message of the conversation.
+    reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
+    result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))
     if primary.stop is not None and not result["tasks"]:
         return dataclasses.replace(primary.stop, details={**primary.stop.details, "run_result": result})
     return result

@@ -18,15 +18,16 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
 
 `run`, `submit` and the conversation commands print one JSON result:
 
-- `status: done`: nothing is left to write. If `retry_at` is set and the host has only timers,
-  schedule one more run of the same command at that time. Then end.
+- `status: done`: no task is left. Your final reply gives any `reply` in full. If `retry_at` is
+  set and the host has only timers, schedule one more run of the same command at that time.
+  Then end.
 - `status: needs_agent`: handle each entry of `tasks` in order:
   1. Read the file named in its `guide`.
-  2. Write the answer that its `input` describes. `input` lists the decisions, the fields, and
-     their limits.
+  2. Write the answer that its `input` describes. `input` lists the decisions, fields and
+     limits.
   3. Pipe the answer as one JSON object to its `submit.command`.
 
-  `submit` publishes from the evidence in the task and runs any follow-up itself. If its result
+  `submit` publishes from the task's evidence and runs any follow-up itself. If its result
   carries more tasks, handle them the same way.
 - A non-zero exit prints `error.kind`:
   - `config`: fix what the message names.
@@ -48,8 +49,8 @@ stays in the host's run log.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | What is enabled, or whether the watch is syncing | `services status --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Use these references when the
-work needs them:
+Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when the work needs
+them:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status questions.

@@ -56,7 +56,7 @@ class ActivityDeliveryTest(support.CliCase):
         # Until the agent says it sent the review, the same workout is offered again.
         _, again = self.prepare("09:05", channel="chat")
         self.assertEqual(again["evidence"]["activity"]["id"], 101)
-        code, result = self.submit(again, {"decision": "delivered"}, now=at("09:06"))
+        code, result = self.submit(again, {"decision": "delivered", "message": "Strength recorded."}, now=at("09:06"))
         self.assertEqual((code, result["status"]), (0, "done"))
         self.assertEqual(result["actions_taken"][0], {"step": "activity", "result": "delivered", "activity_id": "101"})
         self.assertEqual(result["actions_taken"][1]["result"], "already_sent")  # nothing else to review yet
@@ -68,15 +68,53 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "skip"))
         self.assertEqual(self.activity("20:10", channel="chat")[0], NOTHING_TO_DO)
         # Submitting twice changes nothing.
-        code, out = self.submit(second, {"decision": "delivered"}, now=at("20:11"))
+        code, out = self.submit(second, {"message": "Run recorded."}, now=at("20:11"))
         self.assertEqual((code, out["status"]), (NOTHING_TO_DO, "already_submitted"))
         self.assertEqual(self.bridge.put_calls, [])
         self.assertFalse((self.root / "sent.json").exists())
 
+    def test_a_conversation_writes_each_review_into_its_submit_and_gets_them_all_back_last(self):
+        # The final reply reaches the user only after the last submit, so the reviews come back then.
+        _, first = self.prepare("20:00", channel="chat")
+        delivered = first["input"]["decisions"]["delivered"]
+        self.assertEqual((delivered["required"], list(first["input"]["fields"])), (["message"], ["message"]))
+        code, out = self.submit(first, {"decision": "delivered"}, now=at("20:01"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "message"))
+        code, result = self.submit(first, {"message": "Strength 08:00 recorded."}, now=at("20:01"))
+        self.assertEqual((code, result["status"]), (0, "needs_agent"))
+        self.assertNotIn("reply", result)  # the run's review is still to come
+        follow_up = self.task(result, "activity_chat")
+        self.assertEqual(follow_up["evidence"]["activity"]["id"], 102)
+        # Whichever task for the run the agent submits last, the reply holds both reviews in order.
+        _, detour = self.prepare("20:02", "--activity-id", "102", channel="chat")
+        code, result = self.submit(detour, {"message": "Run 19:00 recorded."}, now=at("20:03"))
+        self.assertEqual((code, result["status"]), (0, "done"))
+        self.assertEqual(result["reply"], "Strength 08:00 recorded.\n\nRun 19:00 recorded.")
+        # A reply is handed back once: a later conversation starts empty, and skip adds nothing.
+        self.rows.append(workout(103, "20:30", "walking"))
+        _, walk = self.prepare("21:30", channel="chat")
+        code, result = self.submit(walk, {"decision": "skip"}, now=at("21:31"))
+        self.assertEqual((code, result["status"]), (0, "done"))
+        self.assertNotIn("reply", result)
+        self.assertEqual(self.bridge.put_calls, [])
+
+    def test_a_job_run_submits_after_the_host_sent_the_message(self):
+        job = ("run", "evening", *support.JOB, "--channel", "chat", "--trigger", "cron", "--tz", TZ,
+               "--services", "activity", "--now", at("20:00"))
+        code, result = self.call(*job)
+        task = self.task(result, "activity_chat")
+        self.assertEqual(task["input"]["decisions"]["delivered"],
+                         {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]})
+        code, out = self.submit(task, {"message": "Strength recorded."}, now=at("20:01"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "message"))
+        code, result = self.submit(task, {}, now=at("20:01"))
+        self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "delivered"))
+        self.assertNotIn("reply", result)
+
     def test_chat_review_of_a_requested_workout(self):
         _, task = self.prepare("20:02", "--activity-id", "101", channel="chat")
         self.assertEqual(task["evidence"]["activity"]["id"], 101)
-        self.submit(task, {}, now=at("20:02"))
+        self.submit(task, {"message": "Strength recorded."}, now=at("20:02"))
         code, out = self.activity("20:03", "--activity-id", "101", channel="chat")
         self.assertEqual((code, out["status"]), (NOTHING_TO_DO, "already_sent"))
         code, out = self.activity("20:03", "--activity-id", "444", channel="chat")
@@ -93,7 +131,7 @@ class ActivityDeliveryTest(support.CliCase):
             self.assertTrue(facts["activities_complete"])
             self.assertEqual(facts["remaining_activities"], remaining)
             ids.add(facts["activity"]["id"])
-            code, result = self.submit(task, {"decision": "delivered"}, now=at("20:00"))
+            code, result = self.submit(task, {"message": f"Workout {facts['activity']['id']}."}, now=at("20:00"))
             self.assertEqual(code, 0, result)
             if remaining:
                 # Each submit hands out the next workout.
