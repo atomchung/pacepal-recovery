@@ -120,7 +120,7 @@ def send_setup_card(bridge, now, lang=None):
                     "test_card_expires_in_min": card["expires_in_min"], "expected_watch_sync_within_min": wait_min}
 
 
-def _test_card_ref(text):
+def test_card_ref(text):
     """(slot, version) of the card that proves the pairing, from its file: "slot:ver", or a bare version of
     the SETUP OK card in the day slot; (None, None) when none was recorded."""
     slot, _, ver = text.rpartition(":")
@@ -128,14 +128,12 @@ def _test_card_ref(text):
 
 
 def _card_placed_at_claim(status, now_ts):
-    """The card Bridge put in place at the claim: one showing now (the SETUP OK card or today's first card),
-    else the next to show; None when the pairing holds no card yet."""
-    placed = [dict(card, slot=slot) for slot, card in (status.get("cards") or {}).items()
-              if isinstance(card, dict) and type(card.get("ver")) is int and type(card.get("show_at")) is int]
-    if not placed:
-        return None
-    showing = [c for c in placed if c["show_at"] <= now_ts]
-    return min(showing or placed, key=lambda c: (not is_setup_card(c), c["show_at"]))
+    """The card Bridge put in place at the claim and showing now: the SETUP OK card, else today's first card;
+    None when no card shows yet, and the assistant sends SETUP OK itself."""
+    showing = [dict(card, slot=slot) for slot, card in (status.get("cards") or {}).items()
+               if isinstance(card, dict) and type(card.get("ver")) is int and type(card.get("show_at")) is int
+               and card["show_at"] <= now_ts and (card.get("expires_at") or now_ts + 1) > now_ts]
+    return min(showing, key=lambda c: (not is_setup_card(c), c["show_at"])) if showing else None
 
 
 def _unpair_previous(url, old_token, new_token, opener):
@@ -202,7 +200,7 @@ def _stage(conn, now, lang, bridge_factory):
     details.update(last_sync_at=status.get("last_sync_at"), watch_lang=status.get("watch_lang"),
                    app_version=status.get("app_version"), paired_at=status.get("paired_at"))
     ver_file = state.setup_card_file(token_file)
-    slot, ver = _test_card_ref(state.read_private_text(ver_file))
+    slot, ver = test_card_ref(state.read_private_text(ver_file))
     if ver is None:
         placed = _card_placed_at_claim(status, int(now.timestamp()))
         if placed is not None:

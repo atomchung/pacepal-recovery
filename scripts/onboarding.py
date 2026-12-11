@@ -51,11 +51,10 @@ HOW = {
     "enter_code": "In the Connect IQ app open the watch, My Watch Faces, PacePal, Settings. Turn on Agent Mode, "
                   "paste the code into the pairing code field and tap Save. PacePal must be the current face.",
     "watch_claims": "The watch claims the code the next time it goes online, within about 5 minutes.",
-    "watch_syncs": "The watch syncs with Wrist Bridge for the first time; keep the phone near the watch.",
-    "test_card": "Hold the center of the PacePal face; the SETUP OK card appears.",
+    "first_card": "In the sync that claims the code the watch brings back today's first card, or the SETUP OK "
+                  "card when no card can show yet; keep the phone near the watch and hold the center of the "
+                  "PacePal face to see it.",
     "chat_summary": "The assistant runs `brief.py morning --preview` and gives the first recovery summary in chat.",
-    "first_card": "The assistant publishes today's first recovery card; it appears on the watch at its time or "
-                  "after the user holds the center of the face.",
     "schedule": "The assistant saves the user's wake time with `brief.py setup` and creates the host jobs it "
                 "lists.",
     "first_auto_run": "The first scheduled run completes on its own.",
@@ -201,15 +200,26 @@ def garmin_stage(garmin):
 
 
 def pair_stage(marks, pairing, bridge, setup_card_ver):
-    """Pairing from the code the assistant gets to the SETUP OK card on the watch."""
+    """Pairing and the first advice: from the code the assistant gets to the first card on the watch, with
+    the first summary in chat given while the user enters the code."""
     status, problem = bridge
     steps = [
         _step("get_code", "assistant", "todo", command="python3 scripts/brief.py pair --host <kind> [--source site|watch]"),
         _step("enter_code", "user", "todo"),
         _step("watch_claims", "watch", "todo"),
-        _step("watch_syncs", "watch", "todo"),
-        _step("test_card", "user", "todo"),
+        _step("first_card", "watch", "todo"),
     ]
+    summary = _step("chat_summary", "assistant", "done" if marks.get("first_summary_at") else "todo",
+                    command="python3 scripts/brief.py morning --preview")
+    stage_out, linked = _pair_steps(marks, pairing, status, problem, setup_card_ver, steps)
+    stage_out["steps"].append(summary)
+    if stage_out["state"] == "done" and summary["state"] != "done":
+        stage_out["state"] = "todo"
+        summary["state"] = "current"
+    return stage_out, linked
+
+
+def _pair_steps(marks, pairing, status, problem, setup_card_ver, steps):
 
     def mark_done(n):
         for step in steps[:n]:
@@ -225,7 +235,7 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
         steps[0].update(state="blocked", problem="code_expired")
         return _stage("pair", "todo", steps), False
     if stage == "watch_claimed":
-        # The watch has the credential; `pair --wait` moves the token over and sends SETUP OK.
+        # The watch has the credential; `pair --wait` moves the token over.
         mark_done(3)
         steps[3].update(state="waiting", command="python3 scripts/brief.py pair --wait", by="assistant",
                         wait_min=FIRST_SYNC_MINUTES)
@@ -241,52 +251,33 @@ def pair_stage(marks, pairing, bridge, setup_card_ver):
         return _stage("pair", "todo", steps), False
 
     paired_at = status.get("paired_at") if type(status.get("paired_at")) is int else None
-    cards = [c for c in _cards(status) if paired_at is None or c["show_at"] >= paired_at]
-    real_seen = any(c["kind"] == "real" and c["fetched"] for c in cards) or bool(marks.get("first_card_seen_at"))
-    setup_seen = (any(c["kind"] == "setup" and c["fetched"] for c in cards)
-                  or any(c["ver"] == setup_card_ver and c["viewed"] for c in cards if setup_card_ver is not None)
-                  or bool(marks.get("test_card_seen_at")))
+    # Every card Bridge returns belongs to this pairing; one written with the code shows before the claim.
+    cards = _cards(status)
+    seen = (any(c["fetched"] for c in cards)
+            or any(c["ver"] == setup_card_ver and c["viewed"] for c in cards if setup_card_ver is not None)
+            or bool(marks.get("test_card_seen_at")) or bool(marks.get("first_card_seen_at")))
     mark_done(3)
-    if watch_linked(status) or setup_seen or real_seen:
+    if seen:
         steps[3]["state"] = "done"
-    else:
-        steps[3].update(state="waiting", wait_min=first_sync_wait(paired_at, time.time())[0])
-        return _stage("pair", "todo", steps), True
-    if setup_seen or real_seen:
-        steps[4]["state"] = "done"
         return _stage("pair", "done", steps), True
-    if setup_card_ver is None and not any(c["kind"] == "setup" for c in cards) and not marks.get("test_card_ver"):
-        # No SETUP OK card on Bridge for this pairing: the assistant sends one first.
-        steps[4].update(state="current", by="assistant", command="python3 scripts/brief.py pair --wait")
+    if not watch_linked(status):
+        steps[3].update(state="waiting", wait_min=first_sync_wait(paired_at, time.time())[0])
+    elif setup_card_ver is None and not cards and not marks.get("test_card_ver"):
+        # The watch synced and Bridge holds no card for it (an older Bridge): `pair --wait` sends SETUP OK.
+        steps[3].update(state="current", by="assistant", command="python3 scripts/brief.py pair --wait")
     else:
-        steps[4]["state"] = "current"
+        steps[3].update(state="current", by="user")
     return _stage("pair", "todo", steps), True
 
 
-def advice_stage(channel, marks, bridge_status, now_ts, fmt_time):
+def advice_stage(marks):
+    """The chat path's first advice: the first recovery summary in chat. On the watch path it is a step of
+    pairing."""
     summary = _step("chat_summary", "assistant",
                     "done" if marks.get("first_summary_at") else "todo",
                     command="python3 scripts/brief.py morning --preview")
-    if channel != "watch":
-        _first_open([summary])
-        return _stage("first_advice", "done" if summary["state"] == "done" else "todo", [summary])
-    card = _step("first_card", "assistant", "todo")
-    paired_at = (bridge_status or {}).get("paired_at") if isinstance(bridge_status, dict) else None
-    cards = [c for c in _cards(bridge_status)
-             if c["kind"] == "real" and (type(paired_at) is not int or c["show_at"] >= paired_at)]
-    if any(c["fetched"] for c in cards) or marks.get("first_card_seen_at"):
-        card["state"] = "done"
-    else:
-        pending = sorted(c["show_at"] for c in cards)
-        future = [t for t in pending if t > now_ts]
-        if future:
-            card.update(state="waiting", by="watch", when=fmt_time(future[0]))
-        elif pending:
-            card.update(state="waiting", by="user", how="Hold the center of the PacePal face to sync; today's "
-                                                         "recovery card appears.")
-    steps = [summary, card]
-    _first_open(steps)
-    return _stage("first_advice", "done" if _done(steps) else "todo", steps)
+    _first_open([summary])
+    return _stage("first_advice", "done" if summary["state"] == "done" else "todo", [summary])
 
 
 def next_scheduled_run(jobs, now_ts):
@@ -347,7 +338,8 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
     if channel == "watch":
         pair, _ = pair_stage(marks, pairing, bridge, setup_card_ver)
         stages.append(pair)
-    stages.append(advice_stage(channel, marks, status, now_ts, fmt_time))
+    else:
+        stages.append(advice_stage(marks))
     if not once:
         stages.append(daily_stage(marks, selection, jobs, gaps, status if channel == "watch" else None,
                                   now_ts, fmt_time))
@@ -395,11 +387,11 @@ def while_waiting(current, stages):
 
     garmin = by_key.get("garmin")
     garmin_done = garmin is not None and garmin["state"] == "done"
-    advice = by_key.get("first_advice")
-    if advice is not None and advice is not current and garmin_done:
-        summary = next((s for s in advice["steps"] if s["key"] == "chat_summary"), None)
+    summary_stage = by_key.get("pair") or by_key.get("first_advice")
+    if summary_stage is not None and garmin_done:
+        summary = next((s for s in summary_stage.get("steps", ()) if s["key"] == "chat_summary"), None)
         if summary is not None and summary["state"] != "done":
-            add("first_advice", dict(summary, state="current"))
+            add(summary_stage["key"], dict(summary, state="current"))
     daily = by_key.get("daily")
     if daily is not None and daily is not current:
         schedule = next((s for s in daily["steps"] if s["key"] == "schedule"), None)
