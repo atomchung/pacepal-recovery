@@ -331,6 +331,14 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["stage"], "test_card_seen")
         self.assertEqual(out["first_cards"]["tasks"], [])
 
+    def test_the_code_comes_back_when_the_first_cards_fail(self):
+        def broken():
+            raise RuntimeError("unexpected Garmin data")
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=broken, bridge_factory=self.agent)
+        self.assertEqual((out["status"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertNotIn("first_cards", out)
+
     def test_cards_for_the_pairing_in_progress_use_its_pending_token(self):
         self.pair()
         self.assertEqual(bridge_client.make_bridge(URL, str(self.token_file), pairing=True).token, TOKEN)

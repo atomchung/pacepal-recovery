@@ -277,7 +277,10 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     if tz_name or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
         options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
                                bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
-        cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
+        try:
+            cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
+        except Exception:  # the code is issued and saved: never lose it to a card that failed
+            cards = {"status": "error"}
         if cards.get("status") != "error":
             # An older Bridge refuses cards before the claim: the SETUP OK card then comes after it.
             result["first_cards"] = cards

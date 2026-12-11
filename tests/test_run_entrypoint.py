@@ -120,7 +120,7 @@ class RunEntrypointTest(support.CliCase):
                       "--now", "2026-01-10T09:00:00+08:00")
         self.assertEqual(res["config"]["schedule"]["wake"], "07:15")
         self.assertEqual(res["config"]["schedule"]["wake_source"], "garmin_median_14d")
-        self.assertIn("07:15 is when the user usually woke", res["say"])
+        self.assertIn("07:15 is when the user usually woke", res["next"]["say"])
         self.assertEqual(res["config"]["schema_version"], services.SCHEMA_VERSION)
         self.assertEqual([t["trigger"] for t in res["required_triggers"]], ["schedule", "schedule", "webhook"])
         # Each job command carries every choice, so a host that starts each run fresh needs no saved file.

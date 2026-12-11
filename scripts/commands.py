@@ -497,11 +497,12 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
+    wake_say = None
     if wake_source == "garmin_median_14d":
         # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
-        result["say"] = (f"{wake} is when the user usually woke in the last two weeks, from Garmin. Create the "
-                         "jobs, then tell them this time and ask in the same reply whether it is right; if they "
-                         "give another time, run `setup` again with `--wake HH:MM`.")
+        wake_say = (f"{wake} is when the user usually woke in the last two weeks, from Garmin. Create the jobs, "
+                    "then tell them this time and ask in the same reply whether it is right; if they give another "
+                    "time, run `setup` again with `--wake HH:MM`.")
     if args.channel == "watch" and first_cards_due(args.token_file):
         # A pairing that finished without a timezone sent no first cards; without this the first
         # scheduled run, often the next morning, would be the first card the user sees.
@@ -510,7 +511,10 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
                                bridge_url=args.bridge_url, token_file=args.token_file, host=host)
         result["first_cards"] = first_cards(options, args.now, garmin_factory, bridge_factory, command="setup")
         if result["first_cards"].get("status") == "needs_agent":
-            result["next"] = nxt(FIRST_CARDS_SAY + " Then create the host jobs in required_triggers.")
+            say = FIRST_CARDS_SAY + " Then create the host jobs in required_triggers."
+            result["next"] = nxt(f"{say} {wake_say}" if wake_say else say)
+    if wake_say and "next" not in result:
+        result["next"] = nxt(wake_say)
     return result
 
 
