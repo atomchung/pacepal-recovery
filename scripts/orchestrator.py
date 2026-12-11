@@ -354,14 +354,13 @@ def bedtime_watch(ctx, *, force=False, unworn=False):
         ev.parse_hhmm(ctx.options.wake, "--wake")
     opts = ctx.options
     facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True, unworn=unworn)
-    card = None
+    card, lang = None, card_lang(opts.lang, status)
     if not isinstance(facts, errors.Stop):
         anchor = dt.date.fromisoformat(facts["night_of"])
         _, in_bed_by, remind_at = ev.bedtime_schedule(anchor, ev.parse_hhmm(facts["wake"], "wake"),
                                                       facts["need_minutes"], facts["fall_asleep_buffer_minutes"],
                                                       opts.lead, tz=ctx.tz)
-        card = build_bedtime_card(facts, ctx.tz, ctx.now, in_bed_by, remind_at,
-                                  lang=card_lang(opts.lang, status))
+        card = build_bedtime_card(facts, ctx.tz, ctx.now, in_bed_by, remind_at, lang=lang)
     stop = facts if isinstance(facts, errors.Stop) else card if isinstance(card, errors.Stop) else None
     if stop is not None:
         ctx.bridge.check_in("bedtime", night, "not_synced" if stop.kind == errors.NOT_READY else "quiet",
@@ -372,8 +371,10 @@ def bedtime_watch(ctx, *, force=False, unworn=False):
     outcome, ver = publish(ctx.bridge, "bedtime", payload)
     if isinstance(outcome, errors.Stop):
         return Step.stopped("bedtime", outcome)
-    return Step([action("bedtime", outcome, ver=ver, in_bed_by=facts["in_bed_by"], remind_at=facts["remind_at"],
+    step = Step([action("bedtime", outcome, ver=ver, in_bed_by=facts["in_bed_by"], remind_at=facts["remind_at"],
                         show_at_local=ctx.local(card["show_at"]), card=card)])
+    step.mirror = chat_mirror(ctx, step.actions, lang)
+    return step
 
 
 def bedtime_chat(ctx, *, force=False):
@@ -738,27 +739,22 @@ def mirror_text(slot, card, ver, lang):
     return "\n".join(line for line in lines if line)
 
 
-def chat_mirror(ctx, task, step):
-    """The chat copy of the card a host job's answer put on the watch, or None.
+# (action step, result) of a card put on the watch -> the card's slot in the chat copy. A quiet
+# rewrite of today's advice (morning_refresh) stays on the long-press and is not copied.
+_MIRRORED = {("morning", "published"): "morning", ("activity", "published"): "day",
+             ("bedtime", "published"): "bedtime", ("bedtime", "rewritten"): "bedtime"}
 
-    The morning card and a workout review are copied once Wrist Bridge publishes them. Tonight's
-    bedtime card is copied when the evening run's rewrite is answered, rewritten or kept, so a night
-    gets one copy of its final card. Conversations reply in chat themselves, and a user who turned the
-    copy off (`setup --no-mirror-chat`) gets none."""
+
+def chat_mirror(ctx, actions, lang):
+    """The chat copy of the cards these actions put on Wrist Bridge, one after another, or None.
+
+    Every morning card, workout review and bedtime card a host job puts on Wrist Bridge is copied as
+    it goes up, so the copy never waits for a later job: tonight's bedtime card goes with the morning
+    card that publishes it, and again only when it is rewritten. Conversations reply in chat
+    themselves, and a user who turned the copy off (`setup --no-mirror-chat`) gets none."""
     options = ctx.options
     if options.channel != "watch" or not options.trigger or not options.mirror_chat:
         return None
-    kind, snap = task["kind"], task["snapshot"]
-    lang = snap.get("card_lang")
-    for act in step.actions:
-        if kind == "morning_card" and act["step"] == "morning" and act["result"] == "published":
-            return mirror_text("morning", act["card"], act["ver"], lang)
-        if kind == "activity_card" and act["step"] == "activity" and act["result"] == "published":
-            return mirror_text("day", act["card"], act["ver"], lang)
-        if kind == BEDTIME_COACH and act["step"] == "bedtime":
-            if act["result"] == "rewritten":
-                return mirror_text("bedtime", act["card"], act["ver"], lang)
-            current = snap.get("current") or {}
-            if act["result"] == "unchanged" and current.get("expires_at", 0) > ctx.now_ts:
-                return mirror_text("bedtime", current, current.get("ver"), lang)
-    return None
+    texts = [mirror_text(_MIRRORED[(a["step"], a["result"])], a["card"], a["ver"], lang)
+             for a in actions if (a["step"], a["result"]) in _MIRRORED and a.get("card") and a.get("ver")]
+    return "\n\n".join(texts) or None

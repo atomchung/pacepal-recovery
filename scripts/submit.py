@@ -392,7 +392,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = bedtime_card(ctx, task, decision, data)
     else:
         primary = chat(ctx, task, decision)
-    primary.mirror = orch.chat_mirror(ctx, task, primary)
+    primary.mirror = orch.chat_mirror(ctx, primary.actions, task["snapshot"].get("card_lang"))
     record = dict(task, status="submitted", result=primary.actions)
     if "message" in data:
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
@@ -407,5 +407,6 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
     result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))
     if primary.stop is not None and not result["tasks"]:
+        result.pop("chat_mirror", None)  # a stopped run stays quiet, whatever else it published
         return dataclasses.replace(primary.stop, details={**primary.stop.details, "run_result": result})
     return result

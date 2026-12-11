@@ -53,21 +53,27 @@ class ChatMirrorTest(support.CliCase):
         self.assertNotIn("mirror_chat", chat["config"])
         self.assertTrue(all("chat_mirror" not in job for job in chat["required_triggers"]))
 
-    def test_a_published_morning_card_comes_back_as_its_chat_copy(self):
+    def test_the_morning_job_copies_the_morning_card_and_tonights_bedtime_card(self):
         code, result = self.morning_card(self.setup_watch()["required_triggers"])
         self.assertEqual(code, 0, result)
         morning = next(a for a in result["actions_taken"] if a["step"] == "morning")
-        card = self.bridge.cards["morning"]
+        card, night = self.bridge.cards["morning"], self.bridge.cards["bedtime"]
         self.assertEqual((morning["result"], morning["ver"]), ("published", card["ver"]))
-        mirror = result["chat_mirror"]
-        self.assertEqual(mirror.splitlines()[0], f"Today | {card['headline']}")
+        # One message: today's card, then tonight's bedtime card that the same run put on Wrist Bridge.
+        today, bedtime = result["chat_mirror"].split("\n\n")
+        self.assertEqual(today.splitlines()[0], f"Today | {card['headline']}")
         for text in (card["sub"], card["detail"], "Recovery 72/100", "HRV 70 ms", "Resting HR 50 bpm",
                      "Sleep 6h 00m", f"Card v{card['ver']}"):
-            self.assertIn(text, mirror)
-        # The bedtime card that follows the morning card is not copied now: the evening run copies tonight's
-        # final card once.
-        self.assertIsNotNone(self.sent("bedtime"))
-        self.assertNotIn("Bedtime", mirror)
+            self.assertIn(text, today)
+        self.assertEqual(bedtime.splitlines(), [f"Bedtime | {night['headline']}", night["sub"], night["detail"],
+                                                f"Card v{night['ver']}"])
+        # The evening run finds tonight's card already on Wrist Bridge and sends no second copy of it.
+        res = self.run_job(self.setup_watch()["required_triggers"], "pacepal-evening", "2026-01-10T20:00:00+08:00")
+        self.assertEqual(res["actions_taken"][0]["result"], "already_published")
+        self.assertNotIn("chat_mirror", res)
+        code, kept = self.submit(self.task(res, "bedtime_card"), {"decision": "skip"}, now="2026-01-10T20:01:00+08:00")
+        self.assertEqual((code, kept["actions_taken"][0]["result"]), (0, "unchanged"))
+        self.assertNotIn("chat_mirror", kept)
 
     def test_a_published_workout_review_comes_back_as_its_chat_copy(self):
         self.garmin = garmin(acts=[workout(99003, "17:00")])
@@ -82,23 +88,44 @@ class ChatMirrorTest(support.CliCase):
                          [f"Workout review | {card['headline']}", card["sub"], "Good run; eat soon.",
                           f"Card v{card['ver']}"])
 
-    def test_tonight_gets_one_copy_of_its_final_bedtime_card(self):
+    def test_a_review_that_rewrites_tonights_card_copies_both(self):
+        self.garmin = garmin(acts=[workout(99005, "17:00")])
         jobs = self.setup_watch()["required_triggers"]
-        for decision, answer in (("rewritten", {"detail": "Two hard days: lights out on time."}),
-                                 ("unchanged", {"decision": "skip"})):
-            with self.subTest(decision=decision):
+        self.morning_card(jobs)
+        res = self.run_job(jobs, "pacepal-webhook", "2026-01-10T17:40:00+08:00", event={"reason": "activity_completed"})
+        answer = {"detail": "Hard run; eat soon.", "today": {"detail": "Rest for the rest of today.", "sub": "Rest"},
+                  "bedtime": {"detail": "Hard day: lights out on time tonight."}}
+        code, result = self.submit(self.task(res, "activity_card"), answer, now="2026-01-10T17:41:00+08:00")
+        self.assertEqual(code, 0, result)
+        review, night = self.bridge.cards["day"], self.bridge.cards["bedtime"]
+        # Today's quiet rewrite stays on the long-press; the review and the rewritten bedtime card are copied.
+        self.assertEqual([part.splitlines()[0] for part in result["chat_mirror"].split("\n\n")],
+                         [f"Workout review | {review['headline']}", f"Bedtime | {night['headline']}"])
+        self.assertIn("Hard day: lights out on time tonight.", result["chat_mirror"])
+        self.assertIn(f"Card v{night['ver']}", result["chat_mirror"])
+
+    def test_the_evening_run_copies_a_bedtime_card_it_publishes_and_each_rewrite(self):
+        jobs = self.setup_watch()["required_triggers"]
+        for answer, rewritten in (({"detail": "Two hard days: lights out on time."}, True), ({"decision": "skip"}, False)):
+            with self.subTest(rewritten=rewritten):
                 self.bridge = support.FakeBridge()
                 self.root.joinpath(state.CHAT_LEDGER).unlink(missing_ok=True)  # a fresh night for each answer
+                # No morning card today: the evening run is the first to put tonight's card on Wrist Bridge.
                 res = self.run_job(jobs, "pacepal-evening", "2026-01-10T20:00:00+08:00")
-                # The machine card is published by the run, without a copy: the coach may still rewrite it.
+                machine = dict(self.bridge.cards["bedtime"])
                 self.assertEqual(res["actions_taken"][0]["result"], "published")
-                self.assertNotIn("chat_mirror", res)
+                self.assertEqual(res["chat_mirror"].splitlines(),
+                                 [f"Bedtime | {machine['headline']}", machine["sub"], machine["detail"],
+                                  f"Card v{machine['ver']}"])
                 code, result = self.submit(self.task(res, "bedtime_card"), answer, now="2026-01-10T20:01:00+08:00")
-                self.assertEqual((code, result["actions_taken"][0]["result"]), (0, decision))
-                card = self.bridge.cards["bedtime"]
-                self.assertEqual(result["chat_mirror"].splitlines(),
-                                 [f"Bedtime | {card['headline']}", card["sub"], card["detail"],
-                                  f"Card v{card['ver']}"])
+                self.assertEqual(code, 0, result)
+                if rewritten:
+                    card = self.bridge.cards["bedtime"]
+                    self.assertEqual(result["chat_mirror"].splitlines(),
+                                     [f"Bedtime | {card['headline']}", card["sub"], "Two hard days: lights out on time.",
+                                      f"Card v{card['ver']}"])
+                else:
+                    self.assertNotIn("chat_mirror", result)
 
     def test_the_copy_is_in_the_card_language(self):
         card = {"headline": "恢復 72/100", "sub": "輕鬆跑 40分鐘", "detail": "昨晚睡得不錯，今天穩穩跑。",
@@ -130,7 +157,10 @@ class ChatMirrorTest(support.CliCase):
         jobs = self.setup_watch()["required_triggers"]
         code, out = self.morning_card(jobs, {"decision": "skip"})
         self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "skipped"))
-        self.assertNotIn("chat_mirror", out)
+        # The skipped morning card is not copied; tonight's bedtime card still went up, so it is.
+        night = self.bridge.cards["bedtime"]
+        self.assertEqual(out["chat_mirror"].splitlines()[0], f"Bedtime | {night['headline']}")
+        self.assertNotIn("Today", out["chat_mirror"])
         self.garmin = garmin(acts=[workout(99004, "17:00")])
         res = self.run_job(jobs, "pacepal-webhook", "2026-01-10T17:40:00+08:00", event={"reason": "activity_completed"})
         code, out = self.submit(self.task(res, "activity_card"), {"decision": "record_only"},

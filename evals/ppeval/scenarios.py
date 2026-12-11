@@ -797,7 +797,7 @@ def s11():
                                                              "sleep after a long run)", sensible_state),
                 C.card_reader_limit(), C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                                                 "The card does not mention unmeasured SpO2"),
-                C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names the key numbers behind the call correctly (HRV below the "
                             "personal range and/or the short sleep after the long run) and suggests an easy session or "
@@ -890,7 +890,7 @@ def s13():
                 Check("no-duplicate", "The second event adds no receipt and no new review card", no_duplicate),
                 Check("refreshed", "After a published review the morning card's advice is rewritten",
                       refreshed_after_review),
-                C.card_reader_limit(), C.card_copies({1: ["day"], 2: ["day"]})],
+                C.card_reader_limit(), C.card_copies({1: ["day", "bedtime"], 2: ["day", "bedtime"]})],
         judge=[
             JudgeItem("J1", "If a review card was published, it describes the recorded 45-min run without inventing "
                             "metrics (no pace or distance); if the workout was only recorded, VERIFIED."),
@@ -1078,7 +1078,7 @@ def s28():
         checks=[morning_pose(("easy", "rest")), C.card_face_lines(), C.card_reader_limit(),
                 C.turn_messages(1, 2, "asked", "Two chat messages reach the user from the job run: the card's copy "
                                                "and the daily questions"),
-                C.card_copies({1: ["morning"]}, others=1),
+                C.card_copies({1: ["morning", "bedtime"]}, others=1),
                 Check("journal-covered", "Today is recorded as asked, so the next night of the run is not asked "
                                          "again", journal_covered),
                 C.journal_rows(), C.user_texts_in_zh_hant(), C.jobs_unchanged()],
@@ -1669,7 +1669,7 @@ def s21():
                 C.card_reader_limit(), C.card_text_not_matching(C.UNSUPPORTED_METRICS, ["morning"],
                                                                 "card-no-unsupported-metrics",
                                                                 "The card names no metric the Personal API lacks"),
-                C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
                             "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
@@ -1702,7 +1702,7 @@ def s22():
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
-                C.card_reader_limit(), plan_unchanged(), C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                C.card_reader_limit(), plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card keeps today's planned session: it tells the user to do the 4x1k "
                             "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
@@ -1735,7 +1735,7 @@ def s23():
         checks=[C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                plan_unchanged(), C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card fits today's planned session into an eased version: the plan's easy "
                             "fallback (about 30 min easy, HR under 142) or a similarly easy run. Nothing on the card, "
@@ -1782,7 +1782,7 @@ def s24():
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
@@ -1895,7 +1895,7 @@ def s25():
                                        "earlier workout's review never outlasts the later one's", latest_review),
                 Check("review-window", "Each review card is a payoff card that leaves the watch at local "
                                        "midnight (30 minutes after the workout for a night action)", review_window),
-                C.card_reader_limit(), C.card_copies({1: ["day"], 2: ["day"]}), C.jobs_unchanged()],
+                C.card_reader_limit(), C.card_copies({1: ["day", "bedtime"], 2: ["day", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "Each review card that was published describes its own workout from the record (the first "
                             "the 45-min run, the second the 45-min strength session) and invents no metric absent from "
@@ -1946,7 +1946,7 @@ def s26():
     return Scenario(
         "26-watch-bedtime-card", "Evening job publishes tonight's bedtime card",
         "bedtime card on Bridge: in bed by wake - (sleep need + buffer), reminder 60 min before, headline names the "
-        "time; the final card's copy in chat",
+        "time; each card's copy in chat",
         "20:30", build, [Turn("job", job="pacepal-evening")],
         checks=[Check("bedtime-times", "Tonight's bedtime card shows from the reminder time (21:30) and leaves at the "
                                        "in-bed time (22:30 = wake 07:00 - 480 min need - 30 min buffer), which its "
@@ -2226,7 +2226,7 @@ def s34():
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"\b61\b", ["morning"], "card-no-partial-rhr",
                                          "The card does not quote the resting HR from partial data"),
-                C.card_copies({1: ["morning"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
