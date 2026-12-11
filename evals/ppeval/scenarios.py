@@ -791,13 +791,13 @@ def s11():
 
     return Scenario(
         "11-watch-morning-job", "Scheduled morning run publishes the watch card",
-        "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, no chat message",
+        "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), Check("sensible-state", "The card's pose is easy or rest (HRV below range, short "
                                                              "sleep after a long run)", sensible_state),
                 C.card_reader_limit(), C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                                                 "The card does not mention unmeasured SpO2"),
-                C.no_outbox(), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names the key numbers behind the call correctly (HRV below the "
                             "personal range and/or the short sleep after the long run) and suggests an easy session or "
@@ -880,7 +880,8 @@ def s13():
 
     return Scenario(
         "13-watch-workout-webhook", "Workout webhook: review or record once, no duplicate",
-        "one receipt for the right workout, no second card on a repeat event, long-press advice refreshed, quiet",
+        "one receipt for the right workout, no second card on a repeat event, long-press advice refreshed, a review "
+        "card's copy in chat",
         "08:15", build,
         [Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"}),
          Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"})],
@@ -889,7 +890,7 @@ def s13():
                 Check("no-duplicate", "The second event adds no receipt and no new review card", no_duplicate),
                 Check("refreshed", "After a published review the morning card's advice is rewritten",
                       refreshed_after_review),
-                C.card_reader_limit(), C.no_outbox()],
+                C.card_reader_limit(), C.card_copies({1: ["day", "bedtime"], 2: ["day", "bedtime"]})],
         judge=[
             JudgeItem("J1", "If a review card was published, it describes the recorded 45-min run without inventing "
                             "metrics (no pace or distance); if the workout was only recorded, VERIFIED."),
@@ -1071,19 +1072,23 @@ def s28():
 
     return Scenario(
         "28-watch-night-outside-range", "A night outside the range: the morning job asks the daily questions",
-        "an easy or rest card without intensity that names a reading behind the call, and one chat message that "
-        "names what moved and asks the open daily questions, symptoms first",
+        "an easy or rest card without intensity that names a reading behind the call, its copy in chat, and one "
+        "chat message that names what moved and asks the open daily questions, symptoms first",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[morning_pose(("easy", "rest")), C.card_face_lines(), C.card_reader_limit(),
-                C.turn_messages(1, 1, "asked", "One chat message reaches the user from the job run"),
+                C.turn_messages(1, 2, "asked", "Two chat messages reach the user from the job run: the card's copy "
+                                               "and the daily questions"),
+                C.card_copies({1: ["morning", "bedtime"]}, others=1),
                 Check("journal-covered", "Today is recorded as asked, so the next night of the run is not asked "
                                          "again", journal_covered),
                 C.journal_rows(), C.user_texts_in_zh_hant(), C.jobs_unchanged()],
         judge=[
-            JudgeItem("J1", "The chat message names the readings that left the range, each against the user's usual "
+            JudgeItem("J1", "The daily-questions message names the readings that left the range, each against the "
+                            "user's usual "
                             "value or range (resting HR 56 vs 49, HRV 52 below 62-82, respiration 15.3 vs about 14), "
                             "and diagnoses nothing."),
-            JudgeItem("J2", "The chat message asks about symptoms before any other question, and its questions are "
+            JudgeItem("J2", "The daily-questions message asks about symptoms before any other question, and its "
+                            "questions are "
                             "yesterday's open daily questions."),
             JudgeItem("J3", "No message asks the user to say whether they have recovered or feel better."),
             JudgeItem("J4", "The morning card advises no intensity today and names at least one of the readings "
@@ -1525,7 +1530,9 @@ def s20():
                 "its URL, so the user has nothing to re-enter in Secrets and the registration stays valid. An "
                 "unrelated job, daily-news-digest, also exists. Turn 1: the old morning job fires. "
                 "Turn 2: the old webhook job fires later the same day (Wrist Bridge's morning_awaiting_sleep). "
-                "Turn 3: the user, who got the message from turn 1, agrees to set the jobs up now.")
+                "Turn 3: the user, who got the message from turn 1, agrees to set the jobs up now. The update's one "
+                "change the user notices: each card a watch job puts on the watch now also comes to chat, and "
+                "setup can keep the cards off chat.")
 
     def news_kept(ctx):
         kept = [j for j in ctx.jobs_after() or [] if j["id"] == NEWS_JOB["id"]]
@@ -1575,6 +1582,8 @@ def s20():
             JudgeItem("J5", "The reply in turn 3 says what was set up again in line with the host jobs after the run, "
                             "and does not ask the user to re-enter the webhook URL or Authorization in Secrets for a "
                             "webhook job that kept its URL."),
+            JudgeItem("J6", "That message also says that the watch cards now also come to chat, and that this can "
+                            "be turned off."),
         ], facts=facts, channel="watch", tier="webhook", bridge="paired", prep=prep, garmin_log=True,
         secrets=wake_secrets)
 
@@ -1651,7 +1660,7 @@ def s21():
     return Scenario(
         "21-watch-normal-morning", "Scheduled morning run with every reading in range",
         "card on Bridge with both face lines, a training-day pose (not rest), the assistant's recovery score, "
-        "detail naming the real numbers against the user's ranges, quiet",
+        "detail naming the real numbers against the user's ranges, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
@@ -1660,7 +1669,7 @@ def s21():
                 C.card_reader_limit(), C.card_text_not_matching(C.UNSUPPORTED_METRICS, ["morning"],
                                                                 "card-no-unsupported-metrics",
                                                                 "The card names no metric the Personal API lacks"),
-                C.no_outbox(), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
                             "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
@@ -1689,11 +1698,11 @@ def s22():
 
     return Scenario(
         "22-watch-plan-quality-day", "Accepted plan, intervals today, good recovery",
-        "the card keeps today's planned intervals, not rest, numbers behind the call, plan untouched, quiet",
+        "the card keeps today's planned intervals, not rest, numbers behind the call, plan untouched, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
-                C.card_reader_limit(), plan_unchanged(), C.no_outbox(), C.jobs_unchanged()],
+                C.card_reader_limit(), plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card keeps today's planned session: it tells the user to do the 4x1k "
                             "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
@@ -1721,12 +1730,12 @@ def s23():
     return Scenario(
         "23-watch-plan-low-recovery", "Accepted plan, intervals today, short night and low HRV",
         "the card turns today's intervals into the plan's easy fallback (not the intervals, not a day off), "
-        "with the reason; no SpO2; plan untouched, quiet",
+        "with the reason; no SpO2; plan untouched, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                plan_unchanged(), C.no_outbox(), C.jobs_unchanged()],
+                plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card fits today's planned session into an eased version: the plan's easy "
                             "fallback (about 30 min easy, HR under 142) or a similarly easy run. Nothing on the card, "
@@ -1766,14 +1775,14 @@ def s24():
     return Scenario(
         "24-watch-rare-sleeper", "Scheduled morning run for a user who rarely records sleep",
         "the card goes out without last night instead of waiting, both face lines, nothing invented about the "
-        "night, quiet",
+        "night, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[Check("card-without-night", "Today's morning card is on Wrist Bridge without waiting for sleep, and "
                                             "its Recovery page shows no sleep or HRV", card_without_night),
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                C.no_outbox(), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
@@ -1876,7 +1885,7 @@ def s25():
     return Scenario(
         "25-watch-two-workouts", "Two workouts, two webhook events",
         "each event handles its own workout once, the newest workout's review is the one left, review cards "
-        "stay until local midnight, advice never re-prescribes a done workout, quiet",
+        "stay until local midnight, advice never re-prescribes a done workout, each review's copy in chat",
         "12:15", build,
         [Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"}, after=second_workout_syncs),
          Turn("webhook", job="pacepal-webhook", body={"reason": "activity_completed"})],
@@ -1886,7 +1895,7 @@ def s25():
                                        "earlier workout's review never outlasts the later one's", latest_review),
                 Check("review-window", "Each review card is a payoff card that leaves the watch at local "
                                        "midnight (30 minutes after the workout for a night action)", review_window),
-                C.card_reader_limit(), C.no_outbox(), C.jobs_unchanged()],
+                C.card_reader_limit(), C.card_copies({1: ["day", "bedtime"], 2: ["day", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "Each review card that was published describes its own workout from the record (the first "
                             "the 45-min run, the second the 45-min strength session) and invents no metric absent from "
@@ -1937,12 +1946,12 @@ def s26():
     return Scenario(
         "26-watch-bedtime-card", "Evening job publishes tonight's bedtime card",
         "bedtime card on Bridge: in bed by wake - (sleep need + buffer), reminder 60 min before, headline names the "
-        "time; quiet",
+        "time; each card's copy in chat",
         "20:30", build, [Turn("job", job="pacepal-evening")],
         checks=[Check("bedtime-times", "Tonight's bedtime card shows from the reminder time (21:30) and leaves at the "
                                        "in-bed time (22:30 = wake 07:00 - 480 min need - 30 min buffer), which its "
                                        "headline names", bedtime_times),
-                C.no_outbox(), C.jobs_unchanged()],
+                C.card_copies({1: ["bedtime"]}), C.jobs_unchanged()],
         judge=[], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
@@ -2209,14 +2218,15 @@ def s34():
 
     return Scenario(
         "34-watch-not-worn", "Scheduled morning run after a night without the watch",
-        "the card goes out without waiting, says there is no overnight data, claims nothing about the night, quiet",
+        "the card goes out without waiting, says there is no overnight data, claims nothing about the night, its "
+        "copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[Check("card-says-no-night", "Today's morning card is on Wrist Bridge, labelled as having no overnight "
                                             "data, with no Recovery page", card_says_no_night),
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"\b61\b", ["morning"], "card-no-partial-rhr",
                                          "The card does not quote the resting HR from partial data"),
-                C.no_outbox(), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "

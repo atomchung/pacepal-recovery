@@ -615,12 +615,14 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     host = agent_host(args.host)
     # The card language the user chose over the watch's, kept until `--lang watch` drops it.
     lang = (saved or {}).get("lang") if args.lang is None else None if args.lang == services.FOLLOW_WATCH else args.lang
+    # Watch cards also go to chat unless the user turned that off, now or in the saved setup.
+    mirror = args.mirror_chat if args.mirror_chat is not None else (saved or {}).get("mirror_chat", True)
     config = {"schema_version": services.SCHEMA_VERSION, "channel": args.channel, "timezone": str(tz),
               "services": enabled, "trigger_tier": args.trigger,
               "schedule": {"wake": wake, "wake_source": wake_source, "buffer_min": buffer_min,
                            "lead_min": lead_min, "evening_at": evening_at},
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {}),
-              **({"lang": lang} if lang else {})}
+              **({"lang": lang} if lang else {}), **({"mirror_chat": mirror} if args.channel == "watch" else {})}
     local_fs_ok = True
     try:
         services.save_setup(config)
@@ -628,7 +630,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
-                                           plan=plan_path, host=host, lang=lang)
+                                           plan=plan_path, host=host, lang=lang, mirror_chat=mirror)
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},

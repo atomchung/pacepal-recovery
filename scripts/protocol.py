@@ -114,6 +114,7 @@ _CONVERSATION_DELIVERED = {
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Set up again after an update" in the guide.',
+                            "The message also names each entry of the evidence's changes, when it has any.",
                             "Submit after the chat message was sent; the old jobs stay quiet for the rest of the "
                             "day."]},
 }
@@ -150,12 +151,15 @@ def submit_command(task_id):
 
 @dataclasses.dataclass
 class Step:
-    """What one step did: actions for the result, tasks for the agent, and the Stop that ended it."""
+    """What one step did: actions for the result, tasks for the agent, and the Stop that ended it.
+
+    mirror: the chat copy of a card the step put on the watch, for the result's chat_mirror."""
 
     actions: list
     tasks: list = dataclasses.field(default_factory=list)
     stop: object = None
     retry_at: str = None
+    mirror: str = None
 
     @classmethod
     def stopped(cls, step, stop, **extra):
@@ -190,9 +194,11 @@ def run_result(command, steps, *, reason=None, retry_at=None, **extra):
     actions = [a for s in steps for a in s.actions]
     tasks = [t for s in steps for t in s.tasks]
     retry = retry_at if retry_at is not None else next((s.retry_at for s in steps if s.retry_at), None)
+    mirror = "\n\n".join(s.mirror for s in steps if s.mirror)
     result = {"kind": "run_result", "schema_version": SCHEMA_VERSION, "command": command,
               "status": "needs_agent" if tasks else "done", "actions_taken": actions, "tasks": tasks,
-              "retry_at": retry, **({"reason": reason} if reason else {}), **extra}
+              "retry_at": retry, **({"reason": reason} if reason else {}),
+              **({"chat_mirror": mirror} if mirror else {}), **extra}
     return check(result, "run_result")
 
 
