@@ -56,7 +56,8 @@ STAGE_SAY = {
                      "face. Its first sync with Wrist Bridge comes in about {wait} minutes; a watch face goes "
                      "online at most once every 5 minutes, so nothing on the watch speeds this up. PacePal "
                      "settings on the phone show Paired only after that sync. Ask the user to keep the phone "
-                     "near the watch.",
+                     "near the watch, then hold the center of the PacePal face once that time has passed and tell "
+                     "you when {headline} appears.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears. Send no "
                     "health data before they confirm.",
@@ -181,6 +182,14 @@ def _stage(conn, now, lang, bridge_factory):
                    app_version=status.get("app_version"), paired_at=status.get("paired_at"))
     ver_file = state.setup_card_file(token_file)
     ver = state.read_private_text(ver_file)
+    bridge_card = status["cards"].get("day") or {}
+    if not ver.isdigit() and is_setup_card(bridge_card) and type(bridge_card.get("ver")) is int:
+        # Bridge writes the card when a newer watch claims the code, so that watch fetches it in
+        # the same background run: use that card instead of sending a second one.
+        ver = str(bridge_card["ver"])
+        state.write_private_text(ver_file, ver)
+        state.mark_onboarding(reset=("test_card_ver",), test_card_ver=bridge_card["ver"])
+        details["setup_card"] = "bridge"
     if not ver.isdigit():
         try:
             _, setup = send_setup_card(bridge, now, lang)
@@ -263,7 +272,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":
         step = nxt(say, PAIR_COMMAND)
-    elif stage == "watch_synced":
+    elif stage in ("watch_claimed", "watch_synced"):
+        # The watch is minutes away from its next sync: reply now rather than wait in silence.
         step = nxt(say, WAIT_COMMAND, when="after_user_confirms")
     elif stage == "test_card_seen":
         step = nxt(say)

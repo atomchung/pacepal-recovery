@@ -194,6 +194,32 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((out["stage"], out["paired"]), ("test_card_seen", True))
         self.assertIn("first_cards", out)
 
+    def test_claimed_watch_gets_a_reply_instead_of_a_silent_wait(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms")
+        self.assertIn("hold the center", say)
+        self.assertIn("連線成功", say)
+
+    def test_setup_card_bridge_wrote_at_the_claim_is_used_not_sent_again(self):
+        self.pair()
+        # A newer watch sends its date with the claim, Bridge stores the card and the watch syncs at once.
+        self.agent.put_card("day", pairing.build_check_test_card("2026-12-09", lang="zht"))
+        self.agent.put_calls.clear()
+        self.agent.synced_at = support.epoch(NOW) + 60
+        self.endpoints.stage = "watch_synced"
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["stage"], out["setup_card"], out["setup_card_on_watch"]),
+                         ("watch_synced", "bridge", True))
+        self.assertEqual(self.agent.put_calls, [])
+        self.assertIn("already on the watch", out["next"]["say"])
+
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        self.assertIn("first_cards", out)
+
     def test_wait_says_how_long_each_watch_step_takes(self):
         self.pair()
         out = self.pair("--wait", "0")
