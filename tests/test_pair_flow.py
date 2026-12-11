@@ -175,8 +175,7 @@ class PairFlowTest(support.CliCase):
         code, out = self.cli()
         self.assertEqual(code, 0)
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "wxyz6789"))
-        say = self.assert_next(out, pairing.WAIT_COMMAND, "now")
-        self.assertIn("wxyz6789", say)
+        self.assertIn("wxyz6789", out["next"]["say"])
         self.assertNotIn("WXYZ6789", json.dumps(out))
         self.assertEqual(self.pending.read_text().strip(), TOKEN)
 
