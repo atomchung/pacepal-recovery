@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -321,6 +323,7 @@ def configure_wake(args, bridge_factory=None):
     output = {"kind": "wake", "webhook_configured": register}
     if not register:
         return output
+    end_wake_poll_pause()
     if poll:
         output.update(delivery="poll", test="queued",
                       next=nxt("Wrist Bridge queued a test wake (reason ping) for the hook to fetch: the next "
@@ -355,12 +358,38 @@ def configure_wake(args, bridge_factory=None):
 
 
 WAKE_POLL_STATE = "wake-poll.json"
-# After Bridge refuses the token, polls stay quiet this long: the pairing is gone until the user
-# pairs again, and each refused call counts toward Bridge's per-address failure limit.
+WAKE_POLL_LOCK = "wake-poll.lock"
+# After Bridge refuses a token, polls with that token stay quiet this long: its pairing is gone,
+# and each refused call counts toward Bridge's per-address failure limit. A new token (pairing
+# again) or a wake registration ends the pause.
 WAKE_POLL_REFUSED_PAUSE_SECONDS = 3600
 WAKE_POLL_IDS_KEPT = 32
 _SILENT_CODES = {errors.RATE_LIMIT: "rate_limited", errors.TRANSIENT: "bridge_unreachable",
                  errors.CONFIG: "config", errors.INTERNAL: "internal"}
+
+
+def _token_mark(token):
+    """A short hash that tells one Bridge token from another; the token itself is never stored."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def _poll_state():
+    saved = state.read_json(state.state_dir() / WAKE_POLL_STATE)
+    saved = saved if isinstance(saved, dict) else {}
+    handed = [i for i in saved.get("handed") or [] if isinstance(i, str)]
+    refused = saved.get("refused") if isinstance(saved.get("refused"), dict) else None
+    return handed, refused
+
+
+def end_wake_poll_pause():
+    """Pairing again or registering the wake gives the hook a token worth asking with: drop the
+    pause a refused token started. The handed-over wake ids stay."""
+    try:
+        handed, refused = _poll_state()
+        if refused is not None:
+            state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {"handed": handed})
+    except OSError:
+        pass  # no state to change: the pause also ends on its own, or with a new token
 
 
 def poll_wake(args, bridge_factory=None, now=None):
@@ -368,33 +397,43 @@ def poll_wake(args, bridge_factory=None, now=None):
     keeps that no earlier poll handed over, else `silent <code>`.
 
     Reads only the Bridge token and its own state file: no `update`, Garmin read or card write. The
-    event JSON holds identifiers only (reason, at, id), never the token."""
+    event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
+    lock while they read Bridge and record what they hand over, so two overlapping runs (a dry run
+    and the scheduled hook) never hand over the same wake; the second prints `silent busy`."""
     now = int(time.time()) if now is None else now
+    token = (os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
+             or state.read_private_text(state.bridge_token_file(args.token_file)))
+    if not token:
+        return "silent no_token"
+    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "silent busy"
+        return _poll_locked(args, token, bridge_factory, now)
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def _poll_locked(args, token, bridge_factory, now):
     path = state.state_dir() / WAKE_POLL_STATE
-    saved = state.read_json(path)
-    saved = saved if isinstance(saved, dict) else {}
-    handed = [i for i in saved.get("handed") or [] if isinstance(i, str)]
-    refused_at = saved.get("refused_at")
-    if type(refused_at) is int and 0 <= now - refused_at < WAKE_POLL_REFUSED_PAUSE_SECONDS:
+    handed, refused = _poll_state()
+    mark = _token_mark(token)
+    if (refused is not None and refused.get("token") == mark and type(refused.get("at")) is int
+            and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
         return "silent token_refused"
     try:
-        if bridge_factory is not None:
-            client = bridge_factory()
-        else:
-            token = (os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
-                     or state.read_private_text(state.bridge_token_file(args.token_file)))
-            if not token:
-                return "silent no_token"
-            client = BridgeClient(bridge_url(args.bridge_url), token)
+        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url), token)
         wakes = client.wakes()
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
-            state.write_private_json(path, {"handed": handed, "refused_at": now})
+            state.write_private_json(path, {"handed": handed, "refused": {"at": now, "token": mark}})
             return "silent token_refused"
         return "silent " + _SILENT_CODES.get(err.kind, "error")
     fresh = sorted((w for w in wakes if w["id"] not in handed), key=lambda w: (w["at"], w["reason"]))
     if not fresh:
-        if "refused_at" in saved:
+        if refused is not None:
             state.write_private_json(path, {"handed": handed})
         return "silent no_new_wake"
     wake = fresh[0]

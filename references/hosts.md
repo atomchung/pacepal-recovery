@@ -73,11 +73,17 @@ helpers, `hooks.add`, `hooks.dry_run`) comes from third-party descriptions
 ([muse-poller-sdk](https://github.com/jvall0228/muse-poller-sdk)), not from Meta's documentation, so
 test each step before the next:
 
-1. `hooks.dry_run` the script from the checkout. It has to end `silent` without an error; an error
-   means the hook cannot run the checkout, read the Bridge token file or reach Wrist Bridge.
+1. `hooks.dry_run` the script from the checkout. It has to end exactly `silent no_new_wake`. The
+   script turns every failure into a `silent` code instead of an error: `no_token` (the hook cannot
+   read the Bridge token file), `token_refused` (pair again), `bridge_unreachable` (it cannot reach
+   Wrist Bridge, for example a site approval is missing), `poll_failed` (it cannot run the
+   checkout). Fix the cause and run it again.
 2. Run the hook entry's `register_command`, then `hooks.dry_run` again: Bridge's test wake has to
-   come back as a `wake` whose payload has `"reason":"ping"`.
-3. Only then `hooks.add` the script with `interval_seconds` and a prompt that exchanges the Garmin
+   come back as a `wake` whose payload has `"reason":"ping"`. Each wake is handed over once, so to
+   try this step again, run `register_command` again first.
+3. `hooks.dry_run` once more: it has to end `silent no_new_wake`, which shows the hook keeps its
+   state between runs.
+4. Only then `hooks.add` the script with `interval_seconds` and a prompt that exchanges the Garmin
    token as above, then runs the entry's `command` in the checkout with the hook's payload on stdin.
 
 If a step fails, delete the hook, run `wake remove` and `setup` again with `--trigger cron`, and tell

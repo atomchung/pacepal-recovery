@@ -24,8 +24,8 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, configure_wake, poll_wake, run_coach, run_journal, run_onboarding, run_setup,
-                      run_teardown, watch_status)
+from commands import (check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_journal,
+                      run_onboarding, run_setup, run_teardown, watch_status)
 from protocol import run_result
 
 
@@ -373,6 +373,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
     if command == "onboarding":
         return run_onboarding(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     if command == "pair":
+        end_wake_poll_pause()  # the hook asks with the new token as soon as the watch claims it
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
             return pairing.issue(conn, host=args.host, source=args.source, new=args.new,

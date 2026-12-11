@@ -168,10 +168,50 @@ class WakePollTest(support.CliCase):
         self.assertEqual(self.poll(now=now), "silent token_refused")
         self.assertEqual(self.poll(now=now + commands.WAKE_POLL_REFUSED_PAUSE_SECONDS - 1), "silent token_refused")
         self.assertEqual(len(self.http.requests), 1)
+        self.assertNotIn(TOKEN, (self.root / commands.WAKE_POLL_STATE).read_text())
         self.http.status = None
         self.http.reply = {"wakes": [PING]}
         self.assertTrue(self.poll(now=now + commands.WAKE_POLL_REFUSED_PAUSE_SECONDS).startswith("wake {"))
         self.assertEqual(len(self.http.requests), 2)
+
+    def test_pairing_again_ends_the_pause_at_once(self):
+        """The pause belongs to the refused token: a new pairing's token is asked with right away,
+        so a dry run 10 minutes after a re-pair is not stuck on `token_refused`."""
+        self.http.status = 401
+        now = 1796083200
+        self.assertEqual(self.poll(now=now), "silent token_refused")
+        self.token_file.write_text("synthetic-new-token\n")
+        self.http.status = None
+        self.http.reply = {"wakes": [PING]}
+        self.assertTrue(self.poll(now=now + 600).startswith("wake {"))
+        self.assertEqual(len(self.http.requests), 2)
+
+    def test_pair_and_wake_register_end_the_pause(self):
+        now = 1796083200
+        for argv in (("wake", "register", "--poll"), ("pair", "--wait", "1")):
+            with self.subTest(command=argv[:2]):
+                self.http.status, self.http.reply = 401, {}
+                self.assertEqual(self.poll(now=now), "silent token_refused")
+                self.http.status, self.http.reply = None, {"configured": True, "delivery": "poll"}
+                with patch("pairing.wait", return_value={"kind": "pair"}):
+                    self.call(*argv, bridge=self.http.client)
+                self.http.reply = {"wakes": []}
+                before = len(self.http.requests)
+                self.assertEqual(self.poll(now=now + 60), "silent no_new_wake")
+                self.assertEqual(len(self.http.requests), before + 1)
+
+    def test_an_overlapping_run_is_busy_and_asks_bridge_nothing(self):
+        import fcntl
+        self.http.reply = {"wakes": [PING]}
+        lock = os.open(self.root / commands.WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.poll(), "silent busy")
+            self.assertEqual(self.http.requests, [])
+        finally:
+            os.close(lock)
+        self.assertTrue(self.poll().startswith("wake {"))
+        self.assertEqual(self.poll(), "silent no_new_wake")
 
     def test_an_unwritable_state_still_prints_one_line_and_hands_nothing_over(self):
         self.http.reply = {"wakes": [PING]}
