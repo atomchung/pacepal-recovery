@@ -18,9 +18,9 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
 
 `run`, `submit` and the conversation commands print one JSON result:
 
-- `status: done`: no task is left. Your final reply gives any `reply` in full. If `retry_at` is
-  set and the host has only timers, schedule one more run of the same command at that time.
-  Then end.
+- `status: done`: no task is left. Open your final reply with any `reply`, in full. If
+  `retry_at` is set and the host has only timers, schedule one more run of the same command at
+  that time. Then end.
 - `status: needs_agent`: handle each entry of `tasks` in order:
   1. Read the file named in its `guide`.
   2. Write the answer that its `input` describes. `input` lists the decisions, fields and
@@ -35,8 +35,8 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
   - `rate_limit` or `transient`: leave it to the next run.
   - `internal`: report it.
 
-A scheduled or webhook run reaches the user only through a chat task's message. Everything else
-stays in the host's run log.
+A job run reaches the user only through a chat task's message. Everything else stays in the
+host's run log.
 
 ## Conversation commands
 

@@ -99,8 +99,8 @@ for _chat in CHAT_KINDS:
 _CONVERSATION_DELIVERED = {
     "required": ["message"], "optional": [],
     "rules": ["Nothing has reached the user yet: your final reply carries the message.",
-              "When no task is left, the result's reply holds the messages submitted in this conversation; "
-              "your final reply gives it in full."]}
+              "When no task is left, the result's reply holds every message submitted in this conversation. "
+              "Your final reply opens with it, in full; no line about what you ran goes before it."]}
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Set up again after an update" in the guide.',
