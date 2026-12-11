@@ -123,7 +123,7 @@ class OnboardingTest(unittest.TestCase):
     def test_watch_path_starts_with_installing_the_face(self):
         result = self.progress("--channel", "watch", garmin=False)
         self.assertEqual([s["key"] for s in result["stages"]],
-                         ["install", "garmin", "pair", "first_advice", "daily"])
+                         ["install", "garmin", "pair", "daily"])
         self.assertEqual(result["current_stage"], "install")
         steps = self.steps(result)
         self.assertEqual(list(steps), ["garmin_connect_app", "connect_iq_app", "install_face", "select_face"])
@@ -155,8 +155,8 @@ class OnboardingTest(unittest.TestCase):
 
         state["stage"] = "watch_claimed"
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
-        self.assertEqual((result["next_step"], result["next_by"]), ("watch_syncs", "assistant"))
-        self.assertIn("pair --wait", self.steps(result)["watch_syncs"]["command"])
+        self.assertEqual((result["next_step"], result["next_by"]), ("first_card", "assistant"))
+        self.assertIn("pair --wait", self.steps(result)["first_card"]["command"])
 
         state["stage"] = "expired"
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
@@ -180,7 +180,10 @@ class OnboardingTest(unittest.TestCase):
         opener = self._code_waiting()
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
         self.assertEqual([(w["stage"], w["key"]) for w in result["while_waiting"]],
-                         [("first_advice", "chat_summary"), ("daily", "schedule")])
+                         [("pair", "chat_summary"), ("daily", "schedule")])
+        # The assistant saves the schedule itself: `setup` takes the wake time from Garmin.
+        schedule = result["while_waiting"][1]
+        self.assertEqual((schedule["by"], schedule.get("need")), ("assistant", None))
         self.assertEqual(self.steps(result)["watch_claims"]["wait_min"], 5)
 
     def test_nothing_runs_ahead_when_nothing_waits_on_the_watch(self):
@@ -192,9 +195,9 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress(bridge=StatusBridge(last_sync_at=PAIRED_AT - 60))
         self.assertEqual(result["channel"], "watch")
         self.assertEqual(result["current_stage"], "pair")
-        self.assertEqual(self.steps(result)["watch_syncs"]["state"], "waiting")
+        self.assertEqual(self.steps(result)["first_card"]["state"], "waiting")
         self.assertNotEqual(self.stages(result)["install"], "done")
-        self.assertIn("first_advice", [w["stage"] for w in result["while_waiting"]])
+        self.assertIn("chat_summary", [w["key"] for w in result["while_waiting"]])
 
     def test_test_card_waits_until_a_sync_after_it_was_written(self):
         self.paired()
@@ -203,30 +206,32 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress(bridge=bridge)
         self.assertEqual(self.stages(result)["install"], "done")
         self.assertEqual((result["current_stage"], result["next_step"], result["next_by"]),
-                         ("pair", "test_card", "user"))
+                         ("pair", "first_card", "user"))
 
+        # The card is on the watch; the stage closes once the first summary was given in chat.
         bridge.payload["last_sync_at"] = PAIRED_AT + 300
         result = self.progress(bridge=bridge)
-        self.assertEqual(self.stages(result)["pair"], "done")
+        self.assertEqual(self.steps(result)["first_card"]["state"], "done")
         self.assertEqual((result["current_stage"], result["next_step"], result["next_by"]),
-                         ("first_advice", "chat_summary", "assistant"))
+                         ("pair", "chat_summary", "assistant"))
+        self.mark(first_summary_at=NOW_TS)
+        self.assertEqual(self.stages(self.progress(bridge=bridge))["pair"], "done")
+
+    def test_card_written_with_the_code_counts_once_the_claim_sync_brought_it(self):
+        self.paired()
+        self.mark(first_summary_at=NOW_TS)
+        bridge = StatusBridge(last_sync_at=PAIRED_AT,
+                              cards={"morning": card("今天輕鬆跑", PAIRED_AT - 300), "day": None, "bedtime": None})
+        self.assertEqual(self.stages(self.progress(bridge=bridge))["pair"], "done")
 
     def test_seen_test_card_still_counts_after_it_expires_from_bridge(self):
         self.paired()
+        self.mark(first_summary_at=NOW_TS)
         bridge = StatusBridge(last_sync_at=PAIRED_AT + 300,
                               cards={"day": card("SETUP OK", PAIRED_AT + 120, kind="setup"), "morning": None, "bedtime": None})
         self.progress(bridge=bridge)
         bridge.payload["cards"]["day"] = None
         self.assertEqual(self.stages(self.progress(bridge=bridge))["pair"], "done")
-
-    def test_future_bedtime_card_says_when_it_appears(self):
-        self.paired()
-        self.mark(test_card_seen_at=NOW_TS, first_summary_at=NOW_TS)
-        bridge = StatusBridge(last_sync_at=PAIRED_AT + 300,
-                              cards={"bedtime": card("22:30 上床", NOW_TS + 12 * 3600), "morning": None, "day": None})
-        result = self.progress(bridge=bridge)
-        step = self.steps(result)["first_card"]
-        self.assertEqual((step["state"], step["by"], step["when"]), ("waiting", "watch", "2026-12-09T21:00+08:00"))
 
     def test_daily_delivery_waits_for_the_first_scheduled_run(self):
         self.watch_setup()
@@ -241,7 +246,7 @@ class OnboardingTest(unittest.TestCase):
         steps = self.steps(listed)
         self.assertEqual((steps["schedule"]["state"], steps["first_auto_run"]["state"]), ("done", "waiting"))
         self.assertEqual(steps["first_auto_run"]["when"], "2026-12-10T07:15+08:00")
-        self.assertEqual((listed["done"], listed["total"]), (4, 5))
+        self.assertEqual((listed["done"], listed["total"]), (3, 4))
 
         # A morning check-in for a day after setup came from a scheduled run.
         bridge.payload["checkins"]["morning"] = {"for_date": "2026-12-09", "result": "card", "at": NOW_TS}

@@ -9,6 +9,7 @@ import urllib.error
 from unittest import mock
 
 import support
+import bridge_client
 import cli
 import errors
 import pairing
@@ -71,8 +72,9 @@ class AgentBridge(support.FakeBridge):
     def status(self):
         out = super().status()
         out["last_sync_at"] = self.synced_at if self.endpoints.stage == "watch_synced" else None
-        if out["cards"]["day"] is not None:
-            out["cards"]["day"] = dict(out["cards"]["day"], views=self.views)
+        for slot, card in out["cards"].items():
+            if card is not None:
+                out["cards"][slot] = dict(card, views=self.views)
         return out
 
 
@@ -194,6 +196,32 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((out["stage"], out["paired"]), ("test_card_seen", True))
         self.assertIn("first_cards", out)
 
+    def test_claimed_watch_gets_a_reply_instead_of_a_silent_wait(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        out = self.pair("--wait", "0")
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms")
+        self.assertIn("hold the center", say)
+        self.assertIn("連線成功", say)
+
+    def test_setup_card_bridge_wrote_at_the_claim_is_used_not_sent_again(self):
+        self.pair()
+        # A newer watch sends its date with the claim, Bridge stores the card and the watch syncs at once.
+        self.agent.put_card("day", pairing.build_check_test_card("2026-12-09", lang="zht"))
+        self.agent.put_calls.clear()
+        self.agent.synced_at = support.epoch(NOW) + 60
+        self.endpoints.stage = "watch_synced"
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["stage"], out["setup_card"], out["setup_card_on_watch"]),
+                         ("watch_synced", "bridge", True))
+        self.assertEqual(self.agent.put_calls, [])
+        self.assertIn("already on the watch", out["next"]["say"])
+
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        self.assertIn("first_cards", out)
+
     def test_wait_says_how_long_each_watch_step_takes(self):
         self.pair()
         out = self.pair("--wait", "0")
@@ -272,6 +300,51 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(code, 0, res)
         self.assertEqual(res["actions_taken"][0]["result"], "published")
         support.assert_card_valid(self, "day", self.sent("day", self.agent))
+
+    def test_first_cards_go_with_the_code_and_the_card_placed_at_the_claim_is_tracked(self):
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=self.garmin,
+                            bridge_factory=self.agent)
+        say = out["next"]["say"]
+        self.assertIn("keep the code to themselves", say)
+        self.assertIn("While the user enters the code", say)
+        first = out["first_cards"]
+        protocol.check(first, "run_result")
+        self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
+        task = self.task(first, "morning_card")
+        self.assertTrue(state.load_task(task["task_id"])["options"]["pairing"])
+        self.publish_morning(task)
+        headline = self.sent("morning", self.agent)["headline"]
+
+        # Bridge moved the card to the new pairing at the claim and the watch fetched it in that sync.
+        self.agent.put_calls.clear()
+        self.agent.synced_at = support.epoch(NOW) + 600
+        self.endpoints.stage = "watch_synced"
+        out = self.pair("--wait", "0")
+        self.assertEqual((out["setup_card"], out["setup_card_on_watch"]), ("first_card", True))
+        self.assertEqual(self.agent.put_calls, [], "no SETUP OK card after a real one")
+        self.assertEqual(out["test_card_headline"], headline)
+        self.assertIn("already on the watch", out["next"]["say"])
+
+        self.agent.views = 1
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["stage"], "test_card_seen")
+        self.assertEqual(out["first_cards"]["tasks"], [])
+
+    def test_the_code_comes_back_when_the_first_cards_fail(self):
+        def broken():
+            raise RuntimeError("unexpected Garmin data")
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=broken, bridge_factory=self.agent)
+        self.assertEqual((out["status"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertNotIn("first_cards", out)
+
+    def test_cards_for_the_pairing_in_progress_use_its_pending_token(self):
+        self.pair()
+        self.assertEqual(bridge_client.make_bridge(URL, str(self.token_file), pairing=True).token, TOKEN)
+        state.write_private_text(self.token_file, "wb_agt_old_live")  # the pairing it replaces
+        self.assertEqual(bridge_client.make_bridge(URL, str(self.token_file)).token, "wb_agt_old_live")
+        self.assertEqual(bridge_client.make_bridge(URL, str(self.token_file), pairing=True).token, TOKEN)
 
     def test_first_cards_wait_for_a_timezone(self):
         self.pair()
@@ -399,6 +472,18 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["previous_pairing"], "removed")
         self.assertEqual(self.endpoints.unpaired, ["Bearer wb_agt_old_live"])
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_new_code_withdraws_the_code_no_watch_took(self):
+        # Bridge then drops the cards it held for that code.
+        self.pair()
+        self.pair("--new")
+        self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
+
+    def test_new_code_leaves_a_claimed_code_alone(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        self.pair("--new")
+        self.assertEqual(self.endpoints.unpaired, [])
 
     def test_new_pairing_skips_a_previous_pairing_already_gone(self):
         os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"

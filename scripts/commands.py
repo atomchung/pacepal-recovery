@@ -20,7 +20,8 @@ from errors import done
 from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
                       timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
-from pairing import FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card
+from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
+                     test_card_ref)
 
 
 def config_error(message, **details):
@@ -440,16 +441,16 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
 
     result = onboarding.build(
         channel=channel, once=args.once, garmin=onboarding_garmin(args.key_file, garmin_factory, opener),
-        marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=int(ver) if ver.isdigit() else None,
+        marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=test_card_ref(ver)[1],
         selection=selection, jobs=jobs,
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
         now_ts=int(now.timestamp()), fmt_time=fmt_time, token_kept=has_token,
     )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
-        finished = {s["key"] for s in result["stages"] if s["state"] == "done"}
-        state.mark_onboarding(test_card_seen_at=int(now.timestamp()) if "pair" in finished else None,
-                              first_card_seen_at=int(now.timestamp()) if "first_advice" in finished else None)
+        seen = any(s["key"] == "pair" and (s["state"] == "done" or any(
+            st["key"] == "first_card" and st["state"] == "done" for st in s.get("steps", ()))) for s in result["stages"])
+        state.mark_onboarding(test_card_seen_at=int(now.timestamp()) if seen else None)
     if bridge[1] and pairing is None:
         result["bridge_problem"] = bridge[1]
     return result
@@ -496,6 +497,12 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
+    wake_say = None
+    if wake_source == "garmin_median_14d":
+        # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
+        wake_say = (f"{wake} is when the user usually woke in the last two weeks, from Garmin. Create the jobs, "
+                    "then tell them this time and ask in the same reply whether it is right; if they give another "
+                    "time, run `setup` again with `--wake HH:MM`.")
     if args.channel == "watch" and first_cards_due(args.token_file):
         # A pairing that finished without a timezone sent no first cards; without this the first
         # scheduled run, often the next morning, would be the first card the user sees.
@@ -504,7 +511,10 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
                                bridge_url=args.bridge_url, token_file=args.token_file, host=host)
         result["first_cards"] = first_cards(options, args.now, garmin_factory, bridge_factory, command="setup")
         if result["first_cards"].get("status") == "needs_agent":
-            result["next"] = nxt(FIRST_CARDS_SAY + " Then create the host jobs in required_triggers.")
+            say = FIRST_CARDS_SAY + " Then create the host jobs in required_triggers."
+            result["next"] = nxt(f"{say} {wake_say}" if wake_say else say)
+    if wake_say and "next" not in result:
+        result["next"] = nxt(wake_say)
     return result
 
 

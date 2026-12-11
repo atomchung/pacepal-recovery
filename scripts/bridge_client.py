@@ -249,10 +249,17 @@ class BridgeClient:
         return receipt
 
 
-def make_bridge(url=None, token_file=None, factory=None):
-    """The Bridge client for this run: an injected factory, or the configured URL and token."""
+def make_bridge(url=None, token_file=None, factory=None, pairing=False):
+    """The Bridge client for this run: an injected factory, or the configured URL and token.
+
+    pairing: write to the pairing in progress. Before a watch claims the code its token is still the
+    pending one, and Bridge holds the cards for that code until the claim."""
     if factory is not None:
         return factory()
+    if pairing:
+        pending = state.read_private_text(state.pending_token_file(token_file))
+        if pending:
+            return BridgeClient(bridge_url(url), pending)
     return BridgeClient(bridge_url(url), bridge_token(token_file))
 
 

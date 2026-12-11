@@ -49,6 +49,7 @@ class Options:
     bridge_url: str = None
     token_file: str = None
     host: str = None  # the assistant kind from --host; submit names it to Bridge as the run did
+    pairing: bool = False  # cards for the pairing in progress, held by Bridge until the watch claims it
 
     def to_dict(self):
         return {k: list(v) if isinstance(v, tuple) else v for k, v in dataclasses.asdict(self).items()}
@@ -89,7 +90,8 @@ class Context:
     @property
     def bridge(self):
         if self._bridge is None:
-            self._bridge = make_bridge(self.options.bridge_url, self.options.token_file, self._bridge_factory)
+            self._bridge = make_bridge(self.options.bridge_url, self.options.token_file, self._bridge_factory,
+                                       pairing=self.options.pairing)
         return self._bridge
 
     def plan(self):

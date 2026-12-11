@@ -40,7 +40,8 @@ SHOW_CODE = (
     "turn on Agent Mode, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
     "current watch face. The code works once and expires in {minutes} minutes. After Save the watch takes the "
     "code within about 5 minutes; until then the face shows its pairing screen. A watch pairs with one assistant "
-    "at a time: once it takes this code, an assistant it was paired with before stops sending it cards."
+    "at a time: once it takes this code, an assistant it was paired with before stops sending it cards. Ask them "
+    "to keep the code to themselves: the first watch that enters it receives their cards."
 )
 CODE_PENDING = (
     "A code from an earlier `pair` is still waiting for the watch; it was not replaced, because the user may "
@@ -56,10 +57,10 @@ STAGE_SAY = {
                      "face. Its first sync with Wrist Bridge comes in about {wait} minutes; a watch face goes "
                      "online at most once every 5 minutes, so nothing on the watch speeds this up. PacePal "
                      "settings on the phone show Paired only after that sync. Ask the user to keep the phone "
-                     "near the watch.",
+                     "near the watch, then hold the center of the PacePal face once that time has passed and tell "
+                     "you when {headline} appears.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
-                    "Paired, hold the center of the PacePal face and tell you when {headline} appears. Send no "
-                    "health data before they confirm.",
+                    "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
 REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired with {assistant} before: {assistant} "
@@ -89,6 +90,9 @@ def expected_wait(stage, details, now):
         return (0 if details.get("setup_card_on_watch") else WATCH_SYNC_MINUTES), None
     return None, None
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
+FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
+                         "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
+                         "takes the code.")
 
 
 def nxt(say, command=None, *, when="now"):
@@ -114,6 +118,24 @@ def send_setup_card(bridge, now, lang=None):
     return status, {"last_sync_at": status.get("last_sync_at"), "watch_lang": status.get("watch_lang"),
                     "card_lang": lang, "test_card_ver": result["ver"], "test_card_headline": card["headline"],
                     "test_card_expires_in_min": card["expires_in_min"], "expected_watch_sync_within_min": wait_min}
+
+
+def test_card_ref(text):
+    """(slot, version) of the card that proves the pairing, from its file: "slot:ver", or a bare version of
+    the SETUP OK card in the day slot; (None, None) when none was recorded."""
+    slot, _, ver = text.rpartition(":")
+    return (slot or "day", int(ver)) if ver.isdigit() else (None, None)
+
+
+def _card_placed_at_claim(status, now_ts):
+    """The card Bridge put in place at the claim: the SETUP OK card or today's first card, the one showing now
+    first. A card waiting in the day slot counts too, since a SETUP OK card would replace it. None when the
+    pairing holds neither, and the assistant sends SETUP OK itself."""
+    live = [dict(card, slot=slot) for slot, card in (status.get("cards") or {}).items()
+            if isinstance(card, dict) and type(card.get("ver")) is int and type(card.get("show_at")) is int
+            and (card.get("expires_at") or now_ts + 1) > now_ts]
+    showing = [c for c in live if c["show_at"] <= now_ts] or [c for c in live if c["slot"] == "day"]
+    return min(showing, key=lambda c: (not is_setup_card(c), c["show_at"])) if showing else None
 
 
 def _unpair_previous(url, old_token, new_token, opener):
@@ -180,8 +202,18 @@ def _stage(conn, now, lang, bridge_factory):
     details.update(last_sync_at=status.get("last_sync_at"), watch_lang=status.get("watch_lang"),
                    app_version=status.get("app_version"), paired_at=status.get("paired_at"))
     ver_file = state.setup_card_file(token_file)
-    ver = state.read_private_text(ver_file)
-    if not ver.isdigit():
+    slot, ver = test_card_ref(state.read_private_text(ver_file))
+    if ver is None:
+        placed = _card_placed_at_claim(status, int(now.timestamp()))
+        if placed is not None:
+            # Bridge put the card in place when the watch claimed the code (the first cards sent with the
+            # code, else its own SETUP OK card), and a newer watch fetched it in that sync: track that
+            # card instead of sending another.
+            slot, ver = placed["slot"], placed["ver"]
+            state.write_private_text(ver_file, f"{slot}:{ver}")
+            state.mark_onboarding(reset=("test_card_ver",), test_card_ver=ver)
+            details["setup_card"] = "bridge" if is_setup_card(placed) else "first_card"
+    if ver is None:
         try:
             _, setup = send_setup_card(bridge, now, lang)
         except errors.BriefError as err:
@@ -191,19 +223,24 @@ def _stage(conn, now, lang, bridge_factory):
         state.mark_onboarding(reset=("test_card_ver",), test_card_ver=setup["test_card_ver"])
         details.update(setup_card="sent", **setup)
         return stage, details
-    day = status["cards"].get("day") or {}
-    details["test_card_ver"] = int(ver)
+    card = status["cards"].get(slot) or {}
+    details["test_card_ver"] = ver
     synced = status.get("last_sync_at")
-    details["setup_card_on_watch"] = (day.get("ver") == int(ver) and type(synced) is int
-                                      and type(day.get("show_at")) is int and synced >= day["show_at"])
-    if day.get("ver") == int(ver) and type(day.get("views")) is int and day["views"] > 0:
+    details["setup_card_on_watch"] = (card.get("ver") == ver and type(synced) is int
+                                      and type(card.get("show_at")) is int and synced >= card["show_at"])
+    if card.get("ver") == ver and type(card.get("views")) is int and card["views"] > 0:
         stage = "test_card_seen"
-    details["test_card_headline"] = setup_card_headline(card_lang(lang, status))
+    details["test_card_headline"] = (card.get("headline") if card.get("ver") == ver and not is_setup_card(card)
+                                     and card.get("headline") else setup_card_headline(card_lang(lang, status)))
     return stage, details
 
 
-def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None):
-    """`pair`: a new code, or the code still waiting for the watch."""
+def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None,
+          tz_name=None, plan=None, key_file=None, garmin_factory=None):
+    """`pair`: a new code, or the code still waiting for the watch.
+
+    With a timezone, today's first cards go to Wrist Bridge with the code, so the watch shows the first
+    card in the same sync that claims it."""
     if host:
         state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, host)
     pending = state.pending_token_file(conn["token_file"])
@@ -217,6 +254,15 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         pending.unlink(missing_ok=True)
+    elif new and state.read_private_text(pending):
+        # Withdraw a code no watch took yet, so Bridge drops the cards it holds for it.
+        old = state.read_private_text(pending)
+        try:
+            if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
+                BridgeClient(conn["url"], old, opener=conn["opener"]).unpair()
+        except errors.BriefError:
+            pass  # expired or gone: Bridge drops its cards with the code
+        pending.unlink(missing_ok=True)
     code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
     state.write_private_text(pending, token)
     minutes = max(1, expires // 60)
@@ -227,6 +273,19 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
     if host:
         result["agent_host"] = host
+    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
+    if tz_name or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
+        options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
+                               bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
+        try:
+            cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
+        except Exception:  # the code is issued and saved: never lose it to a card that failed
+            cards = {"status": "error"}
+        if cards.get("status") != "error":
+            # An older Bridge refuses cards before the claim: the SETUP OK card then comes after it.
+            result["first_cards"] = cards
+            if cards.get("status") == "needs_agent":
+                result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
     return result
 
 
@@ -263,7 +322,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":
         step = nxt(say, PAIR_COMMAND)
-    elif stage == "watch_synced":
+    elif stage in ("watch_claimed", "watch_synced"):
+        # The watch is minutes away from its next sync: reply now rather than wait in silence.
         step = nxt(say, WAIT_COMMAND, when="after_user_confirms")
     elif stage == "test_card_seen":
         step = nxt(say)

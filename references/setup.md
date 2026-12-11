@@ -50,7 +50,7 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
    minutes. Each result's `next` gives what to tell the user and the command to run next, either now
    or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
    then. When the user lost the code, or it expired, run `pair --new`.
-3. **Publish the first cards.** `first_cards` comes with `test_card_seen` or `setup`. Handle its
+3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
    tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
