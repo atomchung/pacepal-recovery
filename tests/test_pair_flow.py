@@ -31,13 +31,14 @@ class PairingEndpoints:
         self.calls = []
         self.unpaired = []
         self.issued = []
+        self.code = "WXYZ6789"
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
             self.issued.append(json.loads(req.data or b"{}"))
-            return self._json({"code": "WXYZ6789", "token": TOKEN, "expires_in": 900})
+            return self._json({"code": self.code, "token": TOKEN, "expires_in": 900})
         if path == "/v1/agent/pair" and req.get_method() == "DELETE":
             self.unpaired.append(req.get_header("Authorization"))
             if req.get_header("Authorization") != "Bearer wb_agt_old_live":
@@ -168,6 +169,25 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(self.pending.read_text().strip(), TOKEN)
         self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.token_file.exists())
+
+    def test_a_lowercase_code_reaches_the_user_as_bridge_sent_it(self):
+        self.endpoints.code = "wxyz6789"
+        code, out = self.cli()
+        self.assertEqual(code, 0)
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "wxyz6789"))
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "now")
+        self.assertIn("wxyz6789", say)
+        self.assertNotIn("WXYZ6789", json.dumps(out))
+        self.assertEqual(self.pending.read_text().strip(), TOKEN)
+
+    def test_a_code_outside_the_alphabet_is_refused_in_either_case(self):
+        for bad in ("wxyz678o", "WXYZ678O", "wxyz678"):
+            with self.subTest(code=bad):
+                self.endpoints.code = bad
+                code, out = self.cli()
+                self.assertNotEqual(code, 0)
+                self.assertNotIn(bad, json.dumps(out))
+                self.assertFalse(self.pending.exists())
 
     def test_wait_reports_each_stage_and_only_synced_counts_as_paired(self):
         self.pair()

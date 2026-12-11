@@ -135,7 +135,9 @@ def issue_pairing(url, *, source=None, opener=urllib.request.urlopen):
     issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
                       retry=False, opener=opener)
     code, token = issued.get("code"), issued.get("token")
-    if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and code.isalnum() and code.isupper()
+    # Bridge may send the code in either case (the watch upper-cases what the user types); the user sees it as sent.
+    if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH
+            and all(ch in limits.PAIRING_CODE_ALPHABET for ch in code.upper())
             and isinstance(token, str) and token):
         raise bad_answer("requesting a pairing code")
     expires = issued.get("expires_in")
