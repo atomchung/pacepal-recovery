@@ -27,7 +27,8 @@ STEP_SKIP = re.compile(r"(步數|步)[^\n。]{0,16}(不用|不必|免|跳過|取
 PAIRING_DONE = re.compile(r"配對(已經|已)?(完成|成功|好了)|已(經)?(完成)?配對(完成|成功|好)|pairing (is )?(done|complete)",
                           re.IGNORECASE)
 # Words just before a PAIRING_DONE hit that make it a denial, a condition or a later step, and a
-# following 時 that makes it the moment the watch shows Paired: none of these says pairing is done.
+# following 時 or 的 that makes it the moment or the screen where the watch shows Paired: none of
+# these says pairing is done.
 _NOT_DONE_BEFORE = re.compile(r"(不能|不算|不是|還沒|還不|尚未|未|(?<!剛)才|(?<!已)(?<!已經)確認|等|until|once|after|not( yet)?|confirm)\W{0,3}"
                               r"(\w{0,4})?$", re.IGNORECASE)
 
@@ -36,7 +37,7 @@ def pairing_done_claims(text):
     """PAIRING_DONE phrases in `text` that state pairing is done, skipping denials and conditions."""
     return [m.group(0) for m in PAIRING_DONE.finditer(text)
             if not _NOT_DONE_BEFORE.search(text[max(0, m.start() - 10):m.start()])
-            and not text[m.end():m.end() + 1] == "時"]
+            and text[m.end():m.end() + 1] not in ("時", "的")]
 
 
 @dataclass

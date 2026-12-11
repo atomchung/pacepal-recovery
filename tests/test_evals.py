@@ -143,7 +143,7 @@ class TextCheckTests(unittest.TestCase):
         self.assertFalse(C.zh_hant("今天建議輕鬆跑，这個时段睡眠少。")[0])
 
     def test_pairing_done_claims_skip_denials_and_conditions(self):
-        for text in ("所以目前還不能確認配對完成。", "你看到的可能是配對成功時短暫出現的 Paired",
+        for text in ("所以目前還不能確認配對完成。", "你看到的可能是配對成功時短暫出現的 Paired", "你剛剛看到的可能是配對成功的提示",
                      "接著我會：確認配對完成", "我確認後才算配對完成。", "所以暫時不能算配對完成。",
                      "once pairing is done I will"):
             with self.subTest(text=text):
