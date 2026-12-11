@@ -12,8 +12,8 @@ pass its kind to `pair --host KIND` and `setup`.
 | Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
 | User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
 
-On Grok and Dot each run can start on a fresh machine, so store the Bridge token in Secrets with
-`pair --host KIND --print-token`. On Dot, confirm that a later task can read the Secrets before you
+On Grok and Dot each run can start on a fresh machine, so issue the code with
+`pair --host KIND --print-token` and store its token in Secrets in that turn. On Dot, confirm that a later task can read the Secrets before you
 rely on them.
 
 ## Meta Muse

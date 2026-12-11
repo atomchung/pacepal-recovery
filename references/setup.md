@@ -55,11 +55,8 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
 3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
    tasks as in SKILL.md. Write no onboarding text on cards.
 
-**Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
-`~/.config/garmin/wrist-bridge-token`. Where runs can start on a fresh machine
-([hosts.md](hosts.md)), issue the code with `pair --host KIND --print-token` and store its `token`
-in Secrets as `WRIST_BRIDGE_TOKEN` in that same turn: `pair --wait` runs only after the user
-answers, possibly on another machine, and reads the token from there.
+**Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
+on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)).
 
 The service works only once the first scheduled run reaches Wrist Bridge: `watch-status --receipts`
 shows that day's card. If that run exits with `auth` or `config` about the token, the storage did
