@@ -400,6 +400,18 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = Step([action("setup", decision)])
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id)
+    if kind == orch.VERIFIED:
+        # The user heard how the first scheduled run went: Bridge records it, so runs on any machine
+        # stay quiet, unless the run read a token that a fresh machine would not find.
+        state.record_chat(task["for_date"], orch.VERIFIED)
+        kept = task["evidence"]["token"]["kept"]
+        if kept:
+            options = orch.Options.from_dict(task["options"])
+            make_bridge(options.bridge_url, options.token_file, bridge_factory).set_setup(True)
+            state.mark_onboarding(setup_verified_at=int(time.time()))
+        primary = Step([action("setup", decision, verified=kept)])
+        state.save_task(dict(task, status="submitted", result=primary.actions))
+        return run_result("submit", [primary], task_id=task_id, retry_at=task["evidence"].get("retry_at"))
     if kind == orch.OUTDATED:
         # The update notice: record the date so the old jobs stay quiet for the rest of it.
         state.record_chat(task["for_date"], orch.OUTDATED)

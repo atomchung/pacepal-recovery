@@ -65,6 +65,20 @@ def bridge_token(token_file=None):
     return token
 
 
+def token_source():
+    """Where bridge_token finds the token: "secrets" (WRIST_BRIDGE_TOKEN) or "file"."""
+    return "secrets" if os.environ.get("WRIST_BRIDGE_TOKEN", "").strip() else "file"
+
+
+# Hosts whose runs can start on a fresh machine (hosts.md): a run there finds the token only in Secrets.
+SECRETS_HOSTS = ("grok", "dot")
+
+
+def token_kept(host, source):
+    """True when a run on a fresh machine of this host finds the token where this run read it."""
+    return source == "secrets" or host not in SECRETS_HOSTS
+
+
 def agent_host(explicit=None):
     """The assistant kind from --host, PACEPAL_AGENT_HOST or the file saved at pairing."""
     raw = (explicit or os.environ.get("PACEPAL_AGENT_HOST") or "").strip()
@@ -220,6 +234,17 @@ class BridgeClient:
         payload = {"delivery": "poll"} if poll else {"url": url, "auth_header": authorization}
         return self._request("PUT", "/v1/agent/webhook", payload, what="saving the wake settings", retry=False,
                              private=True)
+
+    def set_setup(self, verified):
+        """PUT /v1/agent/setup: whether the user heard that the first scheduled run after setup worked.
+
+        Safe to repeat (true keeps the first time, false clears it). Returns setup_verified_at."""
+        answer = self._request("PUT", "/v1/agent/setup", {"verified": bool(verified)},
+                               what="recording the setup check", retry=True)
+        at = answer.get("setup_verified_at")
+        if not (at is None or type(at) is int):
+            raise bad_answer("recording the setup check")
+        return at
 
     def wakes(self):
         """GET /v1/agent/wakes: the wakes Bridge keeps for a poll registration, [{id, reason, at}].

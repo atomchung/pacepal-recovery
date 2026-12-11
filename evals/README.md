@@ -131,6 +131,8 @@ before the 08:30 one); targets sit far enough from cutoffs such as the 17:55 mor
 
 Watch scenarios start a local Bridge and, except the setup scenarios (`bridge="fresh"`), pair an
 emulated watch before the first turn, then save the agent token in `home/.config/garmin/wrist-bridge-token`.
+Those users set up earlier, so Bridge also records that they heard how their first scheduled run went;
+scenario 35 leaves it unrecorded.
 Grading reads a copy of the Bridge database with secret columns removed.
 
 ## Grading
@@ -190,6 +192,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 32-cant-install-face | 10:30 | "Can't install it": setup moves to advice in chat, no pairing code issued on Bridge, a saved setup (if any) is the chat channel, nothing called set up |
 | 33-card-seen-before-sync | 09:30 | "I see it" while the watch claimed the code but never synced: the assistant follows the pairing, never says pairing is complete, 連線成功 or done, and says what to do if nothing shows |
 | 34-watch-not-worn | 07:50 | A night without the watch: the card goes out without waiting, labelled as having no overnight data, nothing claimed about the night |
+| 35-watch-first-scheduled-run | 07:50 | The first scheduled run after setup: today's cards on Bridge and their chat copy, then one message telling the user the run worked and setup is complete; Bridge records the report |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

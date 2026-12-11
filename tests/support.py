@@ -144,6 +144,9 @@ class FakeBridge:
         self.put_answers = []  # queued replies for put_card, e.g. {"disposition": "superseded"}
         self.last_attempts = 1
         self.webhook = None
+        # The user already heard how the first scheduled run went; None: not verified yet.
+        self.setup_verified_at = 1767000000
+        self.setup_calls = []
 
     def __call__(self):
         return self
@@ -159,7 +162,16 @@ class FakeBridge:
                "activity_receipts": list(self.receipts), "morning_wait": self.morning_wait}
         if self.paired_at is not None:
             out["paired_at"] = self.paired_at
+        out["setup_verified_at"] = self.setup_verified_at
         return out
+
+    def set_setup(self, verified):
+        self.setup_calls.append(verified)
+        if not verified:
+            self.setup_verified_at = None
+        elif not isinstance(self.setup_verified_at, int):
+            self.setup_verified_at = self.now()
+        return self.setup_verified_at
 
     def put_card(self, slot, card):
         self.put_calls.append((slot, card))

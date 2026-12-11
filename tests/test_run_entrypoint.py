@@ -273,7 +273,8 @@ class RunEntrypointTest(support.CliCase):
             self.assertEqual(argv[2:4], ["--jobs-version", str(services.JOBS_VERSION)])
             self.assertIsNone(services.job_mismatch(cli.parse_args(argv)))
         res = self.ok(*job_argv(jobs[0], "2026-01-10T09:00:00+08:00"))
-        self.assertEqual(self.task(res)["kind"], "morning_card")
+        # setup cleared the first-run report on Bridge, so the first job also hands out setup_verified.
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card", "setup_verified"])
 
     def test_a_fresh_host_runs_the_chat_command_without_saved_setup(self):
         cmd = self.job(self.setup_jobs("chat", "cron")["required_triggers"], "pacepal-morning")

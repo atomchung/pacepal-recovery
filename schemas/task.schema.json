@@ -29,7 +29,8 @@
         "bedtime_chat",
         "journal_chat",
         "setup_outdated",
-        "pairing_replaced"
+        "pairing_replaced",
+        "setup_verified"
       ]
     },
     "for_date": {
@@ -189,6 +190,29 @@
         "properties": {
           "guide": {
             "const": "references/journal.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "setup_verified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/setup.md"
           },
           "input": {
             "properties": {

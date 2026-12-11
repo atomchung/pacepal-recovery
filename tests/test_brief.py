@@ -1238,10 +1238,10 @@ class LocalBridgeServerTest(Case):
         self.assertEqual((first["app_version"], first["last_sync_local"], first["watch_linked"]), (None, None, False))
         payload.update(app_version="1.1.2", last_sync_at=86400)
         self.assertEqual(self.ok("watch-status", "--tz", TZ, bridge=lambda: client), {
-            "kind": "watch_status", "paired": True, "watch_linked": False, "app_version": "1.1.2",
-            "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
+            "kind": "watch_status", "paired": True, "watch_linked": False, "setup_verified": False,
+            "app_version": "1.1.2", "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
             "webhook_configured": False, "wake_delivery": None, "webhook_delivery_supported": True,
-        "webhook_delivery": None})
+            "webhook_delivery": None})
         payload["paired_at"] = 3600
         self.assertTrue(self.ok("watch-status", "--tz", TZ, bridge=lambda: client)["watch_linked"])
         self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 3)

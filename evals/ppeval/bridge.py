@@ -174,6 +174,13 @@ class LocalBridge:
                          body={"url": url, "auth_header": f"Authorization: {authorization}"},
                          headers={"Authorization": f"Bearer {token}"})
 
+    def set_setup_verified(self, token):
+        """Record that the user heard how the first scheduled run went (scenario preparation)."""
+        status, data = http_json("PUT", self.url + "/v1/agent/setup", body={"verified": True},
+                                 headers={"Authorization": f"Bearer {token}"})
+        if status != 200:
+            raise BridgeError(f"recording the setup check failed: {status} {data}")
+
     def put_card(self, token, slot, card):
         return http_json("PUT", f"{self.url}/v1/agent/cards/{slot}", body=card,
                          headers={"Authorization": f"Bearer {token}"})

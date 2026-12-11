@@ -13,8 +13,7 @@ pass its kind to `pair --host KIND` and `setup`.
 | User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
 
 On Grok and Dot each run can start on a fresh machine, so issue the code with
-`pair --host KIND --print-token` and store its token in Secrets in that turn. On Dot, confirm that a later task can read the Secrets before you
-rely on them.
+`pair --host KIND --print-token` and store its token in Secrets in that turn.
 
 ## Meta Muse
 
@@ -94,9 +93,3 @@ test each step before the next:
 
 If a step fails, delete the hook, run `wake remove` and `setup` again with `--trigger cron`, and tell
 the user the workout recap waits for a scheduled check.
-
-**Verified on Muse.** A scheduled job exchanged the key with the connector's helper, ran `check`
-and `morning --preview`, and posted to Wrist Bridge after reading health data, with no approval
-waiting. **Not yet verified:** pairing a watch, a real card reaching the watch, the daily jobs
-that `setup` creates, and the wake hook. Until a morning card has reached the watch through the hook,
-tell the user that Muse's daily watch cards are in testing.
