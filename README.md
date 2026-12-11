@@ -1,5 +1,7 @@
 # PacePal 恢復助理
 
+> **給 AI 助理：** 使用者貼了 PacePal 的開始訊息時，用 Git 把本 repo clone 到私人工作區，讀 checkout 裡的 [`SKILL.md`](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md)，照它設定或繼續。這份 README 是給使用者看的說明，設定步驟以 `SKILL.md` 與 `scripts/brief.py` 的輸出為準。
+
 [English guide](https://github.com/atomchung/pacepal-recovery/blob/main/README.en.md)
 
 用自己的 AI 助理查看昨晚的睡眠、心率變異度（HRV）與靜息心率。只要裝置已同步到 Garmin Connect，就能先在聊天裡看第一份摘要。想抬腕看建議或今天的課表，可以另外連接支援 Agent Mode 的 PacePal 錶面。每日問答留在私人聊天。
@@ -21,7 +23,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 **先裝錶面**，在手機 Connect IQ Store 選手錶 → 我的錶面 → 已安裝的 PacePal → 設定。複製第 1 步的「**1. 複製給 AI 助理的訊息**」。手機內建文字如下。從官網開始的人可直接在原聊天繼續。
 
-> 幫我連上 Garmin 看第一份恢復摘要，並把每日建議送到 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
+> 請依這份指南連上我的 Garmin，並把每日建議送到我的 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
