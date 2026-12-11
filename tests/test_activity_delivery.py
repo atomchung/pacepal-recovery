@@ -1,7 +1,9 @@
 """Same-day workout cards and chat reviews with synthetic Garmin and Bridge state."""
 import datetime as dt
 import json
+import time
 import unittest
+from unittest import mock
 
 import support
 import errors
@@ -97,6 +99,18 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual((code, result["status"]), (0, "done"))
         self.assertNotIn("reply", result)
         self.assertEqual(self.bridge.put_calls, [])
+
+    def test_a_message_from_a_conversation_that_ended_early_is_not_handed_back_later(self):
+        # The agent submitted the strength review and stopped before the run's task; an hour later
+        # another conversation's reply holds only its own message.
+        _, first = self.prepare("20:00", channel="chat")
+        code, result = self.submit(first, {"message": "Strength 08:00 recorded."}, now=at("20:01"))
+        self.assertEqual((code, result["status"]), (0, "needs_agent"))
+        later = time.time() + 3600
+        with mock.patch("time.time", return_value=later):
+            _, run = self.prepare("21:02", "--activity-id", "102", channel="chat")
+            code, result = self.submit(run, {"message": "Run 19:00 recorded."}, now=at("21:03"))
+        self.assertEqual((code, result["status"], result["reply"]), (0, "done", "Run 19:00 recorded."))
 
     def test_a_job_run_submits_after_the_host_sent_the_message(self):
         job = ("run", "evening", *support.JOB, "--channel", "chat", "--trigger", "cron", "--tz", TZ,

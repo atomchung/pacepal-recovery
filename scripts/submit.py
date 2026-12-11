@@ -311,10 +311,18 @@ def chat(ctx, task, decision):
                                           if kind == "activity_chat" else {}))])
 
 
+# A conversation's submits are minutes apart; a message older than this belongs to one that ended
+# without its last submit, and the user has moved on from it.
+REPLY_WINDOW_SECONDS = 30 * 60
+
+
 def owed_replies(for_date):
-    """The messages of this date's conversation chat tasks that no result has handed back yet, oldest
-    first, as one reply; they count as handed back from here on. None when there are none."""
-    owed = sorted((r for r in state.stored_tasks() if r.get("for_date") == for_date and r.get("replied") is False),
+    """The messages of this date's conversation chat tasks that no result has handed back yet, submitted
+    within REPLY_WINDOW_SECONDS, oldest first, as one reply; they count as handed back from here on. None
+    when there are none."""
+    since = time.time() - REPLY_WINDOW_SECONDS
+    owed = sorted((r for r in state.stored_tasks() if r.get("for_date") == for_date and r.get("replied") is False
+                   and r.get("submitted_at", 0) >= since),
                   key=lambda r: r["submitted_at"])
     for record in owed:
         state.save_task(dict(record, replied=True))
