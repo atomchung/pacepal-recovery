@@ -20,7 +20,8 @@ import errors
 import jsonschema_lite
 import orchestrator as orch
 import state
-from cards import (MORNING_STATES, SUGGEST_MINUTES, build_morning_card, check_sync_size, default_morning_headline,
+from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGGEST_MINUTES, build_morning_card,
+                   check_sync_size, default_morning_headline,
                    fit_plan_to_watch, morning_recovery_data, resolve_morning_card_style, suggestion_sub)
 from bridge_client import make_bridge
 from errors import done
@@ -103,13 +104,31 @@ def second_line(data, lang):
     return text
 
 
-def morning_input(data, lang, sessions, current=None):
-    """The validated morning card fields; current: today's card when this is a refresh."""
+def without_overnight_data(detail, lang):
+    """detail behind the opening that says last night has no data, still one reader page."""
+    opening = NO_OVERNIGHT_OPENING[lang]
+    text = opening + detail
+    room = coach.reader_limit(text) - len(opening)
+    if len(detail) > room or len(text) > MAX_DETAIL:
+        raise invalid("detail", f"detail has {len(detail)} characters; after the opening '{opening.strip()}' "
+                                f"{room} fit on the watch page, rewrite it shorter")
+    return text
+
+
+def morning_input(data, lang, sessions, current=None, unworn=False):
+    """The validated morning card fields; current: today's card when this is a refresh; unworn:
+    the card has no overnight data, so the program writes the second line and opens the detail."""
     detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
     if detail is None:
         raise invalid("detail", "publish needs detail")
-    sub = second_line(data, lang)
+    if unworn:
+        detail, sub = without_overnight_data(detail, lang), NO_OVERNIGHT_DATA[lang]
+    else:
+        sub = second_line(data, lang)
     headline = watch_text(data, "headline", MAX_HEADLINE, face=True)
+    if unworn and headline is None:
+        raise invalid("headline", "publish needs headline: without last night's data the face shows "
+                                  "your conclusion, not a recovery score")
     plan = watch_text(data, "plan", MAX_PLAN, reader=True)
     if plan is not None and not sessions:
         raise invalid("plan", "plan needs an accepted session for this date")
@@ -145,9 +164,11 @@ def morning_card(ctx, task, decision, data):
     if ctx.today != today:
         return Step.stopped("morning", done("expired", f"the morning card for {today} can no longer be published"))
     lang = snap["card_lang"]
-    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"))
-    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today,
-                                        numbers=morning_recovery_data(task["evidence"], fields["recovery_score"]))
+    unworn = bool(task["evidence"].get("no_overnight_data"))
+    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"), unworn=unworn)
+    # The Recovery data page is last night's numbers, so a card without them has no page.
+    numbers = None if unworn else morning_recovery_data(task["evidence"], fields["recovery_score"])
+    card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, numbers=numbers)
     payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
@@ -377,7 +398,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     state.save_task(record)
     followups = []
     if kind == "morning_card":
-        followups = orch.after_morning_card(ctx)
+        followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx)
     steps = [primary, *followups]

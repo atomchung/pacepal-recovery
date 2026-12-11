@@ -91,6 +91,15 @@ _INPUT = {
         "skip": {"required": [], "optional": [], "rules": ["Tonight's computed bedtime card stays as it is."]},
     },
 }
+# A morning card without overnight data: the program writes the face's second line and the opening of
+# detail (cards.NO_OVERNIGHT_OPENING), so the agent writes neither.
+_NO_OVERNIGHT_DATA_CARD = {
+    "publish": {"required": ["detail", "headline"],
+                "optional": ["state", "plan", "recovery_score"],
+                "rules": ["The watch says there is no data for last night: it writes the face's second line and "
+                          "opens detail with it, so keep detail to 35 characters with Chinese, 61 otherwise."]},
+    "skip": _INPUT["morning_card"]["skip"],
+}
 for _chat in CHAT_KINDS:
     _INPUT[_chat] = {
         "delivered": {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]},
@@ -121,10 +130,13 @@ def in_conversation(kind, options):
     return kind in CHAT_KINDS and not (options or {}).get("trigger")
 
 
-def input_shape(kind, conversation=False):
+def input_shape(kind, conversation=False, evidence=None):
     """What `submit` accepts for a task kind, for the agent to read; conversation: see in_conversation."""
     guide, decisions, default = TASK_KINDS[kind]
-    by_decision = dict(_INPUT[kind], delivered=_CONVERSATION_DELIVERED) if conversation else _INPUT[kind]
+    accepted = _INPUT[kind]
+    if kind == "morning_card" and (evidence or {}).get("no_overnight_data"):
+        accepted = _NO_OVERNIGHT_DATA_CARD
+    by_decision = dict(accepted, delivered=_CONVERSATION_DELIVERED) if conversation else accepted
     fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
     return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
             "decisions": {d: by_decision[d] for d in decisions},
@@ -165,7 +177,7 @@ def new_task(kind, *, for_date, evidence, options, snapshot=None):
                      "options": options, "evidence": evidence, "snapshot": snapshot or {}})
     task = {"task_id": task_id, "kind": kind, "for_date": for_date, "guide": guide,
             "submit": {"command": submit_command(task_id), "stdin": "one JSON object as described in input"},
-            "input": input_shape(kind, in_conversation(kind, options)), "evidence": evidence}
+            "input": input_shape(kind, in_conversation(kind, options), evidence), "evidence": evidence}
     check(task, "task")
     return task
 

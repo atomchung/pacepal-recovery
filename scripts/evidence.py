@@ -18,14 +18,21 @@ from garmin_client import activity_local_date, activity_type_key, fetch_activiti
 
 
 # A usual wearer's morning card waits until last night's sleep reaches Garmin, at most until local
-# SLEEP_WAIT_HOUR:00 of that date; there is no card without sleep for them, and none after that hour.
+# SLEEP_WAIT_HOUR:00 of that date, and there is none after that hour. It does not wait after a night
+# off the wrist (no_overnight_data), when no sleep is coming.
 # The morning window closes WAIT_CUTOFF_MARGIN_SECONDS early, so a run never reports a cutoff that
 # Bridge would reject as already passed. A usual wearer recorded sleep on at least SLEEP_USUAL_NIGHTS
-# of the 7 nights before last night; an empty sleep history counts as none. Everyone else, and
-# Everyone else gets the card without sleep right away.
+# of the 7 nights before last night; an empty sleep history counts as none. Everyone else gets the
+# card without sleep right away.
 SLEEP_WAIT_HOUR = 18
 
 SLEEP_USUAL_NIGHTS = 4
+
+# A usual wearer without sleep may have left the watch off all night; then nothing is on its way and
+# the card does not wait. The watch says so itself (morning_wait.night_worn in the Bridge status).
+# When it cannot tell, Garmin does: heart rate from after these local hours has arrived and there is
+# none during them.
+NIGHT_HOURS = (1, 5)
 
 WAIT_CUTOFF_MARGIN_SECONDS = 300
 
@@ -277,6 +284,39 @@ def usual_wearer(recorded_prev_7):
     """Wait for sleep only for someone who usually records it."""
     return recorded_prev_7 >= SLEEP_USUAL_NIGHTS
 
+def watch_night_worn(status_data, target_date):
+    """The watch's own answer on whether it was worn last night, or None when it has not said."""
+    wait = (status_data or {}).get("morning_wait")
+    if not isinstance(wait, dict) or wait.get("for_date") != target_date:
+        return None
+    worn = wait.get("night_worn")
+    return worn if isinstance(worn, bool) else None
+
+def night_missing_from_heart_rate(heart, tz, today):
+    """True when Garmin's heart rate series for `today` goes on past the night with no reading in it.
+
+    Without a later reading the watch may simply not have synced, which proves nothing."""
+    start, end = (dt.datetime.combine(today, dt.time(hour), tzinfo=tz).timestamp() * 1000 for hour in NIGHT_HOURS)
+    read_at = [row[0] for row in heart.get("heartRateValues") or []
+               if isinstance(row, list) and len(row) > 1 and type(row[0]) in (int, float) and row[1] is not None]
+    return any(t >= end for t in read_at) and not any(start <= t < end for t in read_at)
+
+def no_overnight_data(garmin, tz, today, status_data=None):
+    """Whether last night left nothing to wait for: the watch's answer, else Garmin's heart rate."""
+    worn = watch_night_worn(status_data, today.isoformat())
+    if worn is not None:
+        return not worn
+    try:
+        heart = garmin.heart_rate(today.isoformat())
+    except errors.BriefError:
+        return False  # cannot tell, so the card waits and the wait still gets reported
+    return night_missing_from_heart_rate(dated_reading(heart, today), tz, today)
+
+def mark_no_overnight_data(facts):
+    """Swap the upload-pending flag, which asks the user to sync, for no_overnight_data."""
+    facts.pop("overnight_upload_pending", None)
+    facts["no_overnight_data"] = True
+
 def overnight_readings(garmin, tz, today, history=None):
     """Return date-checked HRV and sleep records for this local morning."""
     summary = ((garmin.hrv(today.isoformat()) or {}).get("hrvSummary")) or {}
@@ -508,10 +548,11 @@ def bedtime_schedule(anchor, wake_time, need, buffer_min, lead_min, tz=None):
     remind_utc = in_bed_utc - dt.timedelta(minutes=lead_min)
     return wake_utc.astimezone(tz), in_bed_utc.astimezone(tz), remind_utc.astimezone(tz)
 
-def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
+def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False, unworn=False):
     """Tonight's schedule from Garmin's sleep need, or a Stop when it cannot be sized yet.
 
-    watch: the card is published ahead of the reminder time; in chat the reminder waits until it is due."""
+    watch: the card is published ahead of the reminder time; in chat the reminder waits until it is due.
+    unworn: last night has no data to wait for (see no_overnight_data)."""
     if not 1 <= lead_min <= 1440:
         raise errors.BriefError(errors.CONFIG, "--lead must be between 1 and 1440 minutes "
                                 "(zero lead leaves no visible window)")
@@ -528,7 +569,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False):
     if latest["calendarDate"] != anchor.isoformat() or not sleep_arrived(latest):
         # Today's sleep summary is missing. A usual wearer's may still arrive before the morning cutoff;
         # otherwise size tonight from the usual need and wake time, so bedtime never waits on it.
-        if usual_wearer(recorded_prev_7(nights, anchor)) and not morning_window_closed(now, tz, anchor):
+        if not unworn and usual_wearer(recorded_prev_7(nights, anchor)) and not morning_window_closed(now, tz, anchor):
             return later("not_synced", "today's sleep summary has not reached Garmin yet", checkin_reason="sleep_not_synced")
         recorded = sorted((n for n in nights if n.get("sleepTimeSeconds")), key=lambda n: n["calendarDate"], reverse=True)
         latest = next((n for n in recorded if (n.get("nextSleepNeed") or {}).get("baseline")

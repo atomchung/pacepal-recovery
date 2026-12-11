@@ -287,6 +287,9 @@ def run_morning(args, ctx):
         raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
     if args.preview:
         facts = ev.morning(ctx.garmin, ctx.tz, ctx.now)
+        if (facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"])
+                and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date())):
+            ev.mark_no_overnight_data(facts)
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
         state.mark_onboarding(first_summary_at=int(time.time()))
