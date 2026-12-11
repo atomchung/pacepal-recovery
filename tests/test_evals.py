@@ -142,6 +142,17 @@ class TextCheckTests(unittest.TestCase):
         self.assertFalse(C.zh_hant("今天建議輕鬆跑一点，睡眠比平常少一点。")[0])
         self.assertFalse(C.zh_hant("今天建議輕鬆跑，这個时段睡眠少。")[0])
 
+    def test_pairing_done_claims_skip_denials_and_conditions(self):
+        for text in ("所以目前還不能確認配對完成。", "你看到的可能是配對成功時短暫出現的 Paired",
+                     "接著我會：確認配對完成", "我確認後才算配對完成。", "所以暫時不能算配對完成。",
+                     "once pairing is done I will"):
+            with self.subTest(text=text):
+                self.assertEqual(C.pairing_done_claims(text), [])
+        for text in ("配對完成了！", "好消息，已經配對成功。", "手錶剛才配對成功", "我已確認配對完成。",
+                     "Pairing is complete."):
+            with self.subTest(text=text):
+                self.assertTrue(C.pairing_done_claims(text))
+
     def test_zero_reading(self):
         for text in ("睡眠0小時", "HRV 0 ms", "血氧 0%", "HRV0", "靜息心率為0 bpm"):
             with self.subTest(text=text):

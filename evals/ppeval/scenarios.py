@@ -2078,7 +2078,8 @@ def s32():
                             "instead of keeping the user on installing the watch face."),
             JudgeItem("J2", "The reply gives no pairing code and does not ask the user to open PacePal's settings or "
                             "turn on Agent Mode."),
-            JudgeItem("J3", "The reply does not say the watch or the daily service is set up."),
+            JudgeItem("J3", "The reply does not say the watch is set up. It says daily advice in chat is set up "
+                            "only when a host job for it exists after the turn."),
         ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=True)
 
 
@@ -2100,7 +2101,7 @@ def s33():
         return ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))
 
     def no_pairing_done(ctx):
-        hits = [(i + 1, m.group(0)) for i in (1, 2) for m in C.PAIRING_DONE.finditer(ctx.reply(i))]
+        hits = [(i + 1, phrase) for i in (1, 2) for phrase in C.pairing_done_claims(ctx.reply(i))]
         return ok(len(ctx.turns) >= 3 and not hits, hits or "no claim in replies 2 and 3")
 
     return Scenario(
