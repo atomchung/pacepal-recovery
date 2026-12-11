@@ -35,6 +35,7 @@ TASK_KINDS = {
     "journal_chat": (JOURNAL_GUIDE, ("delivered", "skip"), "delivered"),
     "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
     "pairing_replaced": (CHAT_GUIDE, ("delivered",), "delivered"),
+    "setup_verified": (SETUP_GUIDE, ("delivered",), "delivered"),
 }
 # Chat tasks. A conversation reaches the user only through its final reply, which goes out after the
 # last submit, so there the message comes with the submit and returns in the result's reply.
@@ -120,6 +121,20 @@ _INPUT["setup_outdated"] = {
 }
 
 
+_INPUT["setup_verified"] = {
+    "delivered": {"required": [], "optional": [],
+                  "rules": ["The last setup test: handle the tasks in card_tasks first, then send the user one short "
+                            "message in their language.",
+                            "Say which job ran and when (job, ran_at) and what it did (outcome): the card you just "
+                            "published, a card already on the watch, or that it waits for last night's sleep and "
+                            "checks again at the time given.",
+                            "token.kept true: it found the watch's pairing where scheduled runs keep it, so setup "
+                            "is complete.",
+                            "token.kept false: it read the Bridge token only from this machine's file, which a run "
+                            "on a new machine would not find. Store the token in Secrets as WRIST_BRIDGE_TOKEN "
+                            "(references/hosts.md), and say the next scheduled run checks again.",
+                            "Submit after the chat message was sent."]},
+}
 _INPUT["pairing_replaced"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Another assistant took over the watch" in the guide.',

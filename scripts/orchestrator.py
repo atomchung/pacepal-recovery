@@ -18,7 +18,8 @@ import evidence as ev
 import services
 import state
 import limits
-from bridge_client import assistant_name, make_bridge, slot_card, slot_checked_in
+from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
+                           token_source)
 from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
@@ -28,6 +29,7 @@ NIGHT_ACTION_MINUTES = 30
 BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger once answered
 OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
+VERIFIED = "setup_verified"  # the task kind, and its slot in the chat ledger: the first scheduled run's report
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -73,6 +75,7 @@ class Context:
         self.now = ev.parse_now(now, self.tz)
         self._garmin_factory, self._bridge_factory = garmin_factory, bridge_factory
         self._garmin = self._bridge = None
+        self.status = None  # the last Bridge status this run read (watch_status)
 
     @property
     def today(self):
@@ -111,6 +114,7 @@ def watch_status(ctx):
     status = ctx.bridge.status()
     if status.get("contract_version") != limits.CONTRACT_VERSION:
         raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report contract version {limits.CONTRACT_VERSION}")
+    ctx.status = status
     return status
 
 
@@ -671,6 +675,30 @@ def acknowledge_replaced(bridge):
                 raise
 
 
+def setup_report(ctx, slot, reason, steps):
+    """The last setup test: the first watch job that ran on its own and reached Wrist Bridge tells the
+    user how it went, once, through a chat task. None when there is nothing to report.
+
+    Bridge keeps whether the user was told (setup_verified_at, null until then and after setup runs
+    again), so a run on a fresh machine knows too; a Bridge without the field asks for nothing. Only a
+    run that read Bridge status counts: it found the Bridge token and Bridge accepted it. On a host
+    whose runs start on fresh machines a token read from a file is not kept, so submit leaves the
+    setup unverified and the next run reports again; the chat ledger keeps the rest of the day quiet."""
+    status = ctx.status
+    if ctx.options.channel != "watch" or not isinstance(status, dict) or "setup_verified_at" not in status:
+        return None
+    if status["setup_verified_at"] is not None or state.chat_delivered(ctx.today, VERIFIED):
+        return None
+    source = token_source()
+    evidence = {"kind": VERIFIED, "date": ctx.today, "job": slot, **({"wake": reason} if reason else {}),
+                "ran_at": ctx.local(ctx.now_ts),
+                "token": {"read_from": source, "kept": token_kept(ctx.options.host or agent_host(), source)},
+                "outcome": [a for s in steps for a in s.actions],
+                "card_tasks": [t["task_id"] for s in steps for t in s.tasks]}
+    task = ctx.task(VERIFIED, ctx.today, evidence)
+    return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
+
+
 def run_job(ctx, slot, event=None, host_jobs=None):
     """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event."""
     reason = None
@@ -697,7 +725,8 @@ def run_job(ctx, slot, event=None, host_jobs=None):
     else:
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
-    return run_result(f"run {slot}", steps, reason=reason)
+    report = setup_report(ctx, slot, reason, steps)
+    return run_result(f"run {slot}", steps + [report] if report else steps, reason=reason)
 
 
 # ---------- chat mirror ----------

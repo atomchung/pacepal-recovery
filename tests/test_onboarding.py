@@ -314,8 +314,11 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(steps["first_auto_run"]["when"], "2026-12-10T07:15+08:00")
         self.assertEqual((listed["done"], listed["total"]), (3, 4))
 
-        # A morning check-in for a day after setup came from a scheduled run.
+        # A scheduled run's card is not enough: the stage is done once the user heard how the first run went.
         bridge.payload["checkins"]["morning"] = {"for_date": "2026-12-09", "result": "card", "at": NOW_TS}
+        bridge.payload["setup_verified_at"] = None
+        self.assertEqual(self.steps(self.progress(bridge=bridge, jobs=jobs))["first_auto_run"]["state"], "waiting")
+        bridge.payload["setup_verified_at"] = NOW_TS
         done = self.progress(bridge=bridge, jobs=jobs)
         self.assertTrue(done["complete"])
         self.assertEqual(done["stages"][-1]["next_run"], "2026-12-10T07:15+08:00")

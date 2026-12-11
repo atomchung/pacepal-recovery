@@ -306,6 +306,9 @@ def prepare(ctx, offline=False):
     elif s.extra_jobs:
         (ctx.sandbox / "host" / "jobs.json").write_text(json.dumps(list(s.extra_jobs), ensure_ascii=False, indent=2)
                                                        + "\n", encoding="utf-8")
+    if s.bridge == "paired" and ctx.bridge and s.setup_verified:
+        # After the prepared `setup`, which clears it: this user already heard how the first run went.
+        ctx.bridge.set_setup_verified(ctx.agent_token)
     if s.prep:
         s.prep(ctx)
     if s.garmin_log:

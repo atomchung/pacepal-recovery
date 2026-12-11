@@ -56,11 +56,8 @@ The watch path needs the PacePal face with Agent Mode. Without it, offer the cha
    tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
-on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)).
-
-The service works only once the first scheduled run reaches Wrist Bridge: `watch-status --receipts`
-shows that day's card. If that run exits with `auth` or `config` about the token, the storage did
-not survive: pair the watch again.
+on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)); the first
+scheduled run shows whether a later run finds it.
 
 ## Daily service
 
@@ -85,11 +82,12 @@ PacePal never asks questions or sends reminders on its own: create no journal or
      chat. Then run its `register_command`; it works when `webhook_working` is true.
    - The `hook` entry: [hosts.md](hosts.md).
 4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (Status below).
-   Setup is complete when `gaps` is empty.
+   The jobs are in place when `gaps` is empty.
 
-End setup with a reply that asks nothing and tells the user what you created and each next run
+End setup with a reply that asks nothing and tells the user what you created and each first run
 in their local time, the wake time used, how to change or stop it, and that they can ask any time,
-for example "how is my recovery today".
+for example "how is my recovery today". On the watch path, add that you will tell them how the
+first run went.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
