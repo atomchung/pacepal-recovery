@@ -86,18 +86,72 @@ class OnboardingTest(unittest.TestCase):
                       "--now", "2026-12-08T21:00"])
 
     def test_chat_path_without_key_starts_at_garmin_with_full_steps(self):
-        result = self.progress(garmin=False)
+        result = self.progress("--channel", "chat", garmin=False)
         self.assertEqual(result["channel"], "chat")
-        self.assertEqual([s["key"] for s in result["stages"]], ["garmin", "first_advice", "daily"])
+        self.assertEqual([s["key"] for s in result["stages"]], ["garmin_api", "first_advice", "daily"])
         self.assertEqual((result["current_stage"], result["next_step"], result["next_by"]),
-                         ("garmin", "open_key_page", "user"))
+                         ("garmin_api", "open_key_page", "user"))
         steps = self.steps(result)
         self.assertEqual(list(steps), ["open_key_page", "create_key", "save_secret", "verify_key"])
         self.assertEqual(steps["save_secret"]["secret"], "GARMIN_PERSONAL_API_KEY")
         self.assertIn("Never paste it in chat", steps["save_secret"]["how"])
+        # The user does the key steps in a row and answers once; "saved" leads to the assistant's own check.
+        options = result["reply_options"]
+        self.assertEqual([(o["id"], o["label"]) for o in options], [("saved", "Saved it"), ("stuck", "Can't find it")])
+        self.assertEqual(options[0]["command"], "python3 scripts/brief.py check")
+        self.assertEqual(set(options[1]), {"id", "label"})
         self.assertNotIn("display", result)
         # Only the current stage is expanded.
         self.assertTrue(all("steps" not in s for s in result["stages"] if s["state"] != "current"))
+
+    def test_a_new_user_first_picks_the_path(self):
+        result = self.progress(garmin=False)
+        self.assertEqual((result["channel"], result["stages"], result["current_stage"]), (None, [], None))
+        self.assertEqual((result["next_step"], result["next_by"]), ("path", "user"))
+        options = {o["id"]: o["flags"] for o in result["reply_options"]}
+        self.assertEqual(options, {"watch": "--channel watch", "chat": "--channel chat",
+                                   "once": "--channel chat --once"})
+        expected = {"watch": ["install", "garmin_api", "pair", "daily"],
+                    "chat": ["garmin_api", "first_advice", "daily"],
+                    "once": ["garmin_api", "first_advice"]}
+        for option, flags in options.items():
+            with self.subTest(option=option):
+                chosen = self.progress(*flags.split(), garmin=False)
+                self.assertEqual([s["key"] for s in chosen["stages"]], expected[option])
+
+    def test_one_reading_needs_no_path_question(self):
+        self.assertEqual(self.progress("--once", garmin=False)["current_stage"], "garmin_api")
+
+    def test_start_message_from_watch_settings_skips_the_path_and_install_questions(self):
+        result = self.progress("--source", "watch", garmin=False)
+        self.assertEqual(result["channel"], "watch")
+        self.assertEqual(self.stages(result)["install"], "unconfirmed")
+        self.assertEqual(result["current_stage"], "garmin_api")
+        self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
+
+    def test_a_saved_setup_or_a_pairing_settles_the_path(self):
+        self.paired()
+        self.assertEqual(self.progress(garmin=False)["channel"], "watch")
+        self.token_file.unlink()
+        self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00", "--now", NOW])
+        self.assertEqual(self.progress(garmin=False)["channel"], "chat")
+
+    def test_every_reply_option_is_short_and_leads_somewhere_valid(self):
+        tables = [onboarding.PATH_OPTIONS, *onboarding.REPLY_OPTIONS.values()]
+        for options in tables:
+            self.assertLessEqual(len(options), 3)
+            self.assertEqual(len({o["id"] for o in options}), len(options))
+            for option in options:
+                with self.subTest(option=option["id"]):
+                    self.assertLessEqual(len(option["label"]), 20)
+                    self.assertLessEqual(set(option), {"id", "label", "command", "flags"})
+                    self.assertFalse("command" in option and "flags" in option)
+                    if "flags" in option:
+                        cli.parse_args(["onboarding", *option["flags"].split()])
+                    if "command" in option:
+                        prefix = "python3 scripts/brief.py "
+                        self.assertTrue(option["command"].startswith(prefix))
+                        cli.parse_args(option["command"][len(prefix):].split())
 
     def test_single_chat_reading_completes_after_first_summary(self):
         garmin = support.FakeGarmin()
@@ -115,7 +169,7 @@ class OnboardingTest(unittest.TestCase):
         for garmin in (True, False):
             with self.subTest(injected_garmin=garmin):
                 result = self.progress("--once", garmin=garmin)
-                self.assertEqual(self.stages(result)["garmin"], "current")
+                self.assertEqual(self.stages(result)["garmin_api"], "current")
                 step = self.steps(result)["verify_key"]
                 self.assertEqual((step["state"], step["problem"]), ("blocked", "garmin_fixture"))
                 self.assertFalse(result["complete"])
@@ -123,17 +177,24 @@ class OnboardingTest(unittest.TestCase):
     def test_watch_path_starts_with_installing_the_face(self):
         result = self.progress("--channel", "watch", garmin=False)
         self.assertEqual([s["key"] for s in result["stages"]],
-                         ["install", "garmin", "pair", "daily"])
+                         ["install", "garmin_api", "pair", "daily"])
         self.assertEqual(result["current_stage"], "install")
         steps = self.steps(result)
         self.assertEqual(list(steps), ["garmin_connect_app", "connect_iq_app", "install_face", "select_face"])
-        self.assertEqual(steps["install_face"]["url"], onboarding.STORE_URL)
+        # The user searches Connect IQ instead of being sent to a store page.
+        self.assertNotIn("url", steps["install_face"])
+        self.assertIn("search for PacePal", steps["install_face"]["how"])
+        # One answer for the whole stage: the face is on, or the chat path instead.
+        options = {o["id"]: o for o in result["reply_options"]}
+        self.assertEqual(list(options), ["face_on", "cant_install"])
+        self.assertEqual(options["face_on"]["flags"], "--user-reports face_installed")
+        self.assertEqual(options["cant_install"]["flags"], "--channel chat")
 
     def test_users_word_moves_past_install_but_never_ticks_it(self):
         result = self.progress("--channel", "watch", "--user-reports", "face_installed", garmin=False)
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
         self.assertEqual(result["unconfirmed"], ["install"])
-        self.assertEqual(result["current_stage"], "garmin")
+        self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual(result["done"], 0)
 
     def test_pairing_follows_the_assistant_code(self):
@@ -152,11 +213,14 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual([k for k, s in steps.items() if s["state"] == "done"], ["get_code"])
         self.assertEqual((result["next_step"], result["next_by"]), ("enter_code", "user"))
         self.assertEqual(steps["enter_code"]["expires_in_min"], 10)
+        self.assertEqual([(o["id"], o.get("command")) for o in result["reply_options"]],
+                         [("entered", "python3 scripts/brief.py pair --wait"), ("stuck", None)])
 
         state["stage"] = "watch_claimed"
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
         self.assertEqual((result["next_step"], result["next_by"]), ("first_card", "assistant"))
         self.assertIn("pair --wait", self.steps(result)["first_card"]["command"])
+        self.assertIsNone(result["reply_options"])  # Nothing to ask while the assistant follows the watch.
 
         state["stage"] = "expired"
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
@@ -173,7 +237,7 @@ class OnboardingTest(unittest.TestCase):
         opener = self._code_waiting()
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener,
                                garmin=False)
-        self.assertEqual(result["current_stage"], "garmin")
+        self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual(result["while_waiting"], [])
 
     def test_with_a_working_key_the_chat_summary_fills_the_wait(self):
@@ -207,6 +271,8 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(self.stages(result)["install"], "done")
         self.assertEqual((result["current_stage"], result["next_step"], result["next_by"]),
                          ("pair", "first_card", "user"))
+        self.assertEqual([o["id"] for o in result["reply_options"]], ["seen", "not_yet"])
+        self.assertEqual({o["command"] for o in result["reply_options"]}, {"python3 scripts/brief.py pair --wait"})
 
         # The card is on the watch; the stage closes once the first summary was given in chat.
         bridge.payload["last_sync_at"] = PAIRED_AT + 300

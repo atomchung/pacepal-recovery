@@ -95,9 +95,14 @@ FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in fi
                          "takes the code.")
 
 
-def nxt(say, command=None, *, when="now"):
-    """What the agent does next: tell the user `say`, then run `command` (when: now, or after the user confirms)."""
-    return {"say": say, "command": command, "run": when if command else None, "guide": SETUP_GUIDE}
+def nxt(say, command=None, *, when="now", options=None):
+    """What the agent does next: tell the user `say`, then run `command` (when: now, or after the user confirms).
+
+    A step that waits for the user carries the `reply_options` the user answers with."""
+    step = {"say": say, "command": command, "run": when if command else None, "guide": SETUP_GUIDE}
+    if options:
+        step["reply_options"] = onboarding.reply_options(options)
+    return step
 
 
 def send_setup_card(bridge, now, lang=None):
@@ -268,7 +273,9 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     minutes = max(1, expires // 60)
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
               "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"],
-              "next": nxt(SHOW_CODE.format(code=code, minutes=minutes), WAIT_COMMAND)}
+              # The user sees the code only once this reply is sent: follow the watch after they saved it.
+              "next": nxt(SHOW_CODE.format(code=code, minutes=minutes), WAIT_COMMAND, when="after_user_confirms",
+                          options=onboarding.CODE_OPTIONS)}
     if print_token:
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
     if host:
@@ -324,7 +331,7 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         step = nxt(say, PAIR_COMMAND)
     elif stage in ("watch_claimed", "watch_synced"):
         # The watch is minutes away from its next sync: reply now rather than wait in silence.
-        step = nxt(say, WAIT_COMMAND, when="after_user_confirms")
+        step = nxt(say, WAIT_COMMAND, when="after_user_confirms", options=onboarding.CARD_OPTIONS)
     elif stage == "test_card_seen":
         step = nxt(say)
     else:
@@ -333,6 +340,7 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         if stage != "watch_synced":
             step["say"] += " The SETUP OK card was not sent; the next `pair --wait` retries it."
         step.update(command=WAIT_COMMAND, run="now")
+        step.pop("reply_options", None)
     result = {"kind": "pair", "status": stage, "stage": stage, "bridge_url": conn["url"], **details,
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}
     if wait_min is not None:

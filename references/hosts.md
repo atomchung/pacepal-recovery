@@ -18,8 +18,14 @@ rely on them.
 
 ## Meta Muse
 
-These facts were observed on Muse on 2026-12-10 and 2026-12-11. Meta's documentation does not
-describe them. When Muse's own card says otherwise, follow the card.
+These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
+them. When Muse's own card says otherwise, follow the card.
+
+**Tappable replies.** When a result carries `reply_options`, call the `muse.create_options` tool
+with their translated labels and put the embed token it returns in the reply. Make that request the
+only one in the reply, and wait for the answer before you go on: a tap arrives as the user's next
+message with the label's text, and a typed answer counts the same. The buttons allow one choice, so
+each set answers one request.
 
 **Garmin key.** Muse keeps keys in connectors instead of Secrets. Create a custom connector for
 `personal.connectapi.garmin.com` with placement `custom_header:Authorization`. Muse sends the stored

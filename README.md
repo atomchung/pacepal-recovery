@@ -27,7 +27,7 @@ PacePal 錶面可單獨記錄步行旅程。PacePal 恢復助理可單獨在聊�
 
 貼給自己的 Grok Bot 或 ChatGPT 裡的 OpenAI Dot。可在同一則訊息加入想要的服務，例如「只看一次」或「每天早上 7 點在錶上看恢復、在聊天答題，時區台北」。也可選睡前卡、練後回顧或請助理擬課表。中途回來，請同一位助理沿用配對與已選服務，只補缺少的資料。
 
-設定期間，助理每則回覆都會告訴你走到哪一段、這一段的步驟，以及下一步由誰做。手錶版分五段：安裝錶面（Garmin Connect App 連好手錶、安裝 Connect IQ App、從 [PacePal 商店頁](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)安裝、在手錶選 PacePal 錶面）、Garmin 金鑰、配對、第一份建議、每天自動送達。每一段都要有證據才算完成，例如手錶在配對後真的同步過、錶上真的取回了卡片；只有助理或你說「好了」不算。安裝錶面要等手錶第一次回報才打勾。全部完成，代表每天的排程已經自己跑過一次。
+設定期間，助理每則回覆都會告訴你走到哪一段、這一段的步驟，以及下一步由誰做；要你回答時附上幾個短回覆，宿主支援按鈕時點一下就好。手錶版分四段：安裝錶面（Garmin Connect App 連好手錶、安裝 Connect IQ App、在 Connect IQ 搜尋 PacePal 安裝、在手錶選 PacePal 錶面）、PacePal × Garmin API（建立個人 API 金鑰）、配對（等手錶同步時先在聊天給第一份建議）、每天自動送達。每一段都要有證據才算完成，例如手錶在配對後真的同步過、錶上真的取回了卡片；只有助理或你說「好了」不算。安裝錶面要等手錶第一次回報才打勾。全部完成，代表每天的排程已經自己跑過一次。
 
 助理用 Git 把本 repo clone 到私人工作區，依 [SKILL.md](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) 操作，之後在同一個 checkout 用 `python3 scripts/brief.py update` 更新；排程工作每次執行前也會先更新。沿用既有配對與金鑰；排程以 `brief.py setup` 列出的工作為準。
 

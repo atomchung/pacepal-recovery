@@ -7,7 +7,9 @@ thing the user's word moves forward is the watch face install, which stays uncon
 watch reports.
 
 The output carries no prepared wording: each step has a key, who does it, its state and plain
-English instructions. The assistant presents them in its own format and the user's language.
+English instructions. The assistant presents them in its own format and the user's language. A request
+to the user comes with `reply_options`: short English labels the assistant translates, each saying what
+a reply leads to, so the user can answer with one tap where the host offers tappable choices.
 """
 from __future__ import annotations
 
@@ -26,7 +28,6 @@ WATCH_SYNC_MINUTES = 5
 FIRST_SYNC_MINUTES = 10
 # Past this, waiting longer will not help: the user checks the phone link.
 SYNC_OVERDUE_MINUTES = 12
-STORE_URL = "https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b"
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
 USER_REPORTS = ("face_installed",)
@@ -41,7 +42,7 @@ HOW = {
     "garmin_connect_app": "In the Garmin Connect app on the phone, check the watch is connected.",
     "connect_iq_app": "Install the Connect IQ app from the App Store or Google Play and sign in with the same "
                       "Garmin account.",
-    "install_face": "Open the PacePal store page and install it to the watch.",
+    "install_face": "In the Connect IQ app, search for PacePal and install it to the watch.",
     "select_face": "After the watch syncs, choose PacePal from the watch face menu on the watch.",
     "open_key_page": "On the Garmin Connect website, open Profile and Account, then Personal API Key.",
     "create_key": "Create a key.",
@@ -59,6 +60,44 @@ HOW = {
                 "lists.",
     "first_auto_run": "The first scheduled run completes on its own.",
 }
+
+# What the user can answer to a request, each with what it leads to: `command` to run, or `flags` to pass to
+# `onboarding` from then on. An option with neither means helping with the current step, then asking again.
+# A tap only answers the request: the assistant's own check (`check`, `pair --wait`) still decides a step.
+PATH_OPTIONS = (
+    {"id": "watch", "label": "On my watch", "flags": "--channel watch"},
+    {"id": "chat", "label": "Daily in chat", "flags": "--channel chat"},
+    {"id": "once", "label": "One reading", "flags": "--channel chat --once"},
+)
+INSTALL_OPTIONS = (
+    {"id": "face_on", "label": "PacePal is on", "flags": "--user-reports face_installed"},
+    {"id": "cant_install", "label": "Can't install it", "flags": "--channel chat"},
+)
+KEY_OPTIONS = (
+    {"id": "saved", "label": "Saved it", "command": "python3 scripts/brief.py check"},
+    {"id": "stuck", "label": "Can't find it"},
+)
+CODE_OPTIONS = (
+    {"id": "entered", "label": "Entered it", "command": "python3 scripts/brief.py pair --wait"},
+    {"id": "stuck", "label": "Can't find where"},
+)
+CARD_OPTIONS = (
+    {"id": "seen", "label": "I see it", "command": "python3 scripts/brief.py pair --wait"},
+    {"id": "not_yet", "label": "Not yet", "command": "python3 scripts/brief.py pair --wait"},
+)
+# A stage's user steps share one request: the user does them in a row and answers once.
+REPLY_OPTIONS = {
+    "garmin_connect_app": INSTALL_OPTIONS, "connect_iq_app": INSTALL_OPTIONS, "install_face": INSTALL_OPTIONS,
+    "select_face": INSTALL_OPTIONS,
+    "open_key_page": KEY_OPTIONS, "create_key": KEY_OPTIONS, "save_secret": KEY_OPTIONS,
+    "enter_code": CODE_OPTIONS,
+    "first_card": CARD_OPTIONS,
+}
+
+
+def reply_options(options):
+    """A fresh copy of an option list, safe to put in a result."""
+    return [dict(option) for option in options]
 
 
 def load_marks(state_dir):
@@ -157,7 +196,7 @@ def install_stage(marks, watch_reported, later_progress):
     steps = [
         _step("garmin_connect_app", "user", "todo"),
         _step("connect_iq_app", "user", "todo"),
-        _step("install_face", "user", "todo", url=STORE_URL),
+        _step("install_face", "user", "todo"),
         _step("select_face", "user", "todo"),
     ]
     if watch_reported:
@@ -180,7 +219,7 @@ def garmin_stage(garmin):
     if garmin == "verified":
         for step in steps:
             step["state"] = "done"
-        return _stage("garmin", "done", steps)
+        return _stage("garmin_api", "done", steps)
     if garmin == "rejected":
         steps[0]["state"] = "done"
         steps[1]["state"] = "blocked"
@@ -196,7 +235,7 @@ def garmin_stage(garmin):
         steps[3]["problem"] = "garmin_unreachable"
     else:
         _first_open(steps)
-    return _stage("garmin", "todo", steps)
+    return _stage("garmin_api", "todo", steps)
 
 
 def pair_stage(marks, pairing, bridge, setup_card_ver):
@@ -325,9 +364,17 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time):
     return stage
 
 
+def choose_path():
+    """Before anything else: the user picks the watch, daily chat or one reading."""
+    return {"kind": "onboarding", "channel": None, "complete": False, "done": 0, "total": 0, "stages": [],
+            "current_stage": None, "next_step": "path", "next_by": "user", "unconfirmed": [], "while_waiting": [],
+            "reply_options": reply_options(PATH_OPTIONS)}
+
+
 def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, selection, jobs, gaps, now_ts,
           fmt_time, token_kept=False):
-    """Return the stages in order, the current one with its steps, and the step that comes next."""
+    """Return the stages in order, the current one with its steps, the step that comes next and, when the
+    user answers it, its `reply_options`."""
     status = bridge[0]
     stages = []
     if channel == "watch":
@@ -356,6 +403,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
     step = None
     if current is not None:
         step = next((s for s in current["steps"] if s["state"] not in ("done", "todo")), None)
+    options = REPLY_OPTIONS.get(step["key"]) if step and step["by"] == "user" else None
     return {
         "kind": "onboarding",
         "channel": channel,
@@ -368,6 +416,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
         "next_by": step["by"] if step else ("user" if current else None),
         "unconfirmed": [s["key"] for s in stages if s["state"] == "unconfirmed"],
         "while_waiting": meanwhile,
+        "reply_options": reply_options(options) if options else None,
     }
 
 
@@ -385,7 +434,7 @@ def while_waiting(current, stages):
     def add(stage_key, step):
         out.append({"stage": stage_key, **step})
 
-    garmin = by_key.get("garmin")
+    garmin = by_key.get("garmin_api")
     garmin_done = garmin is not None and garmin["state"] == "done"
     summary_stage = by_key.get("pair") or by_key.get("first_advice")
     if summary_stage is not None and garmin_done:

@@ -544,7 +544,10 @@ def onboarding_pairing(args, opener=None):
 
 def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     """Recompute setup progress from evidence; the assistant presents it in its own words."""
-    for report in args.user_reports:
+    reports = list(args.user_reports)
+    if args.source == "watch":
+        reports.append("face_installed")  # The start message comes from PacePal's settings on the phone.
+    for report in reports:
         state.mark_onboarding(**{report + "_reported_at": int(time.time())})
     selection = services.saved_setup()
     tz_name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or (selection or {}).get("timezone") or "").strip()
@@ -552,9 +555,11 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     now = parse_now(args.now, tz)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
-    channel = args.channel or (selection or {}).get("channel")
+    channel = args.channel or (selection or {}).get("channel") or ("watch" if args.source == "watch" else None)
     has_token = bool(os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
                      or state.bridge_token_file(args.token_file).exists() or pairing or marks.get("paired_at"))
+    if channel is None and not has_token and not args.once:
+        return onboarding.choose_path()
     channel = channel or ("watch" if has_token else "chat")
     bridge = onboarding_bridge(args, bridge_factory) if channel == "watch" else (None, None)
     jobs = None
