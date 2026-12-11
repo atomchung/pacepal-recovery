@@ -200,8 +200,10 @@ class BridgeClient:
         """Delete this pairing on Bridge with its cards, webhook and readings."""
         return self._request("DELETE", "/v1/agent/pair", what="removing the pairing", retry=False)
 
-    def set_wake(self, url, authorization):
-        """PUT /v1/agent/webhook; never repeated, because each registration rotates the signing secret."""
+    def set_wake(self, url, authorization, *, poll=False):
+        """PUT /v1/agent/webhook; never repeated, because each registration rotates the signing secret
+        and sends a test wake. poll: register poll delivery (the assistant fetches its wakes), with no
+        URL; a blank URL without poll removes the registration."""
         target = urllib.parse.urlsplit(self.base_url)
         host = target.hostname
         loopback = host == "localhost"
@@ -213,8 +215,20 @@ class BridgeClient:
         if not host or target.username is not None or (
                 target.scheme != "https" and not (target.scheme == "http" and loopback)):
             raise errors.BriefError(errors.CONFIG, "wake configuration requires an HTTPS Bridge or HTTP on loopback")
-        return self._request("PUT", "/v1/agent/webhook", {"url": url, "auth_header": authorization},
-                             what="saving the wake settings", retry=False, private=True)
+        payload = {"delivery": "poll"} if poll else {"url": url, "auth_header": authorization}
+        return self._request("PUT", "/v1/agent/webhook", payload, what="saving the wake settings", retry=False,
+                             private=True)
+
+    def wakes(self):
+        """GET /v1/agent/wakes: the wakes Bridge keeps for a poll registration, [{id, reason, at}].
+        Not repeated: the hook asks again at its next run."""
+        answer = self._request("GET", "/v1/agent/wakes", what="reading the wakes", retry=False)
+        wakes = answer.get("wakes")
+        if not isinstance(wakes, list) or not all(
+                isinstance(w, dict) and isinstance(w.get("id"), str) and w["id"]
+                and isinstance(w.get("reason"), str) and w["reason"] and type(w.get("at")) is int for w in wakes):
+            raise bad_answer("reading the wakes")
+        return [{"id": w["id"], "reason": w["reason"], "at": w["at"]} for w in wakes]
 
     def put_card(self, slot, card):
         """PUT a card; repeated on failure, since expected_slot_ver or activity_key make a repeat safe."""

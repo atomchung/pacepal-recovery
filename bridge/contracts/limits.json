@@ -63,7 +63,7 @@
   "inactive_pair_ttl_days": 30,
   "offline_threshold_seconds": 93600,
   "webhook_cooldown_seconds": 1800,
-  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep", "step_goal"],
+  "webhook_reasons": ["activity_completed", "morning_awaiting_sleep", "step_goal", "ping"],
   "morning_wait": {
     "max_wakes_per_date": 12,
     "max_refresh_wakes_per_day": 12,
@@ -81,6 +81,7 @@
     "pairing_per_ip": { "limit": 60, "window_seconds": 600 },
     "watch_sync_per_credential": { "limit": 30, "window_seconds": 3600 },
     "agent_per_token": { "limit": 60, "window_seconds": 3600 },
+    "agent_wake_poll_per_token": { "limit": 20, "window_seconds": 3600 },
     "agent_failure_per_ip": {
       "limit": 20,
       "window_seconds": 3600

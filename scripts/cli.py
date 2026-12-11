@@ -24,8 +24,8 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, configure_wake, run_coach, run_journal, run_onboarding, run_setup, run_teardown,
-                      watch_status)
+from commands import (check, configure_wake, poll_wake, run_coach, run_journal, run_onboarding, run_setup,
+                      run_teardown, watch_status)
 from protocol import run_result
 
 
@@ -152,9 +152,12 @@ def parse_args(argv):
 
     services.add_commands(sub.add_parser("services", help="saved services and host job gaps"))
 
-    wake = sub.add_parser("wake", help="register or remove the post-workout wake endpoint")
-    wake.add_argument("operation", choices=("register", "remove"),
-                      help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets")
+    wake = sub.add_parser("wake", help="register or remove Wrist Bridge's wakes, or poll for one (host hook)")
+    wake.add_argument("operation", choices=("register", "remove", "poll"),
+                      help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets; "
+                           "poll prints one line, `wake <event JSON>` or `silent <code>`, for a host hook")
+    wake.add_argument("--poll", action="store_true",
+                      help="with register: the assistant fetches its wakes (a host hook), no URL")
     _bridge_options(wake)
 
     status = sub.add_parser("watch-status", help="the paired watch's version, last sync and wake deliveries")
@@ -417,12 +420,25 @@ def uses_bridge(args):
     return bool(getattr(args, "bridge", False))
 
 
+def poll_line(args, bridge_factory, out):
+    """Print `wake poll`'s one plain line for the host hook. A failure is a `silent` line, the run
+    exits 0, and no failure report goes to Bridge (the hook runs every few minutes)."""
+    try:
+        line = poll_wake(args, bridge_factory)
+    except Exception:  # a bug or an unwritable state file: the hook still gets its one line
+        line = "silent internal"
+    print(line, file=out)
+
+
 def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin=None, stdout=None):
     """Run one command, print its JSON and return the exit code (errors.EXITS)."""
     out = stdout or sys.stdout
     report = False
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
+        if args.command == "wake" and args.operation == "poll":
+            poll_line(args, bridge_factory, out)
+            return errors.exit_code(errors.OK)
         injected = opener is not None or bridge_factory is not None or garmin_factory is not None
         report = not injected and uses_bridge(args)
         result = dispatch(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener,

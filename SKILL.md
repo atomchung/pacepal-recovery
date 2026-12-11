@@ -13,8 +13,8 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
 ## How work arrives
 
 - **The user asks in a conversation.** Read fresh evidence with the commands below and answer.
-- **A host job runs.** Run the command exactly as `setup` printed it. A webhook job pipes the
-  request body to it on stdin.
+- **A host job runs.** Run the command exactly as `setup` printed it. A webhook job or hook pipes the
+  wake event to it on stdin.
 
 `run`, `submit` and the conversation commands print one JSON result:
 

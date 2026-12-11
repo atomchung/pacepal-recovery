@@ -8,8 +8,8 @@ pass its kind to `pair --host KIND` and `setup`.
 | --- | --- | --- | --- |
 | Garmin key | Secrets: `GARMIN_PERSONAL_API_KEY` | Secrets: `GARMIN_PERSONAL_API_KEY` | A custom connector; `brief.py` gets a token instead (below) |
 | Bridge token | Secrets: `WRIST_BRIDGE_TOKEN` | Secrets: `WRIST_BRIDGE_TOKEN` | The file `pair --wait` writes |
-| Jobs | Routines | Scheduled tasks | Scheduled tasks |
-| Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The next scheduled check |
+| Jobs | Routines | Scheduled tasks | Scheduled tasks and one hook |
+| Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
 | User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
 
 On Grok and Dot each run can start on a fresh machine, so store the Bridge token in Secrets with
@@ -35,7 +35,8 @@ interface: 「無法連結。請檢查 API 金鑰並再試一次。」) whatever
 cause, so do not ask for a new key; a new provider name has worked. Call `request_api_access` again
 with a new provider name, such as `garmin-personal-2`, and the same settings. If that name also
 fails, stop and tell the user the card is failing on Muse's side. Record the provider that
-connected in the setup note, and rewrite the token exchange in every existing Muse job to name it.
+connected in the setup note, and rewrite the token exchange in every existing Muse job and the hook's
+prompt to name it.
 
 **Token for `brief.py`.** `brief.py` sends its own requests, which do not pass through the
 connector, so the key never reaches Garmin from it. At the start of every run, in chat and in each
@@ -46,8 +47,8 @@ out of command lines, environment files and logs. A token lasts about 24 hours. 
 returns `key_source: host_token`. A token that expired or that Garmin refused stops the run with
 exit `config` or `auth`; exchange a new one and run again. A scheduled run does not read this file:
 when you create a Muse job, write the exchange, naming the connector, and the token file into the
-job's own instructions, before its `command`. To stop PacePal on Muse, also delete every Garmin
-connector PacePal created and that file.
+job's own instructions, before its `command`. To stop PacePal on Muse, also delete the hook, every
+Garmin connector PacePal created and that file.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
 token in `~/.config/garmin/wrist-bridge-token`, where `pair --wait` saves it; chat and scheduled
@@ -65,8 +66,25 @@ so do not suggest it. Ask for the three approvals during setup in chat, before a
 A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
 tell the user where the card is, then run again.
 
+**Wake hook.** Muse has no address Wrist Bridge can call, so use the `hook` tier: a Muse hook runs
+`scripts/muse_hook.sh` every `interval_seconds` (5 minutes). It asks Wrist Bridge for a new wake and
+wakes you only when there is one. The hook contract (`$HATCH_HOOK_RUNTIME`, its `silent` and `wake`
+helpers, `hooks.add`, `hooks.dry_run`) comes from third-party descriptions
+([muse-poller-sdk](https://github.com/jvall0228/muse-poller-sdk)), not from Meta's documentation, so
+test each step before the next:
+
+1. `hooks.dry_run` the script from the checkout. It has to end `silent` without an error; an error
+   means the hook cannot run the checkout, read the Bridge token file or reach Wrist Bridge.
+2. Run the hook entry's `register_command`, then `hooks.dry_run` again: Bridge's test wake has to
+   come back as a `wake` whose payload has `"reason":"ping"`.
+3. Only then `hooks.add` the script with `interval_seconds` and a prompt that exchanges the Garmin
+   token as above, then runs the entry's `command` in the checkout with the hook's payload on stdin.
+
+If a step fails, delete the hook, run `wake remove` and `setup` again with `--trigger cron`, and tell
+the user the workout recap waits for a scheduled check.
+
 **Verified on Muse.** A scheduled job exchanged the key with the connector's helper, ran `check`
 and `morning --preview`, and posted to Wrist Bridge after reading health data, with no approval
-waiting. **Not yet verified:** pairing a watch, a real card reaching the watch, and the daily jobs
-that `setup` creates. Until those are confirmed, tell the user that Muse's daily watch cards are in
-testing.
+waiting. **Not yet verified:** pairing a watch, a real card reaching the watch, the daily jobs
+that `setup` creates, and the wake hook. Until a morning card has reached the watch through the hook,
+tell the user that Muse's daily watch cards are in testing.
