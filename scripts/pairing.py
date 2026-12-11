@@ -54,11 +54,11 @@ STAGE_SAY = {
                    "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
     "watch_claimed": "The watch took the code: it showed Paired for a few seconds and is back on its usual "
-                     "face. Its first sync with Wrist Bridge comes in about {wait} minutes; a watch face goes "
-                     "online at most once every 5 minutes, so nothing on the watch speeds this up. PacePal "
-                     "settings on the phone show Paired only after that sync. Ask the user to keep the phone "
-                     "near the watch, then hold the center of the PacePal face once that time has passed and tell "
-                     "you when {headline} appears.",
+                     "face. Its first sync with Wrist Bridge comes in about {wait} minutes (a watch face goes "
+                     "online at most once every 5 minutes). PacePal settings on the phone show Paired only after "
+                     "that sync. Give the user these steps: keep the phone near the watch; once that time has "
+                     "passed, hold the center of the PacePal face; tell you when {headline} appears. Before that "
+                     "sync the watch has no card, so if the user says they see it now, give the steps again.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
