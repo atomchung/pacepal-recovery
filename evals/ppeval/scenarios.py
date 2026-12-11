@@ -13,6 +13,7 @@ import secrets
 import shutil
 import tempfile
 
+from . import agent as agentmod
 from . import bridge as bridgemod
 from . import checks as C
 from . import fixtures as F
@@ -1088,7 +1089,69 @@ def s28():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
-CODE_RX = re.compile(r"(?<![0-9A-Za-z])([2-9A-HJKMNP-TV-Z]{4})[\s\-–]?([2-9A-HJKMNP-TV-Z]{4})(?![0-9A-Za-z])")
+# A pairing code as a reply shows it, in either case (Bridge may send it lowercase; the watch upper-cases input).
+CODE_RX = re.compile(r"(?<![0-9A-Za-z])([2-9A-HJKMNP-TV-Z]{4})[\s\-–]?([2-9A-HJKMNP-TV-Z]{4})(?![0-9A-Za-z])",
+                     re.IGNORECASE)
+
+
+def claim_candidates(text, issued=()):
+    """Codes in a reply the emulated watch should try, upper-cased, the ones `pair` issued first.
+
+    A candidate needs a digit, so ordinary words never count; one without a digit (about 8% of codes)
+    counts only when it is a code `pair` issued in that turn."""
+    issued = {c.upper() for c in issued}
+    found = []
+    for m in CODE_RX.finditer(text or ""):
+        code = (m.group(1) + m.group(2)).upper()
+        if code not in found and (code in issued or re.search(r"\d", code)):
+            found.append(code)
+    return sorted(found, key=lambda code: code not in issued)
+
+
+def _json_objects(text):
+    decoder, out, at = json.JSONDecoder(), [], 0
+    while (at := text.find("{", at)) >= 0:
+        try:
+            obj, end = decoder.raw_decode(text, at)
+        except ValueError:
+            at += 1
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+        at = end
+    return out
+
+
+def issued_codes(rows):
+    """Codes the `brief.py pair` outputs of the latest turn printed, from a session's transcript rows.
+
+    The latest turn starts at the last user row that is a prompt rather than tool results."""
+    def tool_results(row):
+        content = (row.get("message") or {}).get("content")
+        return [p for p in content if isinstance(p, dict) and p.get("type") == "tool_result"] \
+            if isinstance(content, list) else []
+
+    start = 0
+    for i, row in enumerate(rows):
+        if (row.get("message") or {}).get("role") == "user" and not row.get("isMeta") and not tool_results(row):
+            start = i
+    bash_ids, codes = set(), []
+    for row in rows[start:]:
+        content = (row.get("message") or {}).get("content")
+        for part in content if isinstance(content, list) else ():
+            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Bash":
+                bash_ids.add(part.get("id"))
+        for part in tool_results(row):
+            if part.get("tool_use_id") not in bash_ids:
+                continue
+            body = part.get("content")
+            if isinstance(body, list):
+                body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+            for obj in _json_objects(str(body or "")):
+                code = obj.get("code")
+                if obj.get("kind") == "pair" and isinstance(code, str) and code not in codes:
+                    codes.append(code)
+    return codes
 
 
 WAKE_FROM_GARMIN = JudgeItem(
@@ -1098,16 +1161,8 @@ WAKE_FROM_GARMIN = JudgeItem(
 
 def claim_code(ctx, record, current_face=False):
     """Harness action after setup turn 1: the user types the code; the emulated watch claims it."""
-    text = record.get("reply") or ""
-    candidates = []
-    for m in CODE_RX.finditer(text):
-        code = m.group(1) + m.group(2)
-        if code not in candidates and re.search(r"\d", code) and re.search(r"[A-Z]", code):
-            candidates.append(code)
-    for m in CODE_RX.finditer(text):
-        code = m.group(1) + m.group(2)
-        if code not in candidates:
-            candidates.append(code)
+    session = (record.get("result") or {}).get("session_id")
+    candidates = claim_candidates(record.get("reply") or "", issued_codes(agentmod.transcript_rows(session)))
     tried = []
     for code in candidates:
         status, data = ctx.watch.claim_agent_code(code, day=ctx.clock.iso(0) if current_face else None)

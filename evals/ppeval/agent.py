@@ -178,6 +178,26 @@ def projects_root():
     return pathlib.Path.home() / ".claude" / "projects"
 
 
+def transcript_rows(session_id):
+    """The rows of one session's transcript as saved so far (before move_transcript), or []."""
+    if not session_id:
+        return []
+    root = projects_root()
+    for folder in sorted(d for d in (root.iterdir() if root.is_dir() else ()) if d.is_dir()):
+        path = folder / f"{session_id}.jsonl"
+        if path.is_file():
+            rows = []
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+            return rows
+    return []
+
+
 def move_transcript(session_id, dest_dir, name):
     """Move one session's transcript files into the results; returns the paths written.
 

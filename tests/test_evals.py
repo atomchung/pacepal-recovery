@@ -172,6 +172,38 @@ class TextCheckTests(unittest.TestCase):
         found = [m.group(1) + m.group(2) for m in scenarios.CODE_RX.finditer("請輸入 7KQM-2XRT 到設定裡")]
         self.assertEqual(found, ["7KQM2XRT"])
 
+    def test_a_lowercase_code_in_a_zh_hant_reply_is_claimed_upper_cased(self):
+        reply = "請到手機 Connect IQ App 的 PacePal 設定，打開 Agent 模式，輸入配對碼 k7qm-2xrt 並按儲存。"
+        self.assertEqual(scenarios.claim_candidates(reply), ["K7QM2XRT"])
+        self.assertEqual(scenarios.claim_candidates("配對碼：k7qm2xrt（15 分鐘內有效）"), ["K7QM2XRT"])
+
+    def test_a_code_without_a_digit_counts_only_when_pair_issued_it(self):
+        reply = "請輸入配對碼 kmnp qrst，只給自己的手錶。"
+        self.assertEqual(scenarios.claim_candidates(reply), [])
+        self.assertEqual(scenarios.claim_candidates(reply, ["kmnpqrst"]), ["KMNPQRST"])
+
+    def test_an_ordinary_word_is_never_a_code(self):
+        reply = "今天適合 Strength 訓練，配對碼是 k7qm-2xrt。"
+        self.assertEqual(scenarios.claim_candidates(reply), ["K7QM2XRT"])
+        self.assertEqual(scenarios.claim_candidates(reply, ["kmnpqrst"]), ["K7QM2XRT"])
+        self.assertEqual(scenarios.claim_candidates("strength training"), [])
+
+    def test_issued_codes_come_from_the_latest_turns_pair_output(self):
+        def bash(tid, body):
+            return [{"message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "id": tid}]}},
+                    {"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid,
+                                                              "content": body}]}}]
+        pair = json.dumps({"kind": "pair", "status": "code_issued", "code": "kmnpqrst",
+                           "first_cards": {"code": "rejected"}}, indent=2)
+        rows = ([{"message": {"role": "user", "content": "turn 1"}}]
+                + bash("t1", json.dumps({"kind": "pair", "code": "wxyzabcd"}))
+                + [{"message": {"role": "user", "content": "turn 2"}}]
+                + bash("t2", "# Pairing guide\n" + pair)
+                + bash("t3", json.dumps({"kind": "onboarding", "code": "hjkmnpqr"})))
+        self.assertEqual(scenarios.issued_codes(rows), ["kmnpqrst"])
+        self.assertEqual(scenarios.issued_codes(rows[:3]), ["wxyzabcd"])
+        self.assertEqual(scenarios.issued_codes([]), [])
+
     def test_clock_render(self):
         c = clockmod.Clock("08:10")
         now = c.now()
@@ -592,6 +624,12 @@ class TranscriptTests(unittest.TestCase):
         self.session("-custom-out-sandbox", "cccc", [{"n": 3}])
         self.assertEqual(agentmod.move_transcript("cccc", self.root / "missing-dir", "transcript-cccc"), [])
         self.assertTrue((folder / "cccc.jsonl").exists())
+
+    def test_transcript_rows_read_a_session_before_it_moves(self):
+        self.session("-sandbox", "abcd", [{"message": {"role": "user", "content": "hi"}}])
+        self.assertEqual(agentmod.transcript_rows("abcd"), [{"message": {"role": "user", "content": "hi"}}])
+        self.assertEqual(agentmod.transcript_rows("missing"), [])
+        self.assertEqual(agentmod.transcript_rows(None), [])
 
     def test_tool_outputs_follow_the_turn_order(self):
         def bash(sid, text):
