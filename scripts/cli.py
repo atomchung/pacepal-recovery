@@ -95,6 +95,9 @@ def parse_args(argv):
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
     setup.add_argument("--host", choices=AGENT_HOSTS,
                        help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")
+    setup.add_argument("--mirror-chat", action=argparse.BooleanOptionalAction,
+                       help="watch path: also send each card a job puts on the watch to chat (default: the saved "
+                            "choice, else on)")
     _garmin_options(setup)
     _bridge_options(setup)
 
@@ -115,6 +118,8 @@ def parse_args(argv):
                      help="the host's job listing (as for `services status --jobs`, or -); while the morning card "
                           "waits for sleep, the next scheduled morning run is reported to Wrist Bridge")
     run.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this job")
+    run.add_argument("--no-mirror-chat", dest="mirror_chat", action="store_false",
+                     help="keep the watch cards this job publishes off chat (no chat_mirror)")
     _garmin_options(run)
     _bridge_options(run)
 
@@ -255,6 +260,10 @@ def job_choices(args):
         carried["--buffer"] = args.buffer
     if args.lead != services.DEFAULT_LEAD_MIN:
         carried["--lead"] = args.lead
+    if args.mirror_chat is False:
+        carried["--no-mirror-chat"] = True
+    if args.lang:
+        carried["--lang"] = args.lang
     return {flag: value for flag, value in carried.items() if value is not None}
 
 
@@ -268,7 +277,7 @@ def options(args):
         lead=services.DEFAULT_LEAD_MIN if getattr(args, "lead", None) is None else args.lead,
         plan=getattr(args, "plan", None), lang=getattr(args, "lang", None), key_file=getattr(args, "key_file", None),
         bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None),
-        host=getattr(args, "host", None))
+        host=getattr(args, "host", None), mirror_chat=getattr(args, "mirror_chat", None) is not False)
 
 
 def single(command, step):

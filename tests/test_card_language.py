@@ -193,7 +193,8 @@ class TimezoneTest(Case):
             # 23:30 UTC the day before is 07:30 on DAY in Taipei.
             preview = self.ok("morning", "--preview", "--now", f"{before}T23:30:00+00:00")
             self.assertEqual((preview["date"], preview["timezone"]), (DAY, "Asia/Taipei"))
-            outdated = orch.setup_outdated("morning", {"missing_flags": ["--tz"]}, {},
+            outdated = orch.setup_outdated("morning", {"jobs_version": 2, "current_jobs_version": 2,
+                                                      "missing_flags": ["--tz"]}, {},
                                            now=f"{before}T23:30:00+00:00")
             self.assertEqual(outdated["tasks"][0]["for_date"], DAY)
 

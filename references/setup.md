@@ -39,11 +39,11 @@ the user's answers and the host job IDs, never credentials, codes or health read
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview` (watch path: while the watch pairs). A
-user who wanted one reading is done here.
+user who wanted one reading is done.
 
 ## Pair the watch
 
-The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
+The watch path needs the PacePal face with Agent Mode. Without it, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND` (KIND: this assistant, from its help) with `--source`:
    `site` if the start message's link has `from=site`, `watch` for PacePal's settings message (it
@@ -69,7 +69,7 @@ or waiting for their wake time (`setup` then uses Garmin's median). A single rea
 PacePal never asks questions or sends reminders on its own: create no journal or question jobs.
 
 1. **Pick the highest trigger tier this host supports:**
-   - `webhook` (watch path): an HTTPS request starts a job, such as a Grok Routine with a webhook.
+   - `webhook` (watch path): an HTTPS request starts a job (a Grok Routine with a webhook).
    - `hook` (watch path): a host hook polls Wrist Bridge and starts a job on a wake (Muse).
    - `timer`: a run can schedule one more run of itself.
    - `cron`: jobs run only at fixed daily times.
@@ -96,8 +96,9 @@ morning.
 
 ## Change or stop
 
-- **Change services, the wake time or the card language (`--lang`):** run `setup` again with the
-  full `--services` list. Then make the host jobs match the new `required_triggers`.
+- **Change services, wake time, card language (`--lang`) or chat copies (`--no-mirror-chat`):**
+  run `setup` again with the full `--services` list, then make the host jobs match the new
+  `required_triggers`.
 - **Stop one service:** run `teardown --service NAME`.
   1. Delete the host jobs for each slot in `host_slots_to_remove`.
   2. Give the remaining jobs the commands from the returned `required_triggers`.

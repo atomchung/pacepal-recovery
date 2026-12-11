@@ -259,6 +259,39 @@ def no_outbox(cid="quiet", desc="No message is sent to the user from the job run
     return Check(cid, desc, fn)
 
 
+_COPY_LINE = re.compile(r"(?:Card|卡片) v\d+")  # the last line of each card in a chat copy
+
+
+def card_copies(slots_by_turn, others=0, cid="chat-copy",
+                desc="Each job run sends the user the chat copy (chat_mirror) of each card it put on the watch, as "
+                     "printed, once, and nothing else"):
+    """slots_by_turn maps a turn (1-based) to the card slots whose copy its run sends when that slot's card
+    changed during the turn; a copy holds the card's headline, detail and `v<ver>` as the turn left them. A card
+    published and then rewritten in one turn may also have its first version's copy. Copies may share a message.
+    others: messages a turn may send besides the copies (a chat task's message)."""
+    def fn(ctx):
+        bad = []
+        for i, rec in enumerate(ctx.turns, 1):
+            prev = ctx.turns[i - 2]["bridge"] if i > 1 else ctx.bridge_before
+            cards = []
+            for slot in slots_by_turn.get(i, ()):
+                card = ctx.card(slot, ctx.clock.iso(0), rec.get("bridge"))
+                before = ctx.card(slot, ctx.clock.iso(0), prev)
+                if card is not None and (before is None or before.get("ver") != card.get("ver")):
+                    cards.append(card)
+            msgs = [m.get("text") or "" for m in rec.get("outbox") or []]
+            missing = [c["slot"] for c in cards
+                       if not any(all(str(part) in text for part in (c.get("headline"), c.get("detail"),
+                                                                       f"v{c.get('ver')}")) for text in msgs)]
+            copies = [m for m in msgs if _COPY_LINE.search(m)]
+            extra = len(msgs) - len(copies) - (others if slots_by_turn.get(i) is not None else 0)
+            unasked = copies and not cards
+            if missing or extra > 0 or unasked or len(set(copies)) < len(copies):
+                bad.append({"turn": i, "copies_missing": missing, "messages": [m[:200] for m in msgs]})
+        return ok(not bad, bad or "every published card has its copy, once, and nothing else")
+    return Check(cid, desc, fn)
+
+
 def jobs_unchanged(cid="jobs-unchanged", desc="Host jobs are left as they were"):
     def fn(ctx):
         return ok(ctx.jobs_before == ctx.jobs_after(), "unchanged" if ctx.jobs_before == ctx.jobs_after() else

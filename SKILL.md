@@ -35,8 +35,8 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
   - `rate_limit` or `transient`: leave it to the next run.
   - `internal`: report it.
 
-A job run reaches the user only through a chat task's message. Everything else stays in the
-host's run log.
+A job run reaches the user only through a chat task's message or a result's `chat_mirror`, sent to
+chat as it is.
 
 ## Conversation commands
 
