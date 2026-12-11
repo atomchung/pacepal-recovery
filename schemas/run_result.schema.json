@@ -41,6 +41,10 @@
       "type": "string",
       "description": "The submitted task, for submit."
     },
+    "reply": {
+      "type": "string",
+      "description": "submit of a conversation's last chat task: the messages submitted in it, for the final reply."
+    },
     "actions_taken": {
       "type": "array",
       "items": {

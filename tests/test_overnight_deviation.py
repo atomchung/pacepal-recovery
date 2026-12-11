@@ -99,7 +99,8 @@ class WatchQuestionsTest(support.CliCase):
         # The card task carries the same comparison.
         self.assertEqual(self.task(result, "morning_card")["evidence"]["overnight_deviation"]["count"], 2)
 
-        result = self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
+        result = self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05",
+                         stdin={"message": "How do you feel?"})
         self.assertEqual(result["actions_taken"][0], {"step": "journal", "result": "delivered"})
         self.assertTrue(state.chat_delivered(DAY, "journal"))
         code, out = self.submit(task, {}, now=f"{DAY}T08:06")
@@ -164,13 +165,13 @@ class ChatQuestionsTest(support.CliCase):
         result = self.ok("morning", "--channel", "chat", *AT_8, garmin=FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         task = self.task(result, "morning_chat")
         self.assertEqual(task["evidence"]["journal_ask"]["for_date"], YESTERDAY)
-        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={"message": "How do you feel?"})
         self.assertTrue(state.chat_delivered(DAY, "journal"))
 
     def test_an_ordinary_night_leaves_the_morning_chat_without_questions(self):
         result = self.ok("morning", "--channel", "chat", *AT_8, garmin=FakeGarmin())
         self.assertNotIn("journal_ask", self.task(result, "morning_chat")["evidence"])
-        self.ok("submit", "--task", self.task(result)["task_id"], "--now", f"{DAY}T08:05", stdin={})
+        self.ok("submit", "--task", self.task(result)["task_id"], "--now", f"{DAY}T08:05", stdin={"message": "Fine."})
         self.assertFalse(state.chat_delivered(DAY, "journal"))
 
 

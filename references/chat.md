@@ -5,14 +5,10 @@ bedtime question, or journal answers. Write chat messages in the shape from SKIL
 chat". A `morning_chat` task that carries `journal_ask` also asks those questions after the
 reading, as [journal.md](journal.md) describes.
 
-**Submitting a chat task.** Write the message from the task's `evidence` and send it in the user's
-private chat. Then submit:
-
-- `{"decision": "delivered"}` once the host confirms the message was sent;
-- `{"decision": "skip"}` when nothing was sent.
-
-Either way the item is not offered again today. In a conversation where the user asked, the message
-is your reply: submit `delivered`, then give the whole message as your final reply.
+**Submitting a chat task.** Write the message from the task's `evidence`. Submit `delivered` as the
+task's `input` describes: in a job run once the host confirms it sent the message; in a
+conversation, where your final reply is the only way to the user, with the message itself. Submit
+`skip` when nothing goes to the user. Either way the item is not offered again today.
 
 ## Another assistant took over the watch
 

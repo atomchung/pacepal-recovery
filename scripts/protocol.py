@@ -36,6 +36,9 @@ TASK_KINDS = {
     "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
     "pairing_replaced": (CHAT_GUIDE, ("delivered",), "delivered"),
 }
+# Chat tasks. A conversation reaches the user only through its final reply, which goes out after the
+# last submit, so there the message comes with the submit and returns in the result's reply.
+CHAT_KINDS = ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat")
 
 _ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
 _FIELDS = {
@@ -53,6 +56,7 @@ _FIELDS = {
              "evidence has morning_context; leave it out when today's advice does not change",
     "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
                "only when the evidence has bedtime_context; leave it out to keep the card",
+    "message": "the whole chat message, written from the evidence, as the user will read it",
 }
 _INPUT = {
     "morning_card": {
@@ -87,11 +91,16 @@ _INPUT = {
         "skip": {"required": [], "optional": [], "rules": ["Tonight's computed bedtime card stays as it is."]},
     },
 }
-for _chat in ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat"):
+for _chat in CHAT_KINDS:
     _INPUT[_chat] = {
         "delivered": {"required": [], "optional": [], "rules": ["Submit after the chat message was sent."]},
         "skip": {"required": [], "optional": [], "rules": ["Nothing was sent; it is not offered again today."]},
     }
+_CONVERSATION_DELIVERED = {
+    "required": ["message"], "optional": [],
+    "rules": ["Nothing has reached the user yet: your final reply carries the message.",
+              "When no task is left, the result's reply holds every message submitted in this conversation. "
+              "Your final reply opens with it, in full; no line about what you ran goes before it."]}
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Set up again after an update" in the guide.',
@@ -107,10 +116,15 @@ _INPUT["pairing_replaced"] = {
 }
 
 
-def input_shape(kind):
-    """What `submit` accepts for a task kind, for the agent to read."""
+def in_conversation(kind, options):
+    """A chat task a conversation command handed out: no host job (a `run` always carries --trigger)."""
+    return kind in CHAT_KINDS and not (options or {}).get("trigger")
+
+
+def input_shape(kind, conversation=False):
+    """What `submit` accepts for a task kind, for the agent to read; conversation: see in_conversation."""
     guide, decisions, default = TASK_KINDS[kind]
-    by_decision = _INPUT[kind]
+    by_decision = dict(_INPUT[kind], delivered=_CONVERSATION_DELIVERED) if conversation else _INPUT[kind]
     fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
     return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
             "decisions": {d: by_decision[d] for d in decisions},
@@ -151,7 +165,7 @@ def new_task(kind, *, for_date, evidence, options, snapshot=None):
                      "options": options, "evidence": evidence, "snapshot": snapshot or {}})
     task = {"task_id": task_id, "kind": kind, "for_date": for_date, "guide": guide,
             "submit": {"command": submit_command(task_id), "stdin": "one JSON object as described in input"},
-            "input": input_shape(kind), "evidence": evidence}
+            "input": input_shape(kind, in_conversation(kind, options)), "evidence": evidence}
     check(task, "task")
     return task
 

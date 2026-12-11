@@ -152,6 +152,12 @@ def load_task(task_id):
     return record
 
 
+def stored_tasks():
+    """Every task record on this machine (the last TASK_KEEP_SECONDS)."""
+    records = (read_json(path) for path in tasks_dir().glob("*.json"))
+    return [r for r in records if isinstance(r, dict) and r.get("schema_version") == TASK_SCHEMA_VERSION]
+
+
 # ---------- what this machine already delivered in chat ----------
 
 CHAT_LEDGER = "chat.json"

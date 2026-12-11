@@ -64,6 +64,10 @@
     "night_action": {
       "type": "boolean"
     },
+    "message": {
+      "type": "string",
+      "description": "The whole chat message; a chat task from a conversation takes it with delivered."
+    },
     "today": {
       "type": "object",
       "additionalProperties": false,

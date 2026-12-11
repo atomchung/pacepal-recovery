@@ -95,7 +95,7 @@ class MorningEvidenceTest(Case):
         # The preview marks nothing: the chat summary is still handed out, and only its submit closes the day.
         task = self.prepared("morning", "--channel", "chat", *args)
         self.assertEqual(task["kind"], "morning_chat")
-        self.assertEqual(self.submit(task, {"decision": "delivered"})[0], 0)
+        self.assertEqual(self.submit(task, {"decision": "delivered", "message": "Recovery looks fine."})[0], 0)
         self.assertEqual(self.call("morning", "--channel", "chat", *args)[0], NOTHING)
 
     def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
@@ -165,7 +165,7 @@ class MorningEvidenceTest(Case):
         self.assertFalse(state.chat_delivered(DAY, "morning"))
         task = self.prepared(*args)
         self.assertFalse(state.chat_delivered(DAY, "morning"))
-        self.ok("submit", "--task", task["task_id"], stdin={})
+        self.ok("submit", "--task", task["task_id"], stdin={"message": "Recovery looks fine."})
         self.assertTrue(state.chat_delivered(DAY, "morning"))
 
     def test_morning_ready_facts(self):
@@ -285,7 +285,7 @@ class BedtimeTest(Case):
         facts = task["evidence"]
         self.assertEqual((task["kind"], facts["need_minutes"], facts["in_bed_by"], facts["remind_at"]),
                          ("bedtime_chat", 460, "23:20", "22:20"))
-        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered"})
+        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered", "message": "In bed by 23:20."})
         code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:45")
         self.assertEqual((code, out["status"]), (NOTHING, "already_sent"))
 
@@ -700,7 +700,8 @@ class ActivityTest(Case):
         self.assertEqual((out["kind"], out["status"], out["activity"]["minutes"]), ("activity", "ready", 45))
         task = self.prepared("activity", "--channel", "chat", "--tz", TZ, "--now", f"{DAY}T14:00", garmin=garmin)
         self.assertEqual((task["kind"], task["guide"]), ("activity_chat", "references/chat.md"))
-        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered"}, garmin=garmin)
+        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered", "message": "Run recorded."},
+                garmin=garmin)
         code, out = self.call("activity", "--channel", "chat", "--tz", TZ, "--now", f"{DAY}T14:05", garmin=garmin)
         self.assertEqual((code, out["status"]), (NOTHING, "already_sent"))
 
