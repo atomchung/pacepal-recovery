@@ -317,7 +317,8 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time):
     if auto_run:
         schedule["state"] = first_run["state"] = "done"
     elif selection is None:
-        schedule.update(state="current", by="user", need="wake_time")
+        # `setup` takes the wake time from Garmin when the user gave none, so nothing waits on the user.
+        schedule["state"] = "current"
     elif jobs is None:
         schedule.update(state="unknown", problem="jobs_not_listed")
     elif gaps:

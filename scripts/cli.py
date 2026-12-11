@@ -374,7 +374,8 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         if args.wait is None:
             return pairing.issue(conn, host=args.host, source=args.source, new=args.new,
                                  print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
-                                 now=args.now)
+                                 now=args.now, tz_name=args.tz, plan=args.plan, key_file=args.key_file,
+                                 garmin_factory=garmin_factory)
         if args.host:
             state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, args.host)
         return pairing.wait(conn, args.wait, tz_name=args.tz, plan=args.plan, lang=args.lang, key_file=args.key_file,

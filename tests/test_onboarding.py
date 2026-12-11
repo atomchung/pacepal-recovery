@@ -181,6 +181,9 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--channel", "watch", "--bridge-url", "https://bridge.test", opener=opener)
         self.assertEqual([(w["stage"], w["key"]) for w in result["while_waiting"]],
                          [("first_advice", "chat_summary"), ("daily", "schedule")])
+        # The assistant saves the schedule itself: `setup` takes the wake time from Garmin.
+        schedule = result["while_waiting"][1]
+        self.assertEqual((schedule["by"], schedule.get("need")), ("assistant", None))
         self.assertEqual(self.steps(result)["watch_claims"]["wait_min"], 5)
 
     def test_nothing_runs_ahead_when_nothing_waits_on_the_watch(self):
