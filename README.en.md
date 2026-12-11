@@ -4,7 +4,7 @@
 
 [繁體中文](https://github.com/atomchung/pacepal-recovery/blob/main/README.md)
 
-PacePal Recovery runs in your own AI assistant, such as Grok Bot, OpenAI Dot in ChatGPT or Meta Muse (in testing). With your own Garmin Personal API Key it reads last night's sleep, heart rate variability (HRV) and resting heart rate and gives recovery advice in chat. Pair the [PacePal watch face](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b) and the same advice shows on your watch.
+PacePal Recovery runs in your own AI assistant, such as Grok Bot, OpenAI Dot in ChatGPT or Meta Muse. With your own Garmin Personal API Key it reads last night's sleep, heart rate variability (HRV) and resting heart rate and gives recovery advice in chat. Pair the [PacePal watch face](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b) and the same advice shows on your watch.
 
 ## Getting started
 

@@ -4,7 +4,7 @@
 
 [English](https://github.com/atomchung/pacepal-recovery/blob/main/README.en.md)
 
-PacePal 恢復助理在你自己的 AI 助理裡執行，例如 Grok Bot、ChatGPT 裡的 OpenAI Dot 或 Meta Muse（實測中）。它用你自己的 Garmin 個人 API 金鑰讀昨晚的睡眠、心率變異度（HRV）與靜息心率，在聊天給恢復建議。配對 [PacePal 錶面](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)後，同一份建議也會顯示在手錶上。
+PacePal 恢復助理在你自己的 AI 助理裡執行，例如 Grok Bot、ChatGPT 裡的 OpenAI Dot 或 Meta Muse。它用你自己的 Garmin 個人 API 金鑰讀昨晚的睡眠、心率變異度（HRV）與靜息心率，在聊天給恢復建議。配對 [PacePal 錶面](https://apps.garmin.com/apps/096df627-5c78-428b-8eda-e6dec8f78f5b)後，同一份建議也會顯示在手錶上。
 
 ## 怎麼開始
 

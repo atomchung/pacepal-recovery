@@ -18,7 +18,7 @@ ALLOWED_TOP = {
     "README.en.md", "README.md", "SKILL.md", "_config.yml", "bridge", "en.html", "evals", "index.html",
     "journal", "references", "schemas", "scripts", "tests", "workflows",
 }
-ALLOWED_BRIDGE = {"bridge/LICENSE", "bridge/contracts/limits.json"}
+ALLOWED_BRIDGE = {"bridge/contracts/limits.json"}
 FORBIDDEN_SUFFIXES = (".env", ".pem", ".der", ".key", ".p12", ".sqlite", ".sqlite3", ".db",
                       ".jsonl", ".iq", ".prg")
 
