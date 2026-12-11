@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import coach
 import errors
 import journal
+import services
 import state
 from errors import done, later
 from garmin_client import activity_local_date, activity_type_key, fetch_activities_range, nights_list, normalize_activity
@@ -706,13 +707,21 @@ def activity(garmin, tz, now, handled, *, key_for_id=str, requested_id=None, awa
             "requests": garmin.requests}
 
 
+def timezone_name(name=None):
+    """The user's timezone as configured: --tz, else the saved setup's, else GARMIN_BRIEF_TZ; "" when
+    none is set. The host clock's zone never counts, since a host reset to UTC would date cards wrong."""
+    saved = (services.saved_setup() or {}).get("timezone") or ""
+    return (name or "").strip() or saved.strip() or os.environ.get("GARMIN_BRIEF_TZ", "").strip()
+
+
 def timezone(name=None):
     """An IANA name such as Asia/Taipei, or a fixed offset such as +08:00 where tz data is missing.
 
-    name: --tz; GARMIN_BRIEF_TZ when it is not given."""
-    name = (name or os.environ.get("GARMIN_BRIEF_TZ") or "").strip()
+    name: --tz; without it the saved setup's timezone, else GARMIN_BRIEF_TZ (timezone_name)."""
+    name = timezone_name(name)
     if not name:
-        raise errors.BriefError(errors.CONFIG, "set the user's timezone with --tz or GARMIN_BRIEF_TZ, e.g. Asia/Taipei")
+        raise errors.BriefError(errors.CONFIG, "set the user's timezone with `setup --tz`, --tz or GARMIN_BRIEF_TZ, "
+                                "e.g. Asia/Taipei")
     offset = re.fullmatch(r"(?:UTC)?([+-])(\d{1,2})(?::?(\d{2}))?", name)
     if offset:
         sign = 1 if offset.group(1) == "+" else -1
@@ -726,7 +735,7 @@ def timezone(name=None):
 
 def timezone_or_utc(name):
     try:
-        return timezone(name) if (name or os.environ.get("GARMIN_BRIEF_TZ")) else dt.timezone.utc
+        return timezone(name) if timezone_name(name) else dt.timezone.utc
     except errors.BriefError:
         return dt.timezone.utc
 

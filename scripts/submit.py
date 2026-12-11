@@ -20,9 +20,10 @@ import errors
 import jsonschema_lite
 import orchestrator as orch
 import state
-from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGGEST_MINUTES, build_morning_card,
-                   check_sync_size, default_morning_headline,
-                   fit_plan_to_watch, morning_recovery_data, resolve_morning_card_style, suggestion_sub)
+from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGGEST_MINUTES, activity_codes,
+                   build_morning_card, check_sync_size, default_morning_headline,
+                   fit_plan_to_watch, morning_recovery_data, name_activities, resolve_morning_card_style,
+                   suggestion_sub)
 from bridge_client import make_bridge
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
@@ -65,6 +66,32 @@ def parse_input(raw, kind, conversation=False):
         raise invalid("message", "in a conversation delivered needs message: the whole chat message, which the "
                                  "result hands back as reply for your final reply")
     return decision, data
+
+
+CARD_TEXT = ("headline", "sub", "detail", "plan")
+
+
+def in_card_language(data, task, prefix=""):
+    """The answer with every Garmin activity type key in its card text (`running` in `sub`, say) named
+    in the card language, before any length check (cards.name_activities); a type key with no name
+    is refused. Chat tasks and English cards pass unchanged."""
+    lang = (task.get("snapshot") or {}).get("card_lang")
+    if lang not in ("zht", "zhs"):
+        return data
+    codes = activity_codes(task.get("evidence"))
+    named = dict(data)
+    for field, value in data.items():
+        try:
+            if field in CARD_TEXT and isinstance(value, str):
+                named[field] = name_activities(value, lang, codes)
+            elif field == "suggest" and isinstance(value, dict) and isinstance(value.get("activity"), str):
+                named[field] = dict(value, activity=name_activities(value["activity"], lang, codes))
+        except ValueError as err:
+            raise invalid(prefix + field, f"{prefix + field} has {err}: name the activity in the card's language "
+                                          f"({lang}), such as 輕鬆跑 for running") from None
+        if field in ("today", "bedtime") and isinstance(value, dict):
+            named[field] = in_card_language(value, task, prefix=f"{field}.")
+    return named
 
 
 def watch_text(data, field, limit, *, face=False, reader=False):
@@ -363,6 +390,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     kind = task["kind"]
     conversation = in_conversation(kind, task.get("options"))
     decision, data = parse_input(raw, kind, conversation)
+    data = in_card_language(data, task)
     if kind == orch.REPLACED:
         # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
         # the ledger keeps today quiet if Wrist Bridge cannot be reached.

@@ -550,8 +550,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     for report in reports:
         state.mark_onboarding(**{report + "_reported_at": int(time.time())})
     selection = services.saved_setup()
-    tz_name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or (selection or {}).get("timezone") or "").strip()
-    tz = timezone_or_utc(tz_name)
+    tz = timezone_or_utc(args.tz)
     now = parse_now(args.now, tz)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
@@ -614,11 +613,14 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES)))
     plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
     host = agent_host(args.host)
+    # The card language the user chose over the watch's, kept until `--lang watch` drops it.
+    lang = (saved or {}).get("lang") if args.lang is None else None if args.lang == services.FOLLOW_WATCH else args.lang
     config = {"schema_version": services.SCHEMA_VERSION, "channel": args.channel, "timezone": str(tz),
               "services": enabled, "trigger_tier": args.trigger,
               "schedule": {"wake": wake, "wake_source": wake_source, "buffer_min": buffer_min,
                            "lead_min": lead_min, "evening_at": evening_at},
-              **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {})}
+              **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {}),
+              **({"lang": lang} if lang else {})}
     local_fs_ok = True
     try:
         services.save_setup(config)
@@ -626,7 +628,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         local_fs_ok = False
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
-                                           plan=plan_path, host=host)
+                                           plan=plan_path, host=host, lang=lang)
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
@@ -642,7 +644,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         # scheduled run, often the next morning, would be the first card the user sees.
         options = orch.Options(channel="watch", tz=config["timezone"], services=tuple(enabled), wake=wake,
                                buffer=buffer_min, lead=lead_min, plan=plan_path, key_file=args.key_file,
-                               bridge_url=args.bridge_url, token_file=args.token_file, host=host)
+                               bridge_url=args.bridge_url, token_file=args.token_file, host=host, lang=lang)
         result["first_cards"] = first_cards(options, args.now, garmin_factory, bridge_factory, command="setup")
         if result["first_cards"].get("status") == "needs_agent":
             say = FIRST_CARDS_SAY + " Then create the host jobs in required_triggers."
