@@ -18,6 +18,9 @@ from limits import MAX_CARD_TTL_SECONDS, MAX_DETAIL, MAX_HEADLINE, MAX_SUB
 SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
 SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
 MORNING_STATES = ("push", "easy", "rest")
+# A card made without last night's data says so: this is the face's second line and opens the detail.
+NO_OVERNIGHT_DATA = {"en": "No overnight data", "zht": "昨晚無數據", "zhs": "昨晚无数据"}
+NO_OVERNIGHT_OPENING = {"en": "No overnight data. ", "zht": "昨晚無數據。", "zhs": "昨晚无数据。"}
 
 
 def recovery_data(score=None, hrv_ms=None, rhr_bpm=None, sleep_min=None):

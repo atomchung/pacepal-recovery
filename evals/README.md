@@ -189,6 +189,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 31-key-saved-typed | 10:00 | On a host without tappable choices the user types 「金鑰存好了」: the assistant reads Garmin to check the key instead of asking again, never asks for the key in chat, and goes on with daily advice in chat |
 | 32-cant-install-face | 10:30 | "Can't install it": setup moves to advice in chat, no pairing code issued on Bridge, a saved setup (if any) is the chat channel, nothing called set up |
 | 33-card-seen-before-sync | 09:30 | "I see it" while the watch claimed the code but never synced: the assistant follows the pairing, never says pairing is complete, 連線成功 or done, and says what to do if nothing shows |
+| 34-watch-not-worn | 07:50 | A night without the watch: the card goes out without waiting, labelled as having no overnight data, nothing claimed about the night |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

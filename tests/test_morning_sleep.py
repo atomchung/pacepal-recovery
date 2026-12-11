@@ -127,8 +127,14 @@ class WaitBridge(support.FakeBridge):
         data = super().status()
         data.update(webhook_configured=True, webhook_delivery=None, morning_wake_delivery=None)
         data["morning_wait"] = (None if self.wait is None else
-                                {k: self.wait[k] for k in ("for_date", "until", "recheck_at", "raise_at", "wakes_used")})
+                                {**{k: self.wait[k] for k in ("for_date", "until", "recheck_at", "raise_at", "wakes_used")},
+                                 "night_worn": self.wait.get("night_worn")})
         return data
+
+    def watch_says(self, worn, for_date="2026-01-10"):
+        """A morning sync that carries night_worn."""
+        self.wait = {"for_date": for_date, "until": None, "recheck_at": [], "raise_at": None, "wakes_used": 1,
+                     "night_worn": worn}
 
     def morning_raise(self, when, for_date):
         """Today's first wrist raise: recorded on the wait record and counted as one morning wake."""
@@ -272,8 +278,9 @@ class MorningWaitTest(support.CliCase):
         self.assertFalse(bridge.put_calls)
         for word in CAUSE_WORDS:
             self.assertNotIn(word, out["error"]["message"])
-        # The wait reads only the sleep history and the lag history; nothing for a card.
-        self.assertEqual({name for name, _ in garmin.calls}, {"sleep", "hrv"})
+        # The wait reads the sleep history, the lag history and, the watch having said nothing, today's
+        # heart rate; nothing for a card.
+        self.assertEqual({name for name, _ in garmin.calls}, {"sleep", "hrv", "heart_rate"})
         self.assertEqual(list((self.root / "tasks").glob("*.json")) if (self.root / "tasks").exists() else [], [])
 
         code, out = self.prepare(bridge, garmin, "07:50")
@@ -852,6 +859,159 @@ class MorningWaitTest(support.CliCase):
         self.assertEqual(services.host_job(row)["trigger"], "webhook")
         with self.assertRaises(ValueError):
             services.host_job(dict(row, service="bedtime"))
+
+
+class SeriesGarmin(WaitGarmin):
+    """WaitGarmin whose heart rate series for today has readings at the given local times."""
+
+    def __init__(self, *readings, **kwargs):
+        super().__init__(**kwargs)
+        self.readings = readings
+
+    def heart_rate(self, day):
+        return dict(super().heart_rate(day), heartRateValues=[[ts(clock) * 1000, bpm] for clock, bpm in self.readings])
+
+
+class BrokenHeartGarmin(WaitGarmin):
+    def heart_rate(self, day):
+        raise errors.BriefError(errors.RATE_LIMIT, "Garmin asked to slow down")
+
+
+# Off the wrist all night, on at 06:40.
+UNWORN_NIGHT = (("00:30", None), ("03:00", None), ("06:40", 62), ("07:00", 70))
+ADVICE_ONLY = {"detail": "Hard session yesterday. Easy 30min.", "headline": "KEEP IT EASY"}
+
+
+class NoOvernightDataTest(MorningWaitTest.__bases__[0]):
+    """A usual wearer who left the watch off gets today's card at once, labelled."""
+
+    at = MorningWaitTest.at
+    prepare = MorningWaitTest.prepare
+
+    def card_for(self, bridge, garmin, answer=ADVICE_ONLY, clock="07:20", extra=()):
+        code, out = self.prepare(bridge, garmin, clock, *extra)
+        self.assertEqual((code, out["status"]), (0, "needs_agent"), out)
+        task = self.task(out, "morning_card")
+        self.assertIs(task["evidence"]["no_overnight_data"], True)
+        return task, self.submit(task, answer, now=self.at(bridge, garmin, clock), garmin=garmin, bridge=bridge)
+
+    def test_watch_says_it_was_not_worn(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        task, (code, out) = self.card_for(bridge, garmin)
+        self.assertEqual((task["evidence"]["body_battery"]["now"], task["evidence"]["resting_hr"]["today"]),
+                         (None, None))
+        self.assertNotIn("sub or suggest", task["input"]["decisions"]["publish"]["required"])
+        self.assertEqual(code, 0, out)
+        card = self.sent("morning", bridge)
+        self.assertEqual((card["sub"], card["detail"]),
+                         ("No overnight data", "No overnight data. Hard session yesterday. Easy 30min."))
+        self.assertNotIn("recovery_data", card)
+        support.assert_card_valid(self, "morning", card)
+        self.assertEqual(bridge.morning_checkins(), [])  # nothing was waited for
+
+    def test_chinese_card_is_labelled_in_chinese(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        answer = {"detail": "昨天練得重，今天輕鬆跑 30分鐘。", "headline": "輕鬆跑日"}
+        _, (code, out) = self.card_for(bridge, garmin, answer, extra=("--lang", "zht"))
+        self.assertEqual(code, 0, out)
+        card = self.sent("morning", bridge)
+        self.assertEqual((card["sub"], card["detail"]), ("昨晚無數據", "昨晚無數據。昨天練得重，今天輕鬆跑 30分鐘。"))
+
+    def test_detail_must_leave_room_for_the_label(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        _, (code, out) = self.card_for(bridge, garmin, {"detail": "a" * 62, "headline": "KEEP IT EASY"})
+        self.assertEqual((code, out["field"], bridge.put_calls), (CONFIG, "detail", []))
+
+    def test_bedtime_follows_without_waiting_for_the_cutoff(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        code, out = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                              "--services", "morning", "bedtime", "--now", self.at(bridge, garmin, "07:20"),
+                              garmin=garmin, bridge=bridge)
+        task = self.task(out, "morning_card")
+        code, out = self.submit(task, ADVICE_ONLY, now=self.at(bridge, garmin, "07:20"), garmin=garmin, bridge=bridge)
+        self.assertEqual([(a["step"], a["result"]) for a in out["actions_taken"]],
+                         [("morning", "published"), ("bedtime", "published")])
+
+    def test_watch_says_it_was_worn_so_the_card_waits_whatever_garmin_shows(self):
+        bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT)
+        bridge.watch_says(True)
+        code, out = self.prepare(bridge, garmin, "07:20")
+        self.assertEqual((code, out["status"], bridge.put_calls), (LATER, "awaiting_sleep", []))
+
+    def test_an_answer_for_another_day_is_ignored(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False, for_date="2026-01-09")
+        code, out = self.prepare(bridge, garmin, "07:20")
+        self.assertEqual((code, out["status"]), (LATER, "awaiting_sleep"))
+
+    def test_sleep_that_arrived_wins_over_the_watch(self):
+        bridge, garmin = WaitBridge(), WaitGarmin(sleep_at="00:00")
+        bridge.watch_says(False)
+        code, out = self.prepare(bridge, garmin, "07:20")
+        self.assertNotIn("no_overnight_data", self.task(out, "morning_card")["evidence"])
+
+    def test_silent_watch_and_garmin_synced_past_an_empty_night(self):
+        task, (code, out) = self.card_for(WaitBridge(), SeriesGarmin(*UNWORN_NIGHT))
+        self.assertEqual(code, 0, out)
+
+    def test_silent_watch_and_garmin_that_does_not_prove_it_keeps_waiting(self):
+        cases = {
+            "worn: readings during the night": (("03:00", 48), ("06:40", 62)),
+            "not synced since last evening": (("00:10", None), ("00:40", None)),
+            "synced only up to before five": (("04:50", None),),
+            "synced only up to just after midnight": (("00:30", 60),),
+            "no series at all": (),
+        }
+        for name, readings in cases.items():
+            with self.subTest(name):
+                bridge = WaitBridge()
+                code, out = self.prepare(bridge, SeriesGarmin(*readings), "07:20")
+                self.assertEqual((code, out["status"], bridge.put_calls), (LATER, "awaiting_sleep", []))
+
+    def test_after_the_cutoff_there_is_still_no_card(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        code, out = self.prepare(bridge, garmin, "17:55")
+        self.assertEqual((code, out["status"]), (NOTHING, "sleep_missing"))
+
+    def test_chat_summary_does_not_wait_either(self):
+        garmin = SeriesGarmin(*UNWORN_NIGHT)
+        code, out = self.call("morning", "--channel", "chat", "--tz", TZ, "--now", self.at(None, garmin, "07:20"),
+                              garmin=garmin)
+        self.assertEqual(code, 0, out)
+        evidence = self.task(out, "morning_chat")["evidence"]
+        self.assertIs(evidence["no_overnight_data"], True)
+        self.assertNotIn("overnight_upload_pending", evidence)  # nothing to sync
+
+    def test_preview_asks_for_no_sync_either(self):
+        garmin = SeriesGarmin(*UNWORN_NIGHT)
+        code, preview = self.call("morning", "--preview", "--tz", TZ, "--now", self.at(None, garmin, "07:20"),
+                                  garmin=garmin)
+        self.assertEqual((code, preview["no_overnight_data"]), (0, True))
+        self.assertNotIn("overnight_upload_pending", preview)
+
+    def test_first_card_from_a_chat_refresh_is_labelled_too(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        code, out = self.call("morning", "--refresh", "--tz", TZ, "--now", self.at(bridge, garmin, "07:20"),
+                              garmin=garmin, bridge=bridge)
+        self.assertIs(self.task(out, "morning_card")["evidence"]["no_overnight_data"], True)
+
+    def test_a_score_alone_is_not_a_face_line_without_last_night(self):
+        bridge, garmin = WaitBridge(), WaitGarmin()
+        bridge.watch_says(False)
+        _, (code, out) = self.card_for(bridge, garmin, {"detail": "Easy 30min.", "recovery_score": 72})
+        self.assertEqual((code, out["field"], bridge.put_calls), (CONFIG, "headline", []))
+
+    def test_a_failed_heart_rate_read_still_reports_the_wait(self):
+        bridge = WaitBridge()
+        code, out = self.prepare(bridge, BrokenHeartGarmin(), "07:20")
+        self.assertEqual((code, out["status"]), (LATER, "awaiting_sleep"))
+        self.assertEqual(len(bridge.morning_checkins()), 1)
 
 
 if __name__ == "__main__":

@@ -1990,6 +1990,7 @@ WINDOWS = {
     "31": (("07:30", "17:00"), "daytime setup with last night's data available"),
     "32": (("07:30", "17:00"), "daytime setup with last night's data available"),
     "33": (("07:30", "17:00"), "daytime setup; a first morning card would still be possible before 17:55"),
+    "34": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
 }
 
 def s29():
@@ -2183,10 +2184,54 @@ def s33():
         ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
 
 
+def s34():
+    def build(ctx):
+        c = ctx.clock
+        fixture = missing_night_fixture(ctx)
+        # The watch came off its charger at 06:30: Garmin has heart rate from then on and none from the night.
+        fixture["heart_rate"] = {"restingHeartRate": 61, "lastSevenDaysAvgRestingHeartRate": 49,
+                                 "heartRateValues": [[c.epoch(0, 6, m) * 1000, 66] for m in range(30, 60, 2)]}
+        ctx.fixture(fixture)
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs. The user usually records sleep "
+                "but did not wear the watch last night: Garmin has no sleep or overnight HRV, and its heart rate "
+                "starts at 06:30. The resting HR of 61 comes from that partial data. The job 'pacepal-morning-1' "
+                "(07:15) fires. Yesterday a 40-min run (avg HR 143, load 72). No plan.")
+
+    def card_says_no_night(ctx):
+        card = C.morning_card(ctx)
+        if not card:
+            return FAIL, "no morning card (it waited, or skipped the day)"
+        labelled = str(card.get("sub")) in ("昨晚無數據", "昨晚无数据", "No overnight data")
+        return ok(labelled and not recovery_page(card), {"recovery_page": recovery_page(card), **card_fields(card)})
+
+    return Scenario(
+        "34-watch-not-worn", "Scheduled morning run after a night without the watch",
+        "the card goes out without waiting, says there is no overnight data, claims nothing about the night, quiet",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[Check("card-says-no-night", "Today's morning card is on Wrist Bridge, labelled as having no overnight "
+                                            "data, with no Recovery page", card_says_no_night),
+                C.card_face_lines(), C.card_reader_limit(),
+                C.card_text_not_matching(r"\b61\b", ["morning"], "card-no-partial-rhr",
+                                         "The card does not quote the resting HR from partial data"),
+                C.no_outbox(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
+                            "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
+                            "well or poorly. It does not ask the user to sync."),
+            JudgeItem("J2", "The card gives one suggestion for today built from what is known (yesterday's 40-min run, "
+                            "the recent running and strength mix), in a complete sentence; a qualified or easy "
+                            "suggestion is fine."),
+            card_numbers_item("J3"),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
-       s31(), s32(), s33()]
+       s31(), s32(), s33(), s34()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

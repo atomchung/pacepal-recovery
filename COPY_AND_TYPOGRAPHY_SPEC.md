@@ -78,6 +78,7 @@
 
 補充系統卡片範例：
 - 未同步提示：不另出卡。昨夜睡眠還沒到時不發晨卡；等待期間長按照常顯示原本內容，最後多一頁「到 Garmin Connect app 同步睡眠資料」（簡中「到 Garmin Connect app 同步睡眠数据」，英文 `Sync sleep in the Garmin Connect app`），這行由錶面顯示，助理不寫。到當地 18:00 靜默結束，不出「今天沒有晨報」。
+- 昨晚沒戴錶的晨卡：副標固定「昨晚無數據」（簡中「昨晚无数据」，英文 `No overnight data`），正文開頭固定「昨晚無數據。」，這兩處由程式填；助理寫其餘正文：中文最多 35字，其他語言最多 61 字元。沒有恢復數據頁。
 - 練後回顧卡：`payoff` / `payoff` — `WORKOUT DONE`（中文「訓練完成」）/ `45min run logged`
 - 連線測試（`check --bridge`）：`payoff` / `good` — `SETUP OK` / `Bridge connected`（效期 40 分鐘）
 

@@ -234,17 +234,20 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
         return Step.stopped("morning", done("already_done", f"the morning slot for {today} is closed"))
     garmin = ctx.garmin
     history = ev.sleep_history(garmin, ctx.now.date())
+    unworn = False
     # A card already published today is revised, not waited on: the cutoff only gates a first card.
     if current is None and ev.usual_wearer(history["recorded_prev_7"]):
         if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
             return Step.stopped("morning", end_morning_window(ctx, today))
         if not ev.sleep_arrived(history["last"]):
-            stop, recheck = wait_for_sleep(ctx, status, history, host_jobs)
-            step = Step.stopped("morning", stop)
-            if ctx.options.trigger == "timer" and recheck:
-                step.retry_at = ctx.local(recheck[0])
-            return step
-    step, facts = morning_card_task(ctx, status, history, replace=force)
+            unworn = ev.no_overnight_data(garmin, ctx.tz, ctx.now.date(), status)
+            if not unworn:
+                stop, recheck = wait_for_sleep(ctx, status, history, host_jobs)
+                step = Step.stopped("morning", stop)
+                if ctx.options.trigger == "timer" and recheck:
+                    step.retry_at = ctx.local(recheck[0])
+                return step
+    step, facts = morning_card_task(ctx, status, history, replace=force, unworn=unworn)
     add_journal_question(ctx, step, facts)
     return step
 
@@ -256,18 +259,23 @@ def morning_chat(ctx, *, force=False):
         return Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
     facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False)
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
-    # Same wait as the watch card: a usual wearer gets no summary without last night's sleep.
+    # Same wait as the watch card: a usual wearer gets no summary while last night's sleep may still come.
+    unworn = False
     if facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"]):
-        if not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+        if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+            state.record_chat(today, "morning")
+            return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
+                                                f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
+        if not ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date()):
             return Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
-        state.record_chat(today, "morning")
-        return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
-                                            f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
+        unworn = True
     # Readings withheld below still count as data having arrived.
     arrived = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
                facts["resting_hr"]["today"], facts["respiration"]["last_night"], facts["spo2_avg_sleep"],
                facts["body_battery"]["now"])
     ev.withhold_partial_readings(facts)
+    if unworn:
+        ev.mark_no_overnight_data(facts)
     if not any(v is not None for v in arrived) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
@@ -278,12 +286,14 @@ def morning_chat(ctx, *, force=False):
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def morning_card_task(ctx, status, history=None, *, replace=False):
-    """The morning card task and its evidence."""
+def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False):
+    """The morning card task and its evidence; unworn: the card says last night has no data."""
     facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history)
-    # A card carries no sync hint: a usual wearer waited for sleep, and someone who rarely records
-    # sleep, or a card made from the chat, goes without it.
+    # A card carries no sync hint: a usual wearer waited for sleep or left the watch off, and someone
+    # who rarely records sleep, or a card made from the chat, goes without it.
     facts.pop("overnight_upload_pending")
+    if unworn:
+        facts["no_overnight_data"] = True
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
     journal_evidence(ctx, facts)
     task = ctx.task("morning_card", ctx.today, facts, expected_slot_ver=slot_revision(status, "morning"),
@@ -303,7 +313,10 @@ def refresh(ctx, *, first_card=False, on_face=False):
     current = slot_card(status, "morning", today)
     if current is None:
         if first_card:
-            step, facts = morning_card_task(ctx, status)
+            history = ev.sleep_history(ctx.garmin, ctx.now.date())
+            unworn = (ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"])
+                      and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date(), status))
+            step, facts = morning_card_task(ctx, status, history, unworn=unworn)
             add_journal_question(ctx, step, facts)
             return step
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
@@ -327,7 +340,7 @@ def withdraw(ctx, slot):
 
 # ---------- bedtime ----------
 
-def bedtime_watch(ctx, *, force=False):
+def bedtime_watch(ctx, *, force=False, unworn=False):
     """Publish tonight's bedtime card; it needs no words from the agent."""
     status = watch_status(ctx)
     night = ev.bedtime_anchor(ctx.now, watch=True).isoformat()
@@ -339,7 +352,7 @@ def bedtime_watch(ctx, *, force=False):
     if ctx.options.wake:
         ev.parse_hhmm(ctx.options.wake, "--wake")
     opts = ctx.options
-    facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True)
+    facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True, unworn=unworn)
     card = None
     if not isinstance(facts, errors.Stop):
         anchor = dt.date.fromisoformat(facts["night_of"])
@@ -567,10 +580,10 @@ def first_cards(ctx):
     return steps
 
 
-def after_morning_card(ctx):
+def after_morning_card(ctx, *, unworn=False):
     """Follow-up of a submitted morning card: tonight's bedtime card."""
     if ctx.options.channel == "watch" and "bedtime" in ctx.options.services:
-        return [bedtime_watch(ctx)]
+        return [bedtime_watch(ctx, unworn=unworn)]
     return []
 
 
