@@ -21,7 +21,11 @@ JOBS_VERSION = 1
 JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
-TRIGGER_TIERS = ("webhook", "timer", "cron", "none")
+TRIGGER_TIERS = ("webhook", "hook", "timer", "cron", "none")
+# The tiers where Wrist Bridge wakes the assistant: it POSTs to a webhook job, or a host hook
+# (Muse) fetches the same wakes every HOOK_INTERVAL_SECONDS.
+WAKE_TIERS = ("webhook", "hook")
+HOOK_INTERVAL_SECONDS = 300
 DEFAULT_WAKE = "07:30"
 DEFAULT_BUFFER_MIN = 30
 DEFAULT_LEAD_MIN = 60
@@ -31,6 +35,8 @@ CRON_MORNING_MAX_GAP_MIN = 120
 WATCH_DEFAULT_SERVICES = ("morning", "bedtime", "activity", "journal")
 CHAT_DEFAULT_SERVICES = ("morning", "journal")
 WEBHOOK_SERVICES = ("morning", "activity")
+# The job a wake-tier setup adds, by tier: its id, and the host job row's trigger.
+WAKE_JOB_IDS = {"webhook": "pacepal-webhook", "hook": "pacepal-wake-hook"}
 
 
 def _parse_hhmm(text):
@@ -237,31 +243,53 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                                                            ("activity", "reviews of workouts no event covered"))
                                     if svc in enabled),
         })
-    if channel == "watch" and trigger_tier == "webhook" and (enabled & set(WEBHOOK_SERVICES)):
-        triggers.append({
-            "id": "pacepal-webhook",
-            "service": "webhook",
-            "channel": "watch",
-            "trigger": "webhook",
-            "events": [r for r, svc in (("morning_awaiting_sleep", "morning"), ("step_goal", "morning"),
-                                        ("activity_completed", "activity"))
-                       if svc in enabled] + ["ping"],
-            "command": command("webhook"),
-            "stdin": "the webhook request body (Bridge's event JSON)",
-            "register_command": "python3 scripts/brief.py wake register",
-            "purpose": "runs when Wrist Bridge wakes the assistant: sleep arrived, a workout ended, the step goal",
-        })
+    if channel == "watch" and trigger_tier in WAKE_TIERS and (enabled & set(WEBHOOK_SERVICES)):
+        events = [r for r, svc in (("morning_awaiting_sleep", "morning"), ("step_goal", "morning"),
+                                   ("activity_completed", "activity"))
+                  if svc in enabled] + ["ping"]
+        purpose = "runs when Wrist Bridge wakes the assistant: sleep arrived, a workout ended, the step goal"
+        if trigger_tier == "webhook":
+            triggers.append({
+                "id": WAKE_JOB_IDS["webhook"],
+                "service": "webhook",
+                "channel": "watch",
+                "trigger": "webhook",
+                "events": events,
+                "command": command("webhook"),
+                "stdin": "the webhook request body (Bridge's event JSON)",
+                "register_command": "python3 scripts/brief.py wake register",
+                "purpose": purpose,
+            })
+        else:
+            triggers.append({
+                "id": WAKE_JOB_IDS["hook"],
+                "service": "webhook",
+                "channel": "watch",
+                "trigger": "hook",
+                "interval_seconds": HOOK_INTERVAL_SECONDS,
+                "events": events,
+                "hook_script": "scripts/muse_hook.sh",
+                "poll_command": "python3 scripts/brief.py wake poll",
+                "command": command("webhook"),
+                "stdin": "the event JSON the hook handed over with its wake",
+                "register_command": "python3 scripts/brief.py wake register --poll",
+                "purpose": purpose + "; the hook asks Wrist Bridge every 5 minutes and wakes the assistant "
+                           "only when there is a new wake",
+            })
     return triggers
 
 
 def teardown_selection(selected, remove_services=None, remove_all=False):
-    """Compute remaining services, webhook retention, and host slots to remove."""
+    """Compute remaining services, webhook retention, and host slots to remove.
+
+    The wake job's slot is `webhook`, or `hook` on a hook-tier setup; without a saved setup the
+    tier is unknown, so both are listed."""
     if selected is None:
         return {
             "remaining_services": [],
             "removed_services": [],
             "webhook_still_needed": False,
-            "slots_to_remove": ["morning", "evening", "webhook"],
+            "slots_to_remove": ["morning", "evening", "webhook", "hook"],
         }
     current = list(selected["services"])
     if remove_all:
@@ -280,7 +308,7 @@ def teardown_selection(selected, remove_services=None, remove_all=False):
     if not (rem_set & {"bedtime", "activity"}):
         slots_to_remove.append("evening")
     if not webhook_still_needed:
-        slots_to_remove.append("webhook")
+        slots_to_remove.append("hook" if selected["trigger_tier"] == "hook" else "webhook")
     return {
         "remaining_services": remaining,
         "removed_services": removed,
@@ -298,8 +326,8 @@ def host_job(row):
         raise ValueError("provide a non-secret host job identifier")
     trigger = row.get("trigger")
     if (row.get("service") not in NAMES or row.get("channel") not in CHANNELS
-            or type(row.get("enabled")) is not bool or trigger not in ("schedule", "webhook")
-            or (trigger == "webhook" and row["service"] not in ("activity", "morning"))):
+            or type(row.get("enabled")) is not bool or trigger not in ("schedule", *WAKE_TIERS)
+            or (trigger in WAKE_TIERS and row["service"] not in ("activity", "morning"))):
         raise ValueError("invalid service, channel, enabled state or trigger in host listing")
     next_run = row.get("next_run")
     if trigger == "schedule" and row["enabled"]:
@@ -338,8 +366,9 @@ def service_gaps(selected, jobs):
     """Known gaps between the selection and the host jobs; None when the jobs were not listed.
 
     The watch morning card appears only after last night's sleep reaches Garmin, so a webhook-tier
-    host needs an enabled webhook job and at least one enabled scheduled morning run. Timer and cron
-    tiers only require an enabled scheduled morning run; none tier expects no background jobs.
+    host needs an enabled webhook job (a hook-tier host: an enabled hook) and at least one enabled
+    scheduled morning run. Timer and cron tiers only require an enabled scheduled morning run; none
+    tier expects no background jobs.
     Without a saved setup there is nothing to compare: run `brief.py setup` first."""
     if jobs is None:
         return None
@@ -347,7 +376,8 @@ def service_gaps(selected, jobs):
         return []
     if selected["channel"] != "watch" or "morning" not in selected["services"]:
         return []
-    required = ("webhook", "schedule") if selected["trigger_tier"] == "webhook" else ("schedule",)
+    tier = selected["trigger_tier"]
+    required = (tier, "schedule") if tier in WAKE_TIERS else ("schedule",)
     return [{"service": "morning", "channel": "watch", "missing": trigger} for trigger in required
             if not any(job["service"] == "morning" and job["channel"] == "watch"
                        and job["trigger"] == trigger and job["enabled"] for job in jobs)]
@@ -365,8 +395,8 @@ def read_host_jobs(path, stdin=None):
 def next_host_morning_run(jobs, now_ts, until):
     """Epoch seconds of the earliest enabled scheduled watch morning run in (now_ts, until), else None.
 
-    Only a scheduled job counts: a webhook job runs when Wrist Bridge wakes the assistant, which is
-    exactly what is not available to someone who needs this time."""
+    Only a scheduled job counts: a webhook job or hook runs when Wrist Bridge wakes the assistant,
+    which is exactly what is not available to someone who needs this time."""
     times = []
     for job in jobs or []:
         if (job["service"] == "morning" and job["channel"] == "watch" and job["trigger"] == "schedule"
@@ -389,7 +419,8 @@ def run(args):
     result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
     if selected is not None:
         expected = plan_for(selected)
-        result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "events", "purpose")
+        result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",
+                                                            "events", "purpose")
                                     if key in t} for t in expected]
         if jobs is not None:
             result["job_check"] = job_check(expected, jobs)

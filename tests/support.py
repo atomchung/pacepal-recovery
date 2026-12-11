@@ -197,9 +197,20 @@ class FakeBridge:
         self.check_in(slot, for_date, "quiet")
         return {"slot": slot, "for_date": for_date, "result": "quiet", "cleared": True}
 
-    def set_wake(self, url, authorization):
+    def set_wake(self, url, authorization, *, poll=False):
+        if poll:
+            self.webhook = ("poll", None)
+            self.kept_wakes = [{"id": "msg_" + "0" * 32, "reason": "ping", "at": self.now()}]
+            return {"configured": True, "delivery": "poll"}
         self.webhook = (url, authorization) if url else None
-        return {"configured": bool(url), **({"signing_secret": "synthetic-signing"} if url else {})}
+        if not url:
+            return {"configured": False}
+        return {"configured": True, "delivery": "push", "url": url, "signing_secret": "synthetic-signing",
+                "test": {"result": "http_accepted", "http_status": 204}}
+
+    def wakes(self):
+        """The wakes a poll registration keeps: [{id, reason, at}]."""
+        return list(getattr(self, "kept_wakes", []))
 
     def unpair(self):
         self.paired = False

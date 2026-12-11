@@ -16,17 +16,17 @@ Run `onboarding --channel watch|chat` before your first setup reply and after ea
 - Add `--once` when the user wants a single reading.
 - Add `--jobs FILE` when you can list the host's jobs.
 
-Show the user where they are and what happens next, in their own words and language:
+Tell the user where they are and what comes next, in their language:
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request.
-- `next_by: watch`: say when to look, from `wait_min`. Meanwhile, do the steps in `while_waiting`.
+- `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
-Mark a stage done only when `onboarding` says `done`. Neither your memory nor the user's word counts
-as proof. When the user says the face is installed, run `onboarding --user-reports face_installed`.
+Mark a stage done only when `onboarding` says `done`, not on memory or the user's word. When the
+user says the face is installed, run `onboarding --user-reports face_installed`.
 
-After each step, update a private setup note in the workspace with the next unfinished step and the
-host job IDs. Keep credentials, codes and health readings out of it.
+After each step, keep a private setup note in the workspace: the next unfinished step and the host
+job IDs, never credentials, codes or health readings.
 
 ## Connect Garmin
 
@@ -36,8 +36,8 @@ host job IDs. Keep credentials, codes and health readings out of it.
    Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" Muse differs: [hosts.md](hosts.md).
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview`. On the watch path, do it while the
-watch is pairing. A user who wanted one reading is done here.
+Then give the first reading in chat from `morning --preview` (watch path: while the watch pairs). A
+user who wanted one reading is done here.
 
 ## Pair the watch
 
@@ -58,21 +58,19 @@ The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer
 ([hosts.md](hosts.md)), store the `token` from `pair --print-token` in Secrets as
 `WRIST_BRIDGE_TOKEN` in the same turn.
 
-The service counts as working only after the first scheduled run reaches Wrist Bridge:
-`watch-status --receipts` shows that day's card. If that run exits with `auth` or `config` about the
-token, the storage did not survive, and the watch has to be paired again.
+The service works only once the first scheduled run reaches Wrist Bridge: `watch-status --receipts`
+shows that day's card. If that run exits with `auth` or `config` about the token, the storage did
+not survive: pair the watch again.
 
 ## Daily service
 
-For ongoing use, create the jobs as part of setup, without asking whether the user wants a
-schedule or waiting for their wake time: without one, `setup` uses the median wake time from
-Garmin.
-A single reading creates no jobs.
-PacePal never asks questions or sends reminders on its own, so create no journal or question jobs.
+For ongoing use, create the jobs as part of setup without asking whether the user wants a schedule
+or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
+PacePal never asks questions or sends reminders on its own: create no journal or question jobs.
 
 1. **Pick the trigger tier this host supports.** Choose the highest one:
-   - `webhook`: an HTTPS request starts a job, such as a Grok Routine with a webhook. Watch path
-     only.
+   - `webhook` (watch path): an HTTPS request starts a job, such as a Grok Routine with a webhook.
+   - `hook` (watch path): a host hook polls Wrist Bridge and starts a job on a wake (Muse).
    - `timer`: a run can schedule one more run of itself.
    - `cron`: jobs run only at fixed daily times.
    - `none`: the host cannot run jobs on its own.
@@ -80,13 +78,15 @@ PacePal never asks questions or sends reminders on its own, so create no journal
    `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
    the user gave a time. It prints `required_triggers`.
 3. **Create one host job per entry that runs its `command`, exactly as printed, in the PacePal
-   checkout.** On Muse the job's instructions exchange the Garmin token before `command`.
+   checkout.** On Muse its instructions exchange the Garmin token before `command`.
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
      its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
-     chat. Then run its `register_command`. The job pipes the request body to `command` on stdin.
-4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (see Status
-   below). Setup is complete when `gaps` is empty.
+     chat. Then run its `register_command`; it works when `webhook_working` is true. The job pipes
+     the request body to `command` on stdin.
+   - The `hook` entry: [hosts.md](hosts.md).
+4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (Status below).
+   Setup is complete when `gaps` is empty.
 
 Tell the user:
 
@@ -95,8 +95,8 @@ Tell the user:
 - how to change or stop it;
 - that they can ask any time, for example "how is my recovery today".
 
-If the host cannot create jobs, say that nothing arrives on its own, and give them a sentence to
-send each morning.
+If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
+morning.
 
 ## Change or stop
 
@@ -113,8 +113,8 @@ send each morning.
 
 A `setup_outdated` task comes from a job an older PacePal made. If the conversation already shows
 today's message about it, submit `delivered` without repeating it. Otherwise tell the user, in their
-language, that PacePal was updated and its scheduled jobs have to be set up again, that until then
-no card reaches their watch (on the chat path: no scheduled message), and ask whether to do it now.
+language, that PacePal was updated and its jobs have to be set up again; until then no card reaches
+their watch (chat path: no scheduled message). Ask whether to do it now.
 When they agree:
 
 1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
@@ -122,8 +122,8 @@ When they agree:
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the printed entry of the same
    `id`, else the same slot after `run`. Edit a paired job in place to the entry's `command` and
    time, so a webhook job keeps its URL. Create each unpaired entry; delete each unpaired job.
-3. A job the host cannot edit is deleted and created anew; a new webhook job needs the `webhook`
-   steps of Daily service.
+3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
+   steps in Daily service.
 4. Check the jobs with `services status --jobs FILE`.
 
 ## Status
@@ -137,11 +137,11 @@ Pass them to `services status --jobs FILE` as a JSON array. Each row carries the
 ```
 
 - The evening job gives one row for each enabled service among `bedtime` and `activity`.
-- The webhook job gives one row for each enabled service among `morning` and `activity`, with
-  `trigger: "webhook"` and no `next_run`.
-- When the host cannot list its jobs, omit `--jobs`; the result then reports them as unknown.
+- The webhook job or hook gives one row for each enabled service among `morning` and `activity`,
+  with its `trigger` (`webhook` or `hook`) and no `next_run`.
+- A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
 
 `expected_jobs` lists the jobs the saved setup calls for, each with its `purpose`, and `job_check`
 names the ones missing, disabled or unexpected. Report the enabled services, the next deliveries in
-local time, every entry in `gaps` and `job_check`, and offer to fix those. For the watch,
+local time and every entry in `gaps` and `job_check`; offer to fix them. For the watch,
 `watch-status --receipts` adds card versions, views and the last sync.

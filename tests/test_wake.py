@@ -34,7 +34,8 @@ class WakeTest(support.CliCase):
         env.start()
         self.addCleanup(env.stop)
         self.requests = []
-        self.reply = {"configured": True, "url": ENDPOINT, "signing_secret": SIGNING}
+        self.reply = {"configured": True, "delivery": "push", "url": ENDPOINT, "signing_secret": SIGNING,
+                      "test": {"result": "http_accepted", "http_status": 204}}
         self.http_error = None
 
     def wake(self, *argv, bridge_url="https://bridge.example.net"):
@@ -57,7 +58,9 @@ class WakeTest(support.CliCase):
             with self.subTest(full_line=header.startswith("Authorization")):
                 os.environ["PACEPAL_WAKE_AUTHORIZATION"] = header
                 code, output = self.wake("wake", "register")
-                self.assertEqual((code, output), (0, {"kind": "wake", "webhook_configured": True}))
+                self.assertEqual((code, output), (0, {"kind": "wake", "webhook_configured": True, "delivery": "push",
+                                                      "test": {"result": "http_accepted", "http_status": 204},
+                                                      "webhook_working": True}))
                 request = self.requests[-1]
                 self.assertEqual((request.method, request.full_url), ("PUT", "https://bridge.example.net/v1/agent/webhook"))
                 self.assertEqual(request.get_header("Authorization"), "Bearer " + BRIDGE_TOKEN)
@@ -96,7 +99,8 @@ class WakeTest(support.CliCase):
             self.assertEqual((code, result["status"], result["error"]["kind"], result["webhook_configured"]),
                              (errors.exit_code(errors.CONFIG), "error", errors.CONFIG, True))
             # Bridge registered the wake but sent no signing secret to keep.
-            self.reply = {"configured": True}
+            self.reply = {"configured": True, "delivery": "push", "test": {"result": "http_accepted",
+                                                                           "http_status": 204}}
             os.environ["PACEPAL_WAKE_SIGNING_SECRET_FILE"] = str(destination)
             code, result = self.wake("wake", "register")
             self.assertEqual((code, result["webhook_configured"], result["error"]["retryable"]),

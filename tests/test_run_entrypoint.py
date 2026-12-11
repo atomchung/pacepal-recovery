@@ -646,7 +646,7 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(self.bridge.wake_calls, [])
         full = self.ok("teardown", "--all")
         self.assertEqual((full["required_triggers"], full["host_slots_to_remove"]),
-                         ([], ["morning", "evening", "webhook"]))
+                         ([], ["morning", "evening", "webhook", "hook"]))
 
     def _pairing_files(self):
         token = self.root / "wrist-bridge-token"

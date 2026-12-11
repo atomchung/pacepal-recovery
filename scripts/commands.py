@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
+import hashlib
+import json
 import os
 import pathlib
 import re
@@ -15,7 +18,7 @@ import onboarding
 import orchestrator as orch
 import services
 import state
-from bridge_client import agent_host, bridge_url, make_bridge, pairing_progress
+from bridge_client import BridgeClient, agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
 from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
                       timezone_or_utc, usual_wake_at)
@@ -210,7 +213,8 @@ def wake_receipt(receipt):
     """Validate one Bridge delivery receipt; None stays None."""
     if receipt is None:
         return None
-    known = {"pending", "http_accepted", "http_error", "network_error", "blocked", "cooldown", "internal_error"}
+    known = {"pending", "http_accepted", "http_error", "network_error", "blocked", "cooldown", "internal_error",
+             "awaiting_fetch", "fetched"}
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("result"), str)
             or receipt["result"] not in known or type(receipt.get("at")) is not int or receipt["at"] < 0):
         raise errors.BriefError(errors.TRANSIENT, "invalid webhook delivery receipt from Wrist Bridge")
@@ -228,7 +232,11 @@ def wake_status_fields(status):
     configured = status.get("webhook_configured")
     if configured is not None and type(configured) is not bool:
         raise errors.BriefError(errors.TRANSIENT, "invalid webhook registration status from Wrist Bridge")
-    result = {"webhook_configured": configured, "webhook_delivery_supported": "webhook_delivery" in status,
+    delivery = status.get("wake_delivery")
+    if delivery not in ("push", "poll", None):
+        raise errors.BriefError(errors.TRANSIENT, "invalid wake delivery from Wrist Bridge")
+    result = {"webhook_configured": configured, "wake_delivery": delivery,
+              "webhook_delivery_supported": "webhook_delivery" in status,
               "webhook_delivery": wake_receipt(status.get("webhook_delivery"))}
     if "morning_wake_delivery" in status:
         result["morning_wake_delivery"] = wake_receipt(status["morning_wake_delivery"])
@@ -276,11 +284,23 @@ def watch_receipts(status):
             counts[day] = counts.get(day, 0) + 1
     return {"card_receipts": versions, "activity_receipts_by_date": counts}
 
+PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", "internal_error")
+
+
 def configure_wake(args, bridge_factory=None):
-    """Register a wake endpoint from host secrets, or explicitly remove it."""
+    """Register the wake from host secrets (or, with --poll, poll delivery), or explicitly remove it.
+
+    Registering makes Bridge send a `ping` test wake: a push registration reports its result, and
+    the webhook counts as working only when the receiver answered 2xx; a poll registration leaves
+    the ping for the hook to fetch."""
+    if args.operation == "poll":
+        raise config_error("`wake poll` prints one line for the host hook; it is not run from here")
     register = args.operation == "register"
+    poll = bool(getattr(args, "poll", False))
+    if poll and not register:
+        raise config_error("--poll goes with `wake register`")
     url, auth = "", None
-    if register:
+    if register and not poll:
         url = os.environ.get("PACEPAL_WAKE_URL", "").strip()
         raw = os.environ.get("PACEPAL_WAKE_AUTHORIZATION", "")
         if not url or not raw.strip():
@@ -296,12 +316,34 @@ def configure_wake(args, bridge_factory=None):
         if len(auth) > limits.MAX_WEBHOOK_AUTH_HEADER:
             raise config_error("the full wake authorization header exceeds "
                                f"{limits.MAX_WEBHOOK_AUTH_HEADER} characters")
-    result = make_bridge(args.bridge_url, args.token_file, bridge_factory).set_wake(url, auth)
-    if result.get("configured") is not register:
+    result = make_bridge(args.bridge_url, args.token_file, bridge_factory).set_wake(url, auth, poll=poll)
+    if result.get("configured") is not register or (
+            register and result.get("delivery") != ("poll" if poll else "push")):
         raise errors.BriefError(errors.TRANSIENT, "Wrist Bridge did not confirm the requested wake configuration")
     output = {"kind": "wake", "webhook_configured": register}
+    if not register:
+        return output
+    end_wake_poll_pause()
+    if poll:
+        output.update(delivery="poll", test="queued",
+                      next=nxt("Wrist Bridge queued a test wake (reason ping) for the hook to fetch: the next "
+                               "`hooks.dry_run` should hand it over as a wake."))
+        return output
+    test = result.get("test")
+    if not isinstance(test, dict) or test.get("result") not in PUSH_TEST_RESULTS:
+        raise errors.BriefError(errors.TRANSIENT, "wake registered but Wrist Bridge sent no test result",
+                                details={"webhook_configured": True})
+    public = {"result": test["result"]}
+    if type(test.get("http_status")) is int:
+        public["http_status"] = test["http_status"]
+    working = test["result"] == "http_accepted"
+    output.update(delivery="push", test=public, webhook_working=working)
+    if not working:
+        output["next"] = nxt("Wrist Bridge's test wake did not reach the webhook job (see test): check that "
+                             "PACEPAL_WAKE_URL is the job's URL and PACEPAL_WAKE_AUTHORIZATION its header, then "
+                             "register again. Until it works, the scheduled jobs are the only runs.")
     signing_path = os.environ.get("PACEPAL_WAKE_SIGNING_SECRET_FILE", "").strip()
-    if register and signing_path:
+    if signing_path:
         signing_secret = result.get("signing_secret")
         if not isinstance(signing_secret, str) or not signing_secret.strip():
             raise errors.BriefError(errors.TRANSIENT, "wake registered but no signing secret was returned",
@@ -313,6 +355,93 @@ def configure_wake(args, bridge_factory=None):
                                webhook_configured=True) from None
         output["signing_secret_saved"] = True
     return output
+
+
+WAKE_POLL_STATE = "wake-poll.json"
+WAKE_POLL_LOCK = "wake-poll.lock"
+# After Bridge refuses a token, polls with that token stay quiet this long: its pairing is gone,
+# and each refused call counts toward Bridge's per-address failure limit. A new token (pairing
+# again) or a wake registration ends the pause.
+WAKE_POLL_REFUSED_PAUSE_SECONDS = 3600
+WAKE_POLL_IDS_KEPT = 32
+_SILENT_CODES = {errors.RATE_LIMIT: "rate_limited", errors.TRANSIENT: "bridge_unreachable",
+                 errors.CONFIG: "config", errors.INTERNAL: "internal"}
+
+
+def _token_mark(token):
+    """A short hash that tells one Bridge token from another; the token itself is never stored."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def _poll_state():
+    saved = state.read_json(state.state_dir() / WAKE_POLL_STATE)
+    saved = saved if isinstance(saved, dict) else {}
+    handed = [i for i in saved.get("handed") or [] if isinstance(i, str)]
+    refused = saved.get("refused") if isinstance(saved.get("refused"), dict) else None
+    return handed, refused
+
+
+def end_wake_poll_pause():
+    """Pairing again or registering the wake gives the hook a token worth asking with: drop the
+    pause a refused token started. The handed-over wake ids stay."""
+    try:
+        handed, refused = _poll_state()
+        if refused is not None:
+            state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {"handed": handed})
+    except OSError:
+        pass  # no state to change: the pause also ends on its own, or with a new token
+
+
+def poll_wake(args, bridge_factory=None, now=None):
+    """`wake poll`, the host hook's check: one line, `wake <event JSON>` for the oldest wake Bridge
+    keeps that no earlier poll handed over, else `silent <code>`.
+
+    Reads only the Bridge token and its own state file: no `update`, Garmin read or card write. The
+    event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
+    lock while they read Bridge and record what they hand over, so two overlapping runs (a dry run
+    and the scheduled hook) never hand over the same wake; the second prints `silent busy`."""
+    now = int(time.time()) if now is None else now
+    token = (os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
+             or state.read_private_text(state.bridge_token_file(args.token_file)))
+    if not token:
+        return "silent no_token"
+    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "silent busy"
+        return _poll_locked(args, token, bridge_factory, now)
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def _poll_locked(args, token, bridge_factory, now):
+    path = state.state_dir() / WAKE_POLL_STATE
+    handed, refused = _poll_state()
+    mark = _token_mark(token)
+    if (refused is not None and refused.get("token") == mark and type(refused.get("at")) is int
+            and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
+        return "silent token_refused"
+    try:
+        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url), token)
+        wakes = client.wakes()
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH:
+            state.write_private_json(path, {"handed": handed, "refused": {"at": now, "token": mark}})
+            return "silent token_refused"
+        return "silent " + _SILENT_CODES.get(err.kind, "error")
+    fresh = sorted((w for w in wakes if w["id"] not in handed), key=lambda w: (w["at"], w["reason"]))
+    if not fresh:
+        if refused is not None:
+            state.write_private_json(path, {"handed": handed})
+        return "silent no_new_wake"
+    wake = fresh[0]
+    # Recorded before it is handed over: a wake that cannot be recorded would be handed over again
+    # at every run.
+    state.write_private_json(path, {"handed": (handed + [wake["id"]])[-WAKE_POLL_IDS_KEPT:]})
+    return "wake " + json.dumps({"reason": wake["reason"], "at": wake["at"], "id": wake["id"]},
+                                separators=(",", ":"))
 
 
 def watch_status(args, bridge_factory=None):
@@ -543,6 +672,8 @@ def run_teardown(args, bridge_factory=None):
         try:
             res = make_bridge(args.bridge_url, args.token_file, bridge_factory).set_wake("", None)
             webhook_action = "removed" if res.get("configured") is False else "remove_failed"
+            if webhook_action == "removed":
+                (state.state_dir() / WAKE_POLL_STATE).unlink(missing_ok=True)
         except errors.BriefError:
             webhook_action = "remove_skipped"
     elif not plan["webhook_still_needed"] and args.keep_bridge_wake:
