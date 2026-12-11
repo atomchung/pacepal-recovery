@@ -18,8 +18,8 @@ rely on them.
 
 ## Meta Muse
 
-These facts were observed on Muse on 2026-12-10 and 2026-12-11. Meta's documentation does not describe them. When
-Muse's own card says otherwise, follow the card.
+These facts were observed on Muse on 2026-12-10 and 2026-12-11. Meta's documentation does not
+describe them. When Muse's own card says otherwise, follow the card.
 
 **Garmin key.** Muse keeps keys in connectors instead of Secrets. Create a custom connector for
 `personal.connectapi.garmin.com` with placement `custom_header:Authorization`. Muse sends the stored
@@ -29,12 +29,13 @@ HTTP 400 `Authentication missing` when the prefix is missing and HTTP 401 when t
 placement cannot be changed after it is created: fixing it means reconnecting, and the user types
 the key again.
 
-Name the connector's provider `pacepal-garmin`; `garmin` has been refused on an account that had
-used it before. Muse does not test the key when the user submits the card, so when the card answers
-「無法連結。請檢查 API 金鑰並再試一次。」 whatever the user types, the provider name is the problem,
-not the key: do not ask for a new key. Call `request_api_access` again with a new provider name,
-such as `pacepal-garmin-2`, and the same settings. From then on, in chat and in jobs, use the
-connector that connected.
+Name the connector's provider `garmin-personal`, not `garmin`. Muse does not test the key when the
+user submits the card. When the card says it cannot connect and asks to check the API key (Chinese
+interface: 「無法連結。請檢查 API 金鑰並再試一次。」) whatever the user types, the key is not the
+cause, so do not ask for a new key; a new provider name has worked. Call `request_api_access` again
+with a new provider name, such as `garmin-personal-2`, and the same settings. If that name also
+fails, stop and tell the user the card is failing on Muse's side. Record the provider that
+connected in the setup note, and rewrite the token exchange in every existing Muse job to name it.
 
 **Token for `brief.py`.** `brief.py` sends its own requests, which do not pass through the
 connector, so the key never reaches Garmin from it. At the start of every run, in chat and in each
@@ -45,8 +46,8 @@ out of command lines, environment files and logs. A token lasts about 24 hours. 
 returns `key_source: host_token`. A token that expired or that Garmin refused stops the run with
 exit `config` or `auth`; exchange a new one and run again. A scheduled run does not read this file:
 when you create a Muse job, write the exchange, naming the connector, and the token file into the
-job's own instructions, before its `command`. To stop PacePal on Muse, also delete the Garmin
-connector and that file.
+job's own instructions, before its `command`. To stop PacePal on Muse, also delete every Garmin
+connector PacePal created and that file.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
 token in `~/.config/garmin/wrist-bridge-token`, where `pair --wait` saves it; chat and scheduled
