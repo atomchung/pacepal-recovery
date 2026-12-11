@@ -84,10 +84,11 @@ PacePal never asks questions or sends reminders on its own: create no journal or
 4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (Status below).
    The jobs are in place when `gaps` is empty.
 
-End setup with a reply that asks nothing and tells the user what you created and each first run
-in their local time, the wake time used, how to change or stop it, and that they can ask any time,
-for example "how is my recovery today". On the watch path, add that you will tell them how the
-first run went.
+End setup with a reply that tells the user what you created and each first run in their local
+time, the wake time used, how to change or stop it, and that they can ask any time, for example
+"how is my recovery today". On the watch path, add that you will tell them how the first run went.
+Ask only what a result's `next` asks: it says in which reply to ask about a wake time taken from
+Garmin.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.

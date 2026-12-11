@@ -93,6 +93,13 @@ FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and sub
 FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
                          "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
                          "takes the code.")
+WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
+WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
+                "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time, but leave the question whether it "
+                  "is right for later: `pair --wait` asks it once the watch shows its first card.")
+WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "
+                       "they give another time, run `setup` again with `--wake HH:MM`.")
 
 
 def nxt(say, command=None, *, when="now", options=None):
@@ -353,6 +360,7 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         result["first_cards"] = first_cards(options, now, garmin_factory, bridge_factory)
         if result["first_cards"].get("status") == "needs_agent":
             step["say"] += " " + FIRST_CARDS_SAY
+        step["say"] += wake_question_after_card()
     return result
 
 
@@ -385,6 +393,46 @@ def replaced_note(replaced=None):
         state.mark_onboarding(reset=("replaced_assistant",))
     template = REPLACED_SAME if replaced == agent_host() else REPLACED_ANOTHER
     return template.format(assistant=assistant_name(replaced))
+
+
+def awaiting_first_card(token_file=None):
+    """True while this machine's pairing waits for the watch: a code not claimed yet, or a claimed one whose
+    watch has not shown its first card."""
+    if state.read_private_text(state.pending_token_file(token_file)):
+        return True
+    try:
+        marks = onboarding.load_marks(state.state_dir())
+    except OSError:
+        return False
+    return bool(marks.get("paired_at")) and not marks.get("test_card_seen_at")
+
+
+def wake_question(wake, wake_source, *, channel, token_file=None):
+    """What `setup`'s `next` says about a wake time it took from Garmin, or None for one the user gave.
+
+    While a watch pairing is under way the user is entering the code or waiting for the watch, so the
+    question moves to the reply after the watch shows its first card (`wake_question_after_card`)."""
+    if wake_source != "garmin_median_14d":
+        return None
+    if channel == "watch" and awaiting_first_card(token_file):
+        state.mark_onboarding(reset=("wake_asked_at",))
+        return WAKE_ASK_LATER.format(wake=wake)
+    state.mark_onboarding(reset=("wake_asked_at",), wake_asked_at=int(time.time()))
+    return WAKE_ASK_NOW.format(wake=wake)
+
+
+def wake_question_after_card():
+    """The wake question `setup` left for the reply after the first card, once; "" when there is none."""
+    schedule = (services.saved_setup() or {}).get("schedule") or {}
+    if schedule.get("wake_source") != "garmin_median_14d" or not schedule.get("wake"):
+        return ""
+    try:
+        if onboarding.load_marks(state.state_dir()).get("wake_asked_at"):
+            return ""
+    except OSError:
+        return ""
+    state.mark_onboarding(wake_asked_at=int(time.time()))
+    return WAKE_ASK_AFTER_CARD.format(wake=schedule["wake"])
 
 
 def first_cards_due(token_file=None):
