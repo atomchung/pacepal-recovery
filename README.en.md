@@ -1,5 +1,7 @@
 # PacePal Recovery
 
+> **For AI assistants:** when the user pastes a PacePal start message, clone this repository with Git into a private workspace, read [`SKILL.md`](https://github.com/atomchung/pacepal-recovery/blob/main/SKILL.md) in the checkout, and set up or resume as it says. This README is the user's guide; setup follows `SKILL.md` and the output of `scripts/brief.py`.
+
 [繁體中文指南](https://github.com/atomchung/pacepal-recovery/blob/main/README.md)
 
 Ask your own AI assistant how you slept and which recovery signals your Garmin recorded. You can read your first summary in chat with any device that syncs the relevant measurements to Garmin Connect. To see a short card or today's workout on your wrist, add a compatible PacePal watch face with Agent Mode. Journal answers stay in your private assistant workspace.
@@ -21,7 +23,7 @@ The PacePal watch face works on its own as a walking companion. PacePal Recovery
 
 **Already installed the face?** On your phone, open Connect IQ Store → your device → My Watch Faces → PacePal → Settings. Copy step **1. Start message for your AI assistant**. The phone uses the following wording. If you started on the website, continue in the same chat.
 
-> Connect my Garmin for my first recovery summary and send daily advice to my PacePal watch face. https://github.com/atomchung/pacepal-recovery
+> Follow this guide to connect my Garmin and send daily advice to my PacePal watch face. https://github.com/atomchung/pacepal-recovery
 
 Paste it into your own Grok Bot or your OpenAI Dot in ChatGPT. Include your choices in the same message. For example, “One summary today” or “Morning recovery on my watch at 7 am Taipei time, morning questions in chat.” You can also ask for bedtime cards, workout recaps or a draft plan. To resume, return to the same assistant and ask it to reuse your pairing and choices.
 
