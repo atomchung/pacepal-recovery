@@ -598,10 +598,10 @@ def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
     """A host job whose command an older setup made: ask the user to set the jobs up again, once a day.
 
     Nothing else runs: no card flow, no Garmin read, no Wrist Bridge call. The local date follows
-    the job's --tz (or GARMIN_BRIEF_TZ), else the host clock. Once the notice was delivered on that
-    date, the run ends quietly. mismatch: services.job_mismatch; choices: the job's flags for setup."""
+    the user's timezone (evidence.timezone_name), else the host clock. Once the notice was delivered on
+    that date, the run ends quietly. mismatch: services.job_mismatch; choices: the job's flags for setup."""
     try:
-        tz = ev.timezone(tz_name) if tz_name or os.environ.get("GARMIN_BRIEF_TZ") else None
+        tz = ev.timezone(tz_name) if ev.timezone_name(tz_name) else None
     except errors.BriefError:
         tz = None
     today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
@@ -627,7 +627,7 @@ def pairing_replaced(slot, notice, options, *, now=None):
                                           "assistant already told the user; this job no longer reaches it"))
         return run_result(f"run {slot}", [step])
     try:
-        tz = ev.timezone(options.tz) if options.tz or os.environ.get("GARMIN_BRIEF_TZ") else None
+        tz = ev.timezone(options.tz) if ev.timezone_name(options.tz) else None
     except errors.BriefError:
         tz = None
     today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()

@@ -29,6 +29,10 @@ from commands import (check, configure_wake, end_wake_poll_pause, poll_wake, run
 from protocol import run_result
 
 
+TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
+LANG_HELP = "card language until the watch reports its own: en, zht, zhs (or GARMIN_BRIEF_LANG)"
+
+
 class Parser(argparse.ArgumentParser):
     """Usage errors exit 2 with the JSON error shape, like every other config error.
 
@@ -54,8 +58,8 @@ def _bridge_options(cmd):
 
 
 def _card_options(cmd, *, plan=True):
-    cmd.add_argument("--tz", help="IANA timezone of the user, e.g. Asia/Taipei (or GARMIN_BRIEF_TZ)")
-    cmd.add_argument("--lang", help="watch card language: en, zht, zhs (or GARMIN_BRIEF_LANG; default: the watch's)")
+    cmd.add_argument("--tz", help=TZ_HELP)
+    cmd.add_argument("--lang", help=LANG_HELP)
     if plan:
         cmd.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
     _garmin_options(cmd)
@@ -79,7 +83,7 @@ def parse_args(argv):
     setup.add_argument("--channel", required=True, choices=services.CHANNELS)
     setup.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
                        help="highest background trigger this host supports: webhook, timer, cron or none")
-    setup.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    setup.add_argument("--tz", help=TZ_HELP)
     setup.add_argument("--wake", help="usual wake time HH:MM (default: Garmin's 14-day median)")
     setup.add_argument("--buffer", type=int, help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
@@ -103,7 +107,7 @@ def parse_args(argv):
     run.add_argument("--services", nargs="+", choices=services.NAMES)
     _schedule_options(run)
     run.add_argument("--plan", help="coach plan.json")
-    run.add_argument("--lang", help="watch card language: en, zht, zhs (default: the watch's)")
+    run.add_argument("--lang", help=LANG_HELP)
     run.add_argument("--host-jobs", metavar="FILE",
                      help="the host's job listing (as for `services status --jobs`, or -); while the morning card "
                           "waits for sleep, the next scheduled morning run is reported to Wrist Bridge")
@@ -162,7 +166,7 @@ def parse_args(argv):
 
     status = sub.add_parser("watch-status", help="the paired watch's version, last sync and wake deliveries")
     status.add_argument("--receipts", action="store_true", help="card versions, views and workout counts per date")
-    status.add_argument("--tz", help="timezone for last_sync_local (default GARMIN_BRIEF_TZ, else UTC)")
+    status.add_argument("--tz", help="timezone for last_sync_local (default: the saved setup's, else GARMIN_BRIEF_TZ, else UTC)")
     _bridge_options(status)
 
     chk = sub.add_parser("check", help="verify the Garmin key; --bridge also sends the SETUP OK card")
@@ -179,7 +183,7 @@ def parse_args(argv):
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did; unconfirmed until the watch reports")
-    ob.add_argument("--tz", help="IANA timezone (or GARMIN_BRIEF_TZ, else the saved setup)")
+    ob.add_argument("--tz", help=TZ_HELP)
     _garmin_options(ob)
     _bridge_options(ob)
 
@@ -201,12 +205,12 @@ def parse_args(argv):
     coach_sub = coach_cmd.add_subparsers(dest="coach_command", required=True, parser_class=Parser)
     c_hist = coach_sub.add_parser("history")
     c_hist.add_argument("--days", type=int, default=28, help="days of training history (7-84, default 28)")
-    c_hist.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    c_hist.add_argument("--tz", help=TZ_HELP)
     _garmin_options(c_hist)
     c_rec = coach_sub.add_parser("reconcile")
     c_rec.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
     c_rec.add_argument("--days", type=int, default=14, help="minimum lookback days (default 14)")
-    c_rec.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+    c_rec.add_argument("--tz", help=TZ_HELP)
     _garmin_options(c_rec)
     c_val = coach_sub.add_parser("validate")
     c_val.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
@@ -219,7 +223,7 @@ def parse_args(argv):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
         if name != "validate":
-            jc.add_argument("--tz", help="IANA timezone of the user (or GARMIN_BRIEF_TZ)")
+            jc.add_argument("--tz", help=TZ_HELP)
             jc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
     j_sub.choices["today"].add_argument("--date", help="past day YYYY-MM-DD (default yesterday)")
     j_sub.choices["today"].add_argument("--force", action="store_true", help="print the set although answered")

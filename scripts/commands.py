@@ -550,8 +550,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     for report in reports:
         state.mark_onboarding(**{report + "_reported_at": int(time.time())})
     selection = services.saved_setup()
-    tz_name = (args.tz or os.environ.get("GARMIN_BRIEF_TZ") or (selection or {}).get("timezone") or "").strip()
-    tz = timezone_or_utc(tz_name)
+    tz = timezone_or_utc(args.tz)
     now = parse_now(args.now, tz)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)

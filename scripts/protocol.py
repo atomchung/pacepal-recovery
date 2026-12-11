@@ -47,7 +47,8 @@ _FIELDS = {
     "recovery_score": "your 0-100 recovery assessment; sets the pose (67+ push, 34-66 easy, 0-33 rest) and the "
                       "Recovery data score",
     "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese",
-    "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}; the unit is added',
+    "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}, the activity named in '
+               'card_lang; the unit is added',
     "state": "pose: push, easy or rest",
     "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
@@ -172,6 +173,8 @@ def action(step, result, **extra):
 def new_task(kind, *, for_date, evidence, options, snapshot=None):
     """Store a task on this machine and return what the agent sees."""
     guide, _, _ = TASK_KINDS[kind]
+    if "card_lang" in (snapshot or {}):  # the agent writes the card in it; submit names activities in it
+        evidence = dict(evidence, card_lang=snapshot["card_lang"])
     task_id = state.new_task_id(kind, for_date)
     state.save_task({"task_id": task_id, "kind": kind, "status": "open", "for_date": for_date,
                      "options": options, "evidence": evidence, "snapshot": snapshot or {}})

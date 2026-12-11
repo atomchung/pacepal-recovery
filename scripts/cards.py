@@ -71,15 +71,22 @@ def reader_detail(text):
     return coach.fit_reader_text(text, MAX_DETAIL)
 
 def card_lang(explicit, status):
-    """Card language: --lang, else GARMIN_BRIEF_LANG, else the watch's language, else English."""
+    """Card language: the watch's language once the watch has reported one, since cards follow the
+    watch; a language other than Chinese or English gives English. Until then --lang, else
+    GARMIN_BRIEF_LANG, else English. An unsupported --lang or GARMIN_BRIEF_LANG is a config error."""
+    requested = None
     for source, value in (("--lang", explicit), ("GARMIN_BRIEF_LANG", os.environ.get("GARMIN_BRIEF_LANG"))):
         value = (value or "").strip()
         if value:
             try:
-                return coach.normalize_lang(value, strict=True)
+                requested = coach.normalize_lang(value, strict=True)
             except ValueError as err:
                 raise errors.BriefError(errors.CONFIG, f"{source}: {err}") from None
-    return coach.normalize_lang(status.get("watch_lang"), strict=False)
+            break
+    watch = (status or {}).get("watch_lang")
+    if watch:
+        return coach.normalize_lang(watch, strict=False)
+    return requested or "en"
 
 
 def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
@@ -160,35 +167,124 @@ _ACTIVITY_LABELS = {
     "yoga": "yoga",
 }
 
+# Chinese names of Garmin activity type keys: every run, strength and cross type coach.sport_family knows.
 _ACTIVITY_LABELS_ZHT = {
     "running": "跑步",
     "trail_running": "越野跑",
     "treadmill_running": "跑步",
+    "track_running": "跑步",
+    "indoor_running": "跑步",
+    "street_running": "跑步",
+    "ultra_run": "超馬",
     "cycling": "騎車",
     "indoor_cycling": "騎車",
+    "virtual_ride": "騎車",
+    "road_biking": "騎車",
+    "gravel_cycling": "騎車",
+    "mountain_biking": "登山車",
     "strength_training": "肌力",
+    "functional_strength_training": "肌力",
+    "fitness_equipment": "器材訓練",
+    "hiit": "間歇訓練",
+    "indoor_cardio": "有氧",
     "walking": "步行",
     "hiking": "健行",
     "lap_swimming": "游泳",
     "open_water_swimming": "游泳",
     "swimming": "游泳",
+    "rowing": "划船",
+    "indoor_rowing": "划船機",
+    "elliptical": "橢圓機",
+    "stair_climbing": "爬樓梯",
     "yoga": "瑜珈",
+    "pilates": "皮拉提斯",
 }
 
 _ACTIVITY_LABELS_ZHS = {
     "running": "跑步",
     "trail_running": "越野跑",
     "treadmill_running": "跑步",
+    "track_running": "跑步",
+    "indoor_running": "跑步",
+    "street_running": "跑步",
+    "ultra_run": "超马",
     "cycling": "骑车",
     "indoor_cycling": "骑车",
+    "virtual_ride": "骑车",
+    "road_biking": "骑车",
+    "gravel_cycling": "骑车",
+    "mountain_biking": "山地车",
     "strength_training": "力量",
+    "functional_strength_training": "力量",
+    "fitness_equipment": "器械训练",
+    "hiit": "间歇训练",
+    "indoor_cardio": "有氧",
     "walking": "步行",
     "hiking": "徒步",
     "lap_swimming": "游泳",
     "open_water_swimming": "游泳",
     "swimming": "游泳",
+    "rowing": "划船",
+    "indoor_rowing": "划船机",
+    "elliptical": "椭圆机",
+    "stair_climbing": "爬楼梯",
     "yoga": "瑜伽",
+    "pilates": "普拉提",
 }
+_ACTIVITY_NAMES = {"zht": _ACTIVITY_LABELS_ZHT, "zhs": _ACTIVITY_LABELS_ZHS}
+# A Garmin type key written as code: lower case words joined by underscores, such as strength_training.
+_SNAKE_CODE = re.compile(r"(?<![A-Za-z0-9_])[a-z]+(?:_[a-z]+)+(?![A-Za-z0-9_])")
+_HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _named(match, name):
+    """The name for a matched type key, keeping a space beside it only toward a digit or a letter
+    (COPY_AND_TYPOGRAPHY_SPEC.md: no space between Chinese characters)."""
+    text, start, end = match.string, match.start(), match.end()
+    left = match.group(1) if start and not _HAN.match(text[start - 1]) else ""
+    right = match.group(2) if end < len(text) and not _HAN.match(text[end]) else ""
+    return f"{left}{name}{right}"
+
+
+def activity_codes(evidence):
+    """The Garmin activity type keys anywhere in a task's evidence: each `type` value and the keys
+    of `recorded_days_by_activity`."""
+    found = set()
+    if isinstance(evidence, dict):
+        for key, value in evidence.items():
+            if key == "type" and isinstance(value, str):
+                found.add(value.strip().lower())
+            elif key == "recorded_days_by_activity" and isinstance(value, dict):
+                found.update(str(k).strip().lower() for k in value)
+            else:
+                found |= activity_codes(value)
+    elif isinstance(evidence, list):
+        for value in evidence:
+            found |= activity_codes(value)
+    found.discard("")
+    found.discard("other")
+    return found
+
+
+def name_activities(text, lang, codes=()):
+    """Text for a Chinese card with each Garmin activity type key (`running`, `strength_training`,
+    also written with spaces or capitalised) replaced by the activity's name in that language.
+
+    codes: type keys from the task's evidence. A key with no Chinese name, or any other lower case
+    snake_case code, raises ValueError naming it. Text for an English card comes back unchanged."""
+    names = _ACTIVITY_NAMES.get(lang)
+    if names is None:
+        return text
+    for key in sorted(names, key=len, reverse=True):
+        words = r"[_ ]".join(re.escape(part) for part in key.split("_"))
+        text = re.sub(rf"( ?)(?<![A-Za-z0-9_]){words}(?![A-Za-z0-9_])( ?)",
+                      lambda match, name=names[key]: _named(match, name), text, flags=re.IGNORECASE)
+    unnamed = [code for code in sorted(set(codes) - set(names))
+               if re.search(rf"(?<![A-Za-z0-9_]){re.escape(code)}(?![A-Za-z0-9_])", text)]
+    unnamed += _SNAKE_CODE.findall(text)
+    if unnamed:
+        raise ValueError(f"the Garmin activity code {unnamed[0]!r}")
+    return text
 
 def build_activity_card(facts, *, lang="en"):
     lang = coach.normalize_lang(lang)
