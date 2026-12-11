@@ -10,9 +10,7 @@ PacePal 恢復助理在你自己的 AI 助理裡執行，例如 Grok Bot、ChatG
 
 設定步驟只寫在官網一處：[PacePal 使用說明](https://paceandstaystrong.com/zh/pacepal.html#paths)（[English](https://paceandstaystrong.com/pacepal.html#paths)）。
 
-把開始訊息貼給自己的助理，助理會一步步帶你完成 PacePal × Garmin API 金鑰、手錶配對和每天的排程。PacePal 手機設定第 1 步的開始訊息是：
-
-> 請依這份指南連上我的 Garmin，並把每日建議送到我的 PacePal 錶面。 https://github.com/atomchung/pacepal-recovery
+在手機 Connect IQ App 的 PacePal 設定複製第 1 步的開始訊息，貼給自己的助理。助理會一步步帶你完成 PacePal × Garmin API 金鑰、手錶配對和每天的排程。
 
 ## 隱私與條款
 

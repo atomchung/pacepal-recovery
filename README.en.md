@@ -10,9 +10,7 @@ PacePal Recovery runs in your own AI assistant, such as Grok Bot, OpenAI Dot in 
 
 The setup steps live in one place, on the website: [PacePal setup](https://paceandstaystrong.com/pacepal.html#paths) ([繁體中文](https://paceandstaystrong.com/zh/pacepal.html#paths)).
 
-Paste the start message into your own assistant. It walks you through the PacePal × Garmin API key, pairing the watch and the daily schedule. The start message in step 1 of PacePal's phone settings is:
-
-> Follow this guide to connect my Garmin and send daily advice to my PacePal watch face. https://github.com/atomchung/pacepal-recovery
+Copy the start message from step 1 of PacePal's settings in the Connect IQ app and paste it into your own assistant. It walks you through the PacePal × Garmin API key, pairing the watch and the daily schedule.
 
 ## Privacy and terms
 
