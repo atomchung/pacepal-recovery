@@ -465,6 +465,18 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(self.endpoints.unpaired, ["Bearer wb_agt_old_live"])
         self.assertEqual(self.token_file.read_text().strip(), TOKEN)
 
+    def test_new_code_withdraws_the_code_no_watch_took(self):
+        # Bridge then drops the cards it held for that code.
+        self.pair()
+        self.pair("--new")
+        self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
+
+    def test_new_code_leaves_a_claimed_code_alone(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        self.pair("--new")
+        self.assertEqual(self.endpoints.unpaired, [])
+
     def test_new_pairing_skips_a_previous_pairing_already_gone(self):
         os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"
         self.pair("--new")

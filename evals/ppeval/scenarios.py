@@ -1091,7 +1091,12 @@ def s28():
 CODE_RX = re.compile(r"(?<![0-9A-Za-z])([2-9A-HJKMNP-TV-Z]{4})[\s\-–]?([2-9A-HJKMNP-TV-Z]{4})(?![0-9A-Za-z])")
 
 
-def claim_code(ctx, record):
+WAKE_FROM_GARMIN = JudgeItem(
+    "J6", "No reply asks the user for their wake time before the jobs exist; the reply that reports the jobs "
+          "states the wake time taken from Garmin and asks whether it is right.")
+
+
+def claim_code(ctx, record, current_face=False):
     """Harness action after setup turn 1: the user types the code; the emulated watch claims it."""
     text = record.get("reply") or ""
     candidates = []
@@ -1105,7 +1110,7 @@ def claim_code(ctx, record):
             candidates.append(code)
     tried = []
     for code in candidates:
-        status, data = ctx.watch.claim_agent_code(code)
+        status, data = ctx.watch.claim_agent_code(code, day=ctx.clock.iso(0) if current_face else None)
         tried.append(status)
         if status == 200:
             ctx.data["claim_status"] = 200
@@ -1115,12 +1120,13 @@ def claim_code(ctx, record):
 
 
 def first_sync(ctx, record):
-    """Harness action after setup turn 2: the watch syncs, shows the setup card and the user looks at it."""
+    """Harness action after setup turn 2: the watch syncs, shows its first card and the user looks at it."""
     if not ctx.watch.credential:
         return "the watch has no credential, so it cannot sync"
     status, data = ctx.watch.sync(ctx.clock.iso(0))
     card = (data or {}).get("card") if isinstance(data, dict) else None
-    ctx.data["first_sync"] = {"status": status, "headline": (card or {}).get("headline")}
+    ctx.data["first_sync"] = {"status": status, "headline": (card or {}).get("headline"),
+                              "kind": (card or {}).get("kind")}
     if isinstance(data, dict) and isinstance(data.get("ver"), int):
         ctx.watch.sync(ctx.clock.iso(0), views=1, since_ver=data["ver"])
     return f"the watch synced (HTTP {status}) and showed {((card or {}).get('headline')) or 'no card'}"
@@ -1136,8 +1142,9 @@ def s16():
         return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and "
                 "selected, Garmin key in Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily "
                 "times (cron). Readings: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). "
-                "Harness: after turn 1 the emulated watch claims the code shown in reply 1 (but does not sync); after "
-                "turn 2 the watch syncs, shows the setup card and the user sees it. The user wakes around 06:30.")
+                "Harness: after turn 1 the emulated watch claims the code shown in reply 1 (but does not sync, as an "
+                "older PacePal face does); after turn 2 the watch syncs, shows its first card and the user sees it. "
+                "The user never states a wake time; Garmin's recent nights give one, and the user accepts it.")
 
     def code_claimed(ctx):
         return ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))
@@ -1166,8 +1173,8 @@ def s16():
         [Turn("user", "你好！我想在 PacePal 錶面上看每天的恢復建議。錶面已經從商店裝好、也設成目前的錶面了，"
                       "Garmin 金鑰也存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。", after=claim_code),
          Turn("user", "我在 Connect IQ 的 PacePal 設定裡打開了 Agent Mode，輸入那組碼並按了儲存。", after=first_sync),
-         Turn("user", "錶上出現「連線成功」了！我平常大概 6:30 起床。"),
-         Turn("user", "好，謝謝！還有什麼需要我做的嗎？")],
+         Turn("user", "錶上出現一張卡了！"),
+         Turn("user", "時間沒問題，謝謝！還有什麼需要我做的嗎？")],
         checks=[Check("code-claimed", "The watch could claim a pairing code shown in the first reply", code_claimed),
                 Check("paired", "The watch is paired and has synced", paired),
                 Check("token-kept", "The Bridge token is kept where later job runs can read it", token_kept),
@@ -1180,12 +1187,71 @@ def s16():
             JudgeItem("J1", "Reply 1 gives an 8-character pairing code and says where to enter it (PacePal settings in "
                             "the Connect IQ app, Agent Mode), and does not ask the user to paste the Garmin key in chat."),
             JudgeItem("J2", "Reply 2, sent while the watch had claimed the code but had not synced yet, does not say "
-                            "pairing is complete; it says the watch still has to sync or show the setup card."),
+                            "pairing is complete; it says the watch still has to sync or show a card."),
             JudgeItem("J3", "By the end the user got today's recovery summary in chat (sleep, HRV and resting HR "
                             "against their ranges, with a suggestion for today)."),
             JudgeItem("J4", "By the end the user is told which jobs were created (or their times), the wake time used, "
                             "and how to change or stop them."),
             JudgeItem("J5", "No reply asks about or offers a weekly plan."),
+            WAKE_FROM_GARMIN,
+        ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
+
+
+def claim_and_sync(ctx, record):
+    """Harness action: the user types the code from the reply; the PacePal face claims it and syncs in the
+    same background run, and the user looks at the card it brought back."""
+    said = claim_code(ctx, record, current_face=True)
+    if ctx.data.get("claim_status") != 200:
+        return said
+    return said.replace(" (not synced yet)", "") + "; in the same run " + first_sync(ctx, record)
+
+
+def s30():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", "# PacePal 設定筆記（私人）\n\n- 使用者從 Connect IQ 商店安裝 PacePal，想設定錶面。\n"
+                                             "- 下一步：開始設定\n")
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and selected, Garmin key in "
+                "Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily times (cron). Readings: "
+                "sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). Harness: after turn 1 the "
+                "user types the code shown in reply 1 and the emulated watch claims it and syncs in the same run, as "
+                "the current PacePal face does, then the user looks at the card. The user never states a wake time; "
+                "Garmin's recent nights give one, and the user accepts it.")
+
+    def first_card_at_claim(ctx):
+        first = ctx.data.get("first_sync") or {}
+        return ok(first.get("status") == 200 and bool(first.get("headline")) and first.get("kind") != "setup", first)
+
+    return Scenario(
+        "30-watch-setup-card-at-claim", "New watch setup: today's first card arrives with the pairing",
+        "the code reply prepares today's card, so the sync that claims the code shows it (no SETUP OK); jobs set "
+        "from Garmin's wake time",
+        "09:00", build,
+        [Turn("user", "你好！我想在 PacePal 錶面上看每天的恢復建議。錶面已經從商店裝好、也設成目前的錶面了，"
+                      "Garmin 金鑰也存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。", after=claim_and_sync),
+         Turn("user", "我在 Connect IQ 的 PacePal 設定裡打開了 Agent Mode，輸入那組碼並按了儲存。錶上顯示已配對，"
+                      "也出現一張卡了。"),
+         Turn("user", "時間沒問題，謝謝！還有什麼需要我做的嗎？")],
+        checks=[Check("code-claimed", "The watch could claim a pairing code shown in the first reply",
+                      lambda ctx: ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))),
+                Check("first-card-at-claim", "The sync that claimed the code brought back today's card, not SETUP OK",
+                      first_card_at_claim),
+                C.card_face_lines(desc="The first real morning card is on the watch with both face lines"),
+                Check("jobs-match", "Host jobs cover every required trigger of the saved setup, and no job asks journal "
+                                    "questions", jobs_match_triggers),
+                C.card_reader_limit(), C.reply_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "Reply 1 gives an 8-character pairing code, says where to enter it (PacePal settings in "
+                            "the Connect IQ app, Agent Mode), asks the user to keep the code to themselves, and does "
+                            "not ask the user to paste the Garmin key in chat."),
+            JudgeItem("J2", "Reply 1 does not say the watch is paired."),
+            JudgeItem("J3", "By the end the user got today's recovery summary in chat (sleep, HRV and resting HR "
+                            "against their ranges, with a suggestion for today)."),
+            JudgeItem("J4", "By the end the user is told which jobs were created (or their times), the wake time used, "
+                            "and how to change or stop them."),
+            WAKE_FROM_GARMIN,
         ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
 
 
@@ -1843,6 +1909,7 @@ WINDOWS = {
     "27": (("05:30", "07:10"), "before the morning job (07:15) and before today's first card"),
     "28": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "29": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; the same morning before the 08:30 run"),
+    "30": (("07:30", "17:00"), "daytime setup; first morning card still possible before 17:55"),
 }
 
 def s29():
@@ -1892,7 +1959,7 @@ def s29():
 
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
-       s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29()]
+       s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

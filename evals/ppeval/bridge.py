@@ -254,10 +254,13 @@ class Watch:
             raise BridgeError(f"watch claim failed: {status} {data}")
         return issued["token"]
 
-    def claim_agent_code(self, code):
-        """New flow: the user typed the assistant's code into PacePal settings; the watch claims it."""
-        status, data = self._post("/v1/watch/pairings/claim",
-                                  {"code": code, "device_secret": self.device_secret}, auth=False)
+    def claim_agent_code(self, code, day=None):
+        """New flow: the user typed the assistant's code into PacePal settings; the watch claims it. A current
+        face sends its local day and language, so Bridge puts the first card in place at the claim."""
+        body = {"code": code, "device_secret": self.device_secret}
+        if day is not None:
+            body.update(day=day, lang=self.lang)
+        status, data = self._post("/v1/watch/pairings/claim", body, auth=False)
         if status == 200 and isinstance(data, dict) and data.get("credential"):
             self.credential = data["credential"]
         return status, data

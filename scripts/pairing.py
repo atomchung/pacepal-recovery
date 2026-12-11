@@ -128,11 +128,13 @@ def test_card_ref(text):
 
 
 def _card_placed_at_claim(status, now_ts):
-    """The card Bridge put in place at the claim and showing now: the SETUP OK card, else today's first card;
-    None when no card shows yet, and the assistant sends SETUP OK itself."""
-    showing = [dict(card, slot=slot) for slot, card in (status.get("cards") or {}).items()
-               if isinstance(card, dict) and type(card.get("ver")) is int and type(card.get("show_at")) is int
-               and card["show_at"] <= now_ts and (card.get("expires_at") or now_ts + 1) > now_ts]
+    """The card Bridge put in place at the claim: the SETUP OK card or today's first card, the one showing now
+    first. A card waiting in the day slot counts too, since a SETUP OK card would replace it. None when the
+    pairing holds neither, and the assistant sends SETUP OK itself."""
+    live = [dict(card, slot=slot) for slot, card in (status.get("cards") or {}).items()
+            if isinstance(card, dict) and type(card.get("ver")) is int and type(card.get("show_at")) is int
+            and (card.get("expires_at") or now_ts + 1) > now_ts]
+    showing = [c for c in live if c["show_at"] <= now_ts] or [c for c in live if c["slot"] == "day"]
     return min(showing, key=lambda c: (not is_setup_card(c), c["show_at"])) if showing else None
 
 
@@ -251,6 +253,15 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
                     "next": nxt(CODE_PENDING, WAIT_COMMAND)}
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
+        pending.unlink(missing_ok=True)
+    elif new and state.read_private_text(pending):
+        # Withdraw a code no watch took yet, so Bridge drops the cards it holds for it.
+        old = state.read_private_text(pending)
+        try:
+            if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
+                BridgeClient(conn["url"], old, opener=conn["opener"]).unpair()
+        except errors.BriefError:
+            pass  # expired or gone: Bridge drops its cards with the code
         pending.unlink(missing_ok=True)
     code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
     state.write_private_text(pending, token)
