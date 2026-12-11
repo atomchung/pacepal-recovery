@@ -799,7 +799,7 @@ class CheckAndLanguageTest(Case):
                 self.assertNotIn("test_card_ver", out)
                 self.assertEqual(bridge.checkin_calls, [])
 
-    def test_card_language_follows_the_watch(self):
+    def test_card_language_follows_the_watch_unless_given(self):
         garmin = FakeGarmin(acts=[workout(1002, "12:15", minutes=40)])
         zht = FakeBridge(lang="zht")
         out = self.ok("check", "--bridge", "--tz", TZ, "--now", f"{DAY}T09:00", bridge=zht)
@@ -823,8 +823,7 @@ class CheckAndLanguageTest(Case):
             with self.subTest(watch_lang=lang):
                 task = self.morning_task(bridge=FakeBridge(lang=lang))
                 self.assertEqual(state.load_task(task["task_id"])["snapshot"]["card_lang"], "en")
-        # --lang counts only until the watch reports its language (test_card_language.py).
-        task = self.morning_task("--lang", "zh-TW", bridge=FakeBridge(lang=None))
+        task = self.morning_task("--lang", "zh-TW", bridge=FakeBridge(lang="eng"))
         self.assertEqual(state.load_task(task["task_id"])["snapshot"]["card_lang"], "zht")
         code, out = self.call("morning", "--channel", "watch", "--lang", "klingon", *AT_9, bridge=FakeBridge())
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))

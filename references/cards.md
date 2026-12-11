@@ -12,8 +12,9 @@ Read this for a `morning_card`, `morning_refresh`, `activity_card` or `bedtime_c
 pipe it to the task's `submit.command`. `submit` checks the limits, names any field it refuses, and
 publishes. The card is on the watch only when the result shows `set_card` with a version.
 
-Write in the evidence's `card_lang`, the watch's language: Traditional Chinese (`zht`), Simplified
-Chinese (`zhs`) or English (`en`). Name activities in it, not with Garmin type keys such as `running`.
+Write in the evidence's `card_lang`: Traditional Chinese (`zht`), Simplified Chinese (`zhs`) or
+English (`en`), the watch's language unless the user chose another. Name activities in it, not with
+Garmin type keys such as `running`.
 Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SPEC.md).
 
 ## Morning card

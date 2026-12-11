@@ -12,6 +12,7 @@ import re
 import coach
 import errors
 import limits
+import services
 from errors import done, later
 from limits import MAX_CARD_TTL_SECONDS, MAX_DETAIL, MAX_HEADLINE, MAX_SUB
 
@@ -71,22 +72,19 @@ def reader_detail(text):
     return coach.fit_reader_text(text, MAX_DETAIL)
 
 def card_lang(explicit, status):
-    """Card language: the watch's language once the watch has reported one, since cards follow the
-    watch; a language other than Chinese or English gives English. Until then --lang, else
-    GARMIN_BRIEF_LANG, else English. An unsupported --lang or GARMIN_BRIEF_LANG is a config error."""
-    requested = None
-    for source, value in (("--lang", explicit), ("GARMIN_BRIEF_LANG", os.environ.get("GARMIN_BRIEF_LANG"))):
+    """Card language: the user's choice, else the watch's language (another language than Chinese or
+    English gives English). The choice is --lang, else the saved setup's (`setup --lang`), else
+    GARMIN_BRIEF_LANG. An unsupported --lang or GARMIN_BRIEF_LANG is a config error."""
+    saved = (services.saved_setup() or {}).get("lang")
+    for source, value in (("--lang", explicit), ("the saved setup", saved),
+                          ("GARMIN_BRIEF_LANG", os.environ.get("GARMIN_BRIEF_LANG"))):
         value = (value or "").strip()
         if value:
             try:
-                requested = coach.normalize_lang(value, strict=True)
+                return coach.normalize_lang(value, strict=True)
             except ValueError as err:
                 raise errors.BriefError(errors.CONFIG, f"{source}: {err}") from None
-            break
-    watch = (status or {}).get("watch_lang")
-    if watch:
-        return coach.normalize_lang(watch, strict=False)
-    return requested or "en"
+    return coach.normalize_lang((status or {}).get("watch_lang"), strict=False)
 
 
 def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):

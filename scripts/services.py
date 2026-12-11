@@ -37,6 +37,9 @@ CHAT_DEFAULT_SERVICES = ("morning", "journal")
 WEBHOOK_SERVICES = ("morning", "activity")
 # The job a wake-tier setup adds, by tier: its id, and the host job row's trigger.
 WAKE_JOB_IDS = {"webhook": "pacepal-webhook", "hook": "pacepal-wake-hook"}
+# Card languages a user can choose instead of the watch's; `setup --lang watch` drops the choice.
+CARD_LANGS = ("en", "zht", "zhs")
+FOLLOW_WATCH = "watch"
 
 
 def _parse_hhmm(text):
@@ -73,6 +76,10 @@ def preference(data):
     result = {key: data[key] for key in ("channel", "timezone", "services", "trigger_tier")}
     if isinstance(data.get("host"), str) and data["host"]:
         result["host"] = data["host"]
+    if data.get("lang") is not None:
+        if data["lang"] not in CARD_LANGS:
+            raise ValueError(f"invalid card language: {data['lang']!r}")
+        result["lang"] = data["lang"]
     if "schedule" in data and data["schedule"] is not None:
         sched = data["schedule"]
         if not isinstance(sched, dict):
@@ -156,7 +163,7 @@ def cron_morning_checkpoints(wake):
 
 
 def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
-                trigger_tier=None, enabled_services=None, host=None):
+                trigger_tier=None, enabled_services=None, host=None, lang=None):
     """The shell command of a host job: update the checkout, then `brief.py run`. It carries every
     choice, so a job never depends on files kept between runs; `run webhook` reads Bridge's event
     JSON on stdin, which `update` leaves unread."""
@@ -178,6 +185,8 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--plan", shlex.quote(str(plan))]
     if host:
         parts += ["--host", host]
+    if lang:
+        parts += ["--lang", lang]
     return " ".join(parts)
 
 
@@ -192,7 +201,7 @@ def job_mismatch(args):
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,
-                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None):
+                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None, lang=None):
     """Build the minimal declarative trigger list for a given host capability tier."""
     if trigger_tier not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {trigger_tier!r}")
@@ -202,7 +211,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
 
     def command(slot):
         return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services,
-                           host)
+                           host, lang)
     triggers = []
     if "morning" in enabled:
         if channel == "watch" and trigger_tier == "cron":
@@ -350,7 +359,7 @@ def plan_for(selected):
                               evening_at=sched.get("evening_at", DEFAULT_EVENING_AT),
                               timezone=selected.get("timezone"), buffer_min=sched.get("buffer_min"),
                               lead_min=sched.get("lead_min"), plan=selected.get("plan_path"),
-                              host=selected.get("host"))
+                              host=selected.get("host"), lang=selected.get("lang"))
 
 
 def job_check(expected, jobs):

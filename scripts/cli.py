@@ -30,7 +30,7 @@ from protocol import run_result
 
 
 TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
-LANG_HELP = "card language until the watch reports its own: en, zht, zhs (or GARMIN_BRIEF_LANG)"
+LANG_HELP = "card language: en, zht, zhs (default: the saved setup's, else GARMIN_BRIEF_LANG, else the watch's)"
 
 
 class Parser(argparse.ArgumentParser):
@@ -88,6 +88,9 @@ def parse_args(argv):
     setup.add_argument("--buffer", type=int, help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
+    setup.add_argument("--lang", choices=(*services.CARD_LANGS, services.FOLLOW_WATCH),
+                       help="cards in en, zht or zhs instead of the watch's language; watch follows the watch again "
+                            "(default: keep the saved choice)")
     setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
     setup.add_argument("--host", choices=AGENT_HOSTS,

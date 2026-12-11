@@ -2,6 +2,7 @@
 import contextlib
 import datetime as dt
 import os
+import shlex
 import time
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ import support
 from support import DAY, TZ, FakeBridge, FakeGarmin, assert_card_valid, workout
 
 import cards  # noqa: E402
+import cli  # noqa: E402
 import coach  # noqa: E402
 import errors  # noqa: E402
 import evidence  # noqa: E402
@@ -119,7 +121,8 @@ class ActivityNamesOnChineseCardsTest(Case):
 
 
 class CardLanguageTest(Case):
-    """Cards follow the watch's language; --lang and GARMIN_BRIEF_LANG count only before the watch reports one."""
+    """Cards follow the watch's language unless the user chose another (--lang, `setup --lang`,
+    GARMIN_BRIEF_LANG)."""
 
     def card_lang(self, *extra, watch):
         task = self.morning_task(*extra, bridge=FakeBridge(lang=watch))
@@ -127,29 +130,43 @@ class CardLanguageTest(Case):
         self.assertEqual(task["evidence"]["card_lang"], snapshot)  # the agent reads the language it writes in
         return snapshot
 
-    def test_the_watch_language_wins_over_a_requested_one(self):
-        self.assertEqual(self.card_lang("--lang", "zht", watch="eng"), "en")
-        self.assertEqual(self.card_lang("--lang", "en", watch="zhs"), "zhs")
-        with patch.dict(os.environ, {"GARMIN_BRIEF_LANG": "zht"}):
-            self.assertEqual(self.card_lang(watch="eng"), "en")
-            self.assertEqual(self.card_lang(watch="other"), "en")
+    def setup(self, *extra):
+        return self.ok("setup", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--wake", "07:00", *extra)
 
-    def test_a_requested_language_counts_until_the_watch_reports_one(self):
-        self.assertEqual(self.card_lang("--lang", "zht", watch=None), "zht")
+    def test_cards_follow_the_watch_without_a_choice(self):
+        for watch, lang in (("zht", "zht"), ("zhs", "zhs"), ("eng", "en"), ("other", "en"), (None, "en")):
+            with self.subTest(watch=watch):
+                self.assertEqual(self.card_lang(watch=watch), lang)
+
+    def test_the_users_choice_wins_over_the_watch(self):
+        self.assertEqual(self.card_lang("--lang", "zht", watch="eng"), "zht")
         with patch.dict(os.environ, {"GARMIN_BRIEF_LANG": "zhs"}):
-            self.assertEqual(self.card_lang(watch=None), "zhs")
-        self.assertEqual(self.card_lang(watch=None), "en")
+            self.assertEqual(self.card_lang(watch="eng"), "zhs")
 
-    def test_an_unsupported_requested_language_is_a_config_error_even_with_the_watchs(self):
+    def test_setup_keeps_the_choice_until_the_user_follows_the_watch_again(self):
+        res = self.setup("--lang", "zht")
+        self.assertEqual(res["config"]["lang"], "zht")
+        for job in res["required_triggers"]:
+            argv = shlex.split(job["command"].split("python3 scripts/brief.py ")[-1])
+            self.assertEqual(cli.parse_args(argv).lang, "zht", job["id"])  # every job writes Chinese cards
+        self.assertEqual(self.card_lang(watch="eng"), "zht")  # so does a command run in the conversation
+        self.assertEqual(self.setup()["config"]["lang"], "zht")  # setup again without --lang keeps it
+        res = self.setup("--lang", "watch")
+        self.assertNotIn("lang", res["config"])
+        self.assertFalse([job["id"] for job in res["required_triggers"] if "--lang" in job["command"]])
+        self.assertEqual(self.card_lang(watch="eng"), "en")
+
+    def test_an_unsupported_language_is_a_config_error(self):
         code, out = self.call("morning", "--channel", "watch", "--lang", "klingon", "--tz", TZ, "--now", AT_9,
                               bridge=FakeBridge(lang="zht"))
         self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
+        code, out = self.call("setup", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--lang", "klingon")
+        self.assertEqual(code, CONFIG)
 
-    def test_the_bedtime_and_workout_tasks_carry_the_card_language(self):
+    def test_the_workout_task_carries_the_card_language(self):
         garmin = FakeGarmin(acts=[workout(55, "12:15", minutes=40)])
-        bridge = FakeBridge(lang="zhs")
-        out = self.ok("activity", "--channel", "watch", "--activity-id", "55", "--lang", "zht", "--tz", TZ,
-                      "--now", f"{DAY}T13:30", garmin=garmin, bridge=bridge)
+        out = self.ok("activity", "--channel", "watch", "--activity-id", "55", "--tz", TZ,
+                      "--now", f"{DAY}T13:30", garmin=garmin, bridge=FakeBridge(lang="zhs"))
         self.assertEqual(self.task(out, "activity_card")["evidence"]["card_lang"], "zhs")
 
 
