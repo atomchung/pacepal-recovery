@@ -392,6 +392,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = bedtime_card(ctx, task, decision, data)
     else:
         primary = chat(ctx, task, decision)
+    primary.mirror = orch.chat_mirror(ctx, task, primary)
     record = dict(task, status="submitted", result=primary.actions)
     if "message" in data:
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())

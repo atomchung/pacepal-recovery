@@ -45,6 +45,10 @@
       "type": "string",
       "description": "submit of a conversation's last chat task: the messages submitted in it, for the final reply."
     },
+    "chat_mirror": {
+      "type": "string",
+      "description": "A job run put a watch card on Wrist Bridge: its copy for the user's chat, sent as it is."
+    },
     "actions_taken": {
       "type": "array",
       "items": {

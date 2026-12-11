@@ -50,6 +50,7 @@ class Options:
     token_file: str = None
     host: str = None  # the assistant kind from --host; submit names it to Bridge as the run did
     pairing: bool = False  # cards for the pairing in progress, held by Bridge until the watch claims it
+    mirror_chat: bool = True  # a host job also sends each watch card it publishes to chat (chat_mirror)
 
     def to_dict(self):
         return {k: list(v) if isinstance(v, tuple) else v for k, v in dataclasses.asdict(self).items()}
@@ -610,6 +611,9 @@ def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
                                           f"was asked on {today} to set the jobs up again"))
     else:
         evidence = {"kind": OUTDATED, "date": today, "job": slot, **mismatch, "job_choices": choices}
+        changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
+        if changes:
+            evidence["changes"] = changes
         task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
         step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
     return run_result(f"run {slot}", [step])
@@ -693,3 +697,68 @@ def run_job(ctx, slot, event=None, host_jobs=None):
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     return run_result(f"run {slot}", steps, reason=reason)
+
+
+# ---------- chat mirror ----------
+
+_MIRROR_TITLES = {"morning": {"en": "Today", "zht": "今日建議", "zhs": "今日建议"},
+                  "day": {"en": "Workout review", "zht": "練後回顧", "zhs": "练后回顾"},
+                  "bedtime": {"en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
+_MIRROR_PLAN = {"morning": {"en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
+                "day": {"en": "Today's schedule", "zht": "今日安排", "zhs": "今日安排"}}
+# The Recovery data page's labels as the watch shows them, then the word before the card version.
+_MIRROR_DATA = {"en": ("Recovery", "Resting HR", "Sleep", "Card"), "zht": ("恢復", "靜息心率", "睡眠", "卡片"),
+                "zhs": ("恢复", "静息心率", "睡眠", "卡片")}
+
+
+def mirror_text(slot, card, ver, lang):
+    """The chat copy of a watch card: its title and face lines, the long-press text, the morning
+    card's Recovery data and the card version Wrist Bridge gave it."""
+    lang = lang if lang in _MIRROR_DATA else "en"
+    colon = ": " if lang == "en" else "："
+    lines = [f"{_MIRROR_TITLES[slot][lang]}{' | ' if lang == 'en' else '｜'}{card['headline']}", card["sub"],
+             card["detail"]]
+    if card.get("plan") and slot in _MIRROR_PLAN:
+        lines.append(f"{_MIRROR_PLAN[slot][lang]}{colon}{card['plan']}")
+    score_label, rhr_label, sleep_label, card_label = _MIRROR_DATA[lang]
+    data = (card.get("recovery_data") or {}) if slot == "morning" else {}
+    numbers = []
+    if data.get("score") is not None:
+        numbers.append(f"{score_label} {data['score']}/100")
+    if data.get("hrv_ms") is not None:
+        numbers.append(f"HRV {data['hrv_ms']} ms")
+    if data.get("rhr_bpm") is not None:
+        numbers.append(f"{rhr_label} {data['rhr_bpm']} bpm")
+    if data.get("sleep_min") is not None:
+        hours, minutes = divmod(data["sleep_min"], 60)
+        numbers.append(f"{sleep_label} {hours}h {minutes:02d}m")
+    if numbers:
+        lines.append(" · ".join(numbers))
+    lines.append(f"{card_label} v{ver}")
+    return "\n".join(line for line in lines if line)
+
+
+def chat_mirror(ctx, task, step):
+    """The chat copy of the card a host job's answer put on the watch, or None.
+
+    The morning card and a workout review are copied once Wrist Bridge publishes them. Tonight's
+    bedtime card is copied when the evening run's rewrite is answered, rewritten or kept, so a night
+    gets one copy of its final card. Conversations reply in chat themselves, and a user who turned the
+    copy off (`setup --no-mirror-chat`) gets none."""
+    options = ctx.options
+    if options.channel != "watch" or not options.trigger or not options.mirror_chat:
+        return None
+    kind, snap = task["kind"], task["snapshot"]
+    lang = snap.get("card_lang")
+    for act in step.actions:
+        if kind == "morning_card" and act["step"] == "morning" and act["result"] == "published":
+            return mirror_text("morning", act["card"], act["ver"], lang)
+        if kind == "activity_card" and act["step"] == "activity" and act["result"] == "published":
+            return mirror_text("day", act["card"], act["ver"], lang)
+        if kind == BEDTIME_COACH and act["step"] == "bedtime":
+            if act["result"] == "rewritten":
+                return mirror_text("bedtime", act["card"], act["ver"], lang)
+            current = snap.get("current") or {}
+            if act["result"] == "unchanged" and current.get("expires_at", 0) > ctx.now_ts:
+                return mirror_text("bedtime", current, current.get("ver"), lang)
+    return None

@@ -96,8 +96,8 @@ morning.
 
 ## Change or stop
 
-- **Change services or the wake time:** run `setup` again with the full `--services` list. Then
-  make the host jobs match the new `required_triggers`.
+- **Change services, the wake time or cards in chat (`--no-mirror-chat`):** run `setup`
+  again with the full `--services` list. Then make the host jobs match the new `required_triggers`.
 - **Stop one service:** run `teardown --service NAME`.
   1. Delete the host jobs for each slot in `host_slots_to_remove`.
   2. Give the remaining jobs the commands from the returned `required_triggers`.

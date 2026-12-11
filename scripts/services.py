@@ -17,8 +17,14 @@ import state
 SCHEMA_VERSION = 1
 # The shape of the host job commands that `setup` prints (run_command). A `run` whose command
 # carries another version, or lacks one of JOB_FLAGS, only asks the user to set the jobs up again.
-JOBS_VERSION = 1
+JOBS_VERSION = 2
 JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
+# What a user of each channel notices since an older job version, for the update notice
+# (orchestrator.setup_outdated).
+JOBS_CHANGES = {
+    2: {"watch": "Each card a watch job puts on the watch now also goes to the user's chat; "
+                 "`setup --no-mirror-chat` keeps the cards off chat."},
+}
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
 TRIGGER_TIERS = ("webhook", "hook", "timer", "cron", "none")
@@ -73,6 +79,8 @@ def preference(data):
     result = {key: data[key] for key in ("channel", "timezone", "services", "trigger_tier")}
     if isinstance(data.get("host"), str) and data["host"]:
         result["host"] = data["host"]
+    if isinstance(data.get("mirror_chat"), bool):
+        result["mirror_chat"] = data["mirror_chat"]
     if "schedule" in data and data["schedule"] is not None:
         sched = data["schedule"]
         if not isinstance(sched, dict):
@@ -156,7 +164,7 @@ def cron_morning_checkpoints(wake):
 
 
 def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_min=None, plan=None,
-                trigger_tier=None, enabled_services=None, host=None):
+                trigger_tier=None, enabled_services=None, host=None, mirror_chat=True):
     """The shell command of a host job: update the checkout, then `brief.py run`. It carries every
     choice, so a job never depends on files kept between runs; `run webhook` reads Bridge's event
     JSON on stdin, which `update` leaves unread."""
@@ -178,7 +186,16 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
         parts += ["--plan", shlex.quote(str(plan))]
     if host:
         parts += ["--host", host]
+    if channel == "watch" and not mirror_chat:
+        parts += ["--no-mirror-chat"]
     return " ".join(parts)
+
+
+def job_changes(jobs_version, channel):
+    """What changed for a user of channel since a job of jobs_version (None: before versions), oldest
+    first. A job without --channel ran the watch path."""
+    return [JOBS_CHANGES[v][channel or "watch"] for v in sorted(JOBS_CHANGES)
+            if (jobs_version or 0) < v <= JOBS_VERSION and (channel or "watch") in JOBS_CHANGES[v]]
 
 
 def job_mismatch(args):
@@ -192,8 +209,11 @@ def job_mismatch(args):
 
 
 def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAKE, evening_at=DEFAULT_EVENING_AT,
-                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None):
-    """Build the minimal declarative trigger list for a given host capability tier."""
+                       timezone=None, buffer_min=None, lead_min=None, plan=None, host=None, mirror_chat=True):
+    """Build the minimal declarative trigger list for a given host capability tier.
+
+    mirror_chat: on the watch path each job's entry says whether the cards it publishes also go to
+    chat (its result's chat_mirror)."""
     if trigger_tier not in TRIGGER_TIERS:
         raise ValueError(f"invalid trigger_tier: {trigger_tier!r}")
     if trigger_tier == "none":
@@ -202,7 +222,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
 
     def command(slot):
         return run_command(slot, channel, timezone, wake, buffer_min, lead_min, plan, trigger_tier, enabled_services,
-                           host)
+                           host, mirror_chat)
     triggers = []
     if "morning" in enabled:
         if channel == "watch" and trigger_tier == "cron":
@@ -276,6 +296,11 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "purpose": purpose + "; the hook asks Wrist Bridge every 5 minutes and wakes the assistant "
                            "only when there is a new wake",
             })
+    if channel == "watch":
+        for entry in triggers:
+            entry["chat_mirror"] = mirror_chat
+            if mirror_chat:
+                entry["purpose"] += "; a copy of each card it puts on the watch goes to chat"
     return triggers
 
 
@@ -350,7 +375,7 @@ def plan_for(selected):
                               evening_at=sched.get("evening_at", DEFAULT_EVENING_AT),
                               timezone=selected.get("timezone"), buffer_min=sched.get("buffer_min"),
                               lead_min=sched.get("lead_min"), plan=selected.get("plan_path"),
-                              host=selected.get("host"))
+                              host=selected.get("host"), mirror_chat=selected.get("mirror_chat", True))
 
 
 def job_check(expected, jobs):
@@ -420,7 +445,7 @@ def run(args):
     if selected is not None:
         expected = plan_for(selected)
         result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",
-                                                            "events", "purpose")
+                                                            "events", "chat_mirror", "purpose")
                                     if key in t} for t in expected]
         if jobs is not None:
             result["job_check"] = job_check(expected, jobs)
