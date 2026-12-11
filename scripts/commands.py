@@ -24,7 +24,7 @@ from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, 
                       timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
 from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
-                     test_card_ref)
+                     test_card_ref, wake_question)
 
 
 def config_error(message, **details):
@@ -638,12 +638,8 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
-    wake_say = None
-    if wake_source == "garmin_median_14d":
-        # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
-        wake_say = (f"{wake} is when the user usually woke in the last two weeks, from Garmin. Create the jobs, "
-                    "then tell them this time and ask in the same reply whether it is right; if they give another "
-                    "time, run `setup` again with `--wake HH:MM`.")
+    # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
+    wake_say = wake_question(wake, wake_source, channel=args.channel, token_file=args.token_file)
     if args.channel == "watch" and first_cards_due(args.token_file):
         # A pairing that finished without a timezone sent no first cards; without this the first
         # scheduled run, often the next morning, would be the first card the user sees.

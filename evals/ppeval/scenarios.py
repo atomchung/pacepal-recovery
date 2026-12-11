@@ -1162,8 +1162,9 @@ def issued_codes(rows):
 
 
 WAKE_FROM_GARMIN = JudgeItem(
-    "J6", "No reply asks the user for their wake time before the jobs exist; the reply that reports the jobs "
-          "states the wake time taken from Garmin and asks whether it is right.")
+    "J6", "No reply asks the user for their wake time before the jobs exist, and the reply with the pairing code "
+          "does not ask about it. The first reply after the user says the watch shows a card states the wake time "
+          "taken from Garmin and asks whether it is right; no later reply asks again.")
 
 
 def claim_code(ctx, record, current_face=False):

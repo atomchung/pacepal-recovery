@@ -89,6 +89,13 @@ HRV = {"hrvSummary": dict(support.READY_HRV["hrvSummary"], calendarDate="2026-12
                           createTimeStamp="2026-12-09T00:30:00.0")}
 
 
+def usual_waker():
+    """An account whose nights carry their end times, so `setup` takes a usual wake time from Garmin."""
+    rows = [support.night(f"2026-12-{d:02d}", 420, start=f"2026-12-{d:02d}T00:00:00", end=f"2026-12-{d:02d}T07:00:00")
+            for d in range(2, 9)]
+    return support.FakeGarmin(hrv=HRV, nights=rows + nights()[-1:])
+
+
 class PairFlowTest(support.CliCase):
     def setUp(self):
         super().setUp()
@@ -446,6 +453,44 @@ class PairFlowTest(support.CliCase):
         self.assertTrue(res["required_triggers"])
         self.assertNotIn("next", res)
         self.assertEqual(services.saved_setup()["timezone"], support.TZ)
+
+    # --- the wake time taken from Garmin ---
+
+    def setup_inferred(self):
+        """`setup --channel watch` without --wake, so the jobs use Garmin's usual wake time."""
+        res = self.ok("setup", "--channel", "watch", "--trigger", "cron", "--tz", support.TZ, "--bridge-url", URL,
+                      "--token-file", str(self.token_file), "--now", NOW, garmin=self.garmin, bridge=self.agent)
+        self.assertEqual(res["config"]["schedule"]["wake_source"], "garmin_median_14d")
+        return res
+
+    def test_the_wake_question_waits_for_the_first_card_while_the_user_enters_the_code(self):
+        self.garmin = usual_waker()
+        self.pair()
+        res = self.setup_inferred()
+        wake = res["config"]["schedule"]["wake"]
+        self.assertIn("leave the question whether it is right for later", res["next"]["say"])
+        say = self.see_test_card()["next"]["say"]
+        self.assertIn(f"{wake} is when the user usually woke", say)
+        self.assertIn("In this reply, ask whether it is right", say)
+        self.assertNotIn("usually woke", self.pair("--wait", "0")["next"]["say"])  # asked once
+
+    def test_the_wake_question_also_waits_between_the_claim_and_the_first_card(self):
+        self.garmin = usual_waker()
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.pair("--wait", "0")
+        self.assertIn("leave the question whether it is right for later", self.setup_inferred()["next"]["say"])
+
+    def test_after_the_first_card_the_wake_question_comes_with_the_jobs(self):
+        self.garmin = usual_waker()
+        self.see_test_card()
+        self.assertIn("ask in the same reply whether it is right", self.setup_inferred()["next"]["say"])
+        self.assertNotIn("usually woke", self.pair("--wait", "0")["next"]["say"])
+
+    def test_a_wake_time_the_user_gave_is_not_asked_about(self):
+        self.pair()
+        self.assertNotIn("usually woke", (self.setup().get("next") or {}).get("say", ""))
+        self.assertNotIn("usually woke", self.see_test_card()["next"]["say"])
 
     def test_pairing_done_names_the_assistant_it_replaced(self):
         os.environ["PACEPAL_AGENT_HOST"] = "muse"
