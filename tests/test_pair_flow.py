@@ -145,10 +145,14 @@ class PairFlowTest(support.CliCase):
         return self.call("pair", "--bridge-url", URL, "--token-file", str(self.token_file), "--now", NOW, *extra,
                          bridge=self.agent, opener=self.endpoints)
 
-    def assert_next(self, out, command, run):
+    def assert_next(self, out, command, run, options=None):
+        """The next step; one that waits for the user also carries the ids of its reply options."""
         step = out["next"]
-        self.assertEqual(set(step), {"say", "command", "run", "guide"})
+        keys = {"say", "command", "run", "guide"} | ({"reply_options"} if options else set())
+        self.assertEqual(set(step), keys)
         self.assertEqual((step["command"], step["run"], step["guide"]), (command, run, protocol.SETUP_GUIDE))
+        if options:
+            self.assertEqual([o["id"] for o in step["reply_options"]], options)
         return step["say"]
 
     def test_issue_tells_bridge_where_setup_started(self):
@@ -161,7 +165,9 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(code, 0)
         self.assertEqual((out["stage"], out["code"], out["expires_in_min"], out["paired"]),
                          ("code_issued", "WXYZ6789", 15, False))
-        say = self.assert_next(out, pairing.WAIT_COMMAND, "now")
+        # The user reads the code only once the reply is sent, so the watch is followed after they entered it.
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"])
+        self.assertEqual(out["next"]["reply_options"][0]["command"], pairing.WAIT_COMMAND)
         self.assertIn("WXYZ6789", say)
         self.assertIn("Connect IQ", say)
         self.assertIn("one assistant at a time", say)
@@ -207,7 +213,8 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual((out["stage"], out["paired"]), ("watch_synced", True))
         self.assertEqual(len(self.agent.put_calls), 1, "the setup card is sent once")
-        self.assertIn("連線成功", self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms"))
+        self.assertIn("連線成功", self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
+                                                    ["seen", "not_yet"]))
         self.assertNotIn("first_cards", out)
 
         self.agent.views = 1
@@ -219,7 +226,9 @@ class PairFlowTest(support.CliCase):
         self.pair()
         self.endpoints.stage = "watch_claimed"
         out = self.pair("--wait", "0")
-        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms")
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["seen", "not_yet"])
+        # Either tap leads to the assistant's own check, never to taking the user's word for it.
+        self.assertEqual({o["command"] for o in out["next"]["reply_options"]}, {pairing.WAIT_COMMAND})
         self.assertIn("hold the center", say)
         self.assertIn("連線成功", say)
 
@@ -285,6 +294,7 @@ class PairFlowTest(support.CliCase):
         self.assertIn("was not sent", out["next"]["say"])
         self.assertNotIn("hold the center", out["next"]["say"])
         self.assertEqual((out["next"]["command"], out["next"]["run"]), (pairing.WAIT_COMMAND, "now"))
+        self.assertNotIn("reply_options", out["next"])
 
     def test_seen_test_card_prepares_todays_first_cards(self):
         # 09:00: workouts that ended 30 minutes and 3.5 hours ago both go to the coach, oldest first.

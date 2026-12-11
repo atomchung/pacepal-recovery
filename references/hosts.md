@@ -12,14 +12,20 @@ pass its kind to `pair --host KIND` and `setup`.
 | Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
 | User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
 
-On Grok and Dot each run can start on a fresh machine, so store the Bridge token in Secrets with
-`pair --host KIND --print-token`. On Dot, confirm that a later task can read the Secrets before you
+On Grok and Dot each run can start on a fresh machine, so issue the code with
+`pair --host KIND --print-token` and store its token in Secrets in that turn. On Dot, confirm that a later task can read the Secrets before you
 rely on them.
 
 ## Meta Muse
 
-These facts were observed on Muse on 2026-12-10 and 2026-12-11. Meta's documentation does not
-describe them. When Muse's own card says otherwise, follow the card.
+These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
+them. When Muse's own card says otherwise, follow the card.
+
+**Tappable replies.** When a result carries `reply_options`, call the `muse.create_options` tool
+with their translated labels and put the embed token it returns in the reply. Make that request the
+only one in the reply, and wait for the answer before you go on: a tap arrives as the user's next
+message with the label's text, and a typed answer counts the same. The buttons allow one choice, so
+each set answers one request.
 
 **Garmin key.** Muse keeps keys in connectors instead of Secrets. Create a custom connector for
 `personal.connectapi.garmin.com` with placement `custom_header:Authorization`. Muse sends the stored

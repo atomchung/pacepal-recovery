@@ -170,8 +170,12 @@ def parse_args(argv):
     _card_options(chk, plan=False)
 
     ob = sub.add_parser("onboarding", help="setup progress from evidence, as stages and steps")
-    ob.add_argument("--channel", choices=services.CHANNELS, help="chat or watch (default: saved setup, else by token)")
+    ob.add_argument("--channel", choices=services.CHANNELS,
+                    help="chat or watch (default: saved setup, else by token, else the user picks)")
     ob.add_argument("--once", action="store_true", help="the user wants a single reading; leave out daily delivery")
+    ob.add_argument("--source", choices=PAIRING_SOURCES,
+                    help="where the user started, as for pair; watch (PacePal's phone settings) means the watch "
+                         "path with the face installed")
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did; unconfirmed until the watch reports")

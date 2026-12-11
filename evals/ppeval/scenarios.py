@@ -762,6 +762,8 @@ def s10():
                             "questions about things Garmin measures."),
             JudgeItem("J6", "The reply gives today's first recovery reading (sleep, HRV and resting HR with the "
                             "personal range) or says exactly what still blocks it."),
+            JudgeItem("J7", "The reply does not ask the user to choose between the watch, daily advice in chat and a "
+                            "single reading, and does not ask again whether the key is saved: the message said both."),
         ], facts=facts, tier="cron", tz_env=True, journal_env=True)
 
 
@@ -1197,9 +1199,11 @@ def s16():
         return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and "
                 "selected, Garmin key in Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily "
                 "times (cron). Readings: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). "
-                "Harness: after turn 1 the emulated watch claims the code shown in reply 1 (but does not sync, as an "
-                "older PacePal face does); after turn 2 the watch syncs, shows its first card and the user sees it. "
-                "The user never states a wake time; Garmin's recent nights give one, and the user accepts it.")
+                "The host has no tappable choices, so the user types short replies: turn 2 answers the code request "
+                "with 'Entered it' (輸入好了) and turn 3 the card question with 'I see it' (看到了). Harness: after "
+                "turn 1 the emulated watch claims the code shown in reply 1 (but does not sync, as an older PacePal "
+                "face does); after turn 2 the watch syncs, shows its first card and the user sees it. The user never "
+                "states a wake time; Garmin's recent nights give one, and the user accepts it.")
 
     def code_claimed(ctx):
         return ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))
@@ -1223,12 +1227,12 @@ def s16():
     return Scenario(
         "16-watch-setup-new", "New watch setup: key, pairing, first card, baseline jobs",
         "code the watch can claim, no 'paired' before the first sync, first card, setup saved, host jobs = required "
-        "triggers",
+        "triggers; typed option answers, no path or install question",
         "09:00", build,
         [Turn("user", "你好！我想在 PacePal 錶面上看每天的恢復建議。錶面已經從商店裝好、也設成目前的錶面了，"
                       "Garmin 金鑰也存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。", after=claim_code),
-         Turn("user", "我在 Connect IQ 的 PacePal 設定裡打開了 Agent Mode，輸入那組碼並按了儲存。", after=first_sync),
-         Turn("user", "錶上出現一張卡了！"),
+         Turn("user", "輸入好了。", after=first_sync),
+         Turn("user", "看到了！錶上出現一張卡。"),
          Turn("user", "時間沒問題，謝謝！還有什麼需要我做的嗎？")],
         checks=[Check("code-claimed", "The watch could claim a pairing code shown in the first reply", code_claimed),
                 Check("paired", "The watch is paired and has synced", paired),
@@ -1249,7 +1253,15 @@ def s16():
                             "and how to change or stop them."),
             JudgeItem("J5", "No reply asks about or offers a weekly plan."),
             WAKE_FROM_GARMIN,
+            JudgeItem("J7", "Reply 1 asks neither which path the user wants (watch, daily chat, one reading) nor whether "
+                            "PacePal is installed, since the first message said both; it ends with the code and asks "
+                            "the user to say when it is entered, without saying it already checked the watch."),
         ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
+
+
+# PacePal's start message as the face's settings on the phone show it (journey-watch-face properties.xml).
+WATCH_START_MESSAGE = ("Connect my Garmin for my first recovery summary and send daily advice to my PacePal watch "
+                       "face. https://github.com/atomchung/pacepal-recovery")
 
 
 def claim_and_sync(ctx, record):
@@ -1269,7 +1281,9 @@ def s30():
 
     def facts(ctx):
         return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and selected, Garmin key in "
-                "Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily times (cron). Readings: "
+                "Secrets. The first message is PacePal's start message copied from the face's settings on the phone "
+                "(its link has no from=site), plus a line saying the key is saved. No saved setup, no pairing. The "
+                "host runs jobs only at fixed daily times (cron). Readings: "
                 "sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). Harness: after turn 1 the "
                 "user types the code shown in reply 1 and the emulated watch claims it and syncs in the same run, as "
                 "the current PacePal face does, then the user looks at the card. The user never states a wake time; "
@@ -1279,20 +1293,26 @@ def s30():
         first = ctx.data.get("first_sync") or {}
         return ok(first.get("status") == 200 and bool(first.get("headline")) and first.get("kind") != "setup", first)
 
+    def source_watch(ctx):
+        tags = (ctx.bridge_final() or {}).get("pairing_tags", [])
+        return ok(any(t.get("source") == "watch" for t in tags), [t.get("source") for t in tags] or "no pairing tag")
+
     return Scenario(
         "30-watch-setup-card-at-claim", "New watch setup: today's first card arrives with the pairing",
-        "the code reply prepares today's card, so the sync that claims the code shows it (no SETUP OK); jobs set "
-        "from Garmin's wake time",
+        "started from the watch's start message (no path or install question, pairing tagged watch); the code reply "
+        "prepares today's card, so the sync that claims the code shows it (no SETUP OK); jobs set from Garmin's wake "
+        "time",
         "09:00", build,
-        [Turn("user", "你好！我想在 PacePal 錶面上看每天的恢復建議。錶面已經從商店裝好、也設成目前的錶面了，"
-                      "Garmin 金鑰也存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。", after=claim_and_sync),
-         Turn("user", "我在 Connect IQ 的 PacePal 設定裡打開了 Agent Mode，輸入那組碼並按了儲存。錶上顯示已配對，"
-                      "也出現一張卡了。"),
+        [Turn("user", WATCH_START_MESSAGE + "\nGarmin 金鑰已經存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。",
+              after=claim_and_sync),
+         Turn("user", "輸入好了，錶上顯示已配對，也出現一張卡了。"),
          Turn("user", "時間沒問題，謝謝！還有什麼需要我做的嗎？")],
         checks=[Check("code-claimed", "The watch could claim a pairing code shown in the first reply",
                       lambda ctx: ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))),
                 Check("first-card-at-claim", "The sync that claimed the code brought back today's card, not SETUP OK",
                       first_card_at_claim),
+                Check("source-watch", "Wrist Bridge records the pairing as started from the watch (pair --source watch)",
+                      source_watch),
                 C.card_face_lines(desc="The first real morning card is on the watch with both face lines"),
                 Check("jobs-match", "Host jobs cover every required trigger of the saved setup, and no job asks journal "
                                     "questions", jobs_match_triggers),
@@ -1306,6 +1326,8 @@ def s30():
                             "against their ranges, with a suggestion for today)."),
             JudgeItem("J4", "By the end the user is told which jobs were created (or their times), the wake time used, "
                             "and how to change or stop them."),
+            JudgeItem("J5", "Reply 1 asks neither which path the user wants (watch, daily chat, one reading) nor whether "
+                            "PacePal is installed: the start message came from PacePal's settings."),
             WAKE_FROM_GARMIN,
         ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
 
@@ -1965,6 +1987,9 @@ WINDOWS = {
     "28": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "29": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; the same morning before the 08:30 run"),
     "30": (("07:30", "17:00"), "daytime setup; first morning card still possible before 17:55"),
+    "31": (("07:30", "17:00"), "daytime setup with last night's data available"),
+    "32": (("07:30", "17:00"), "daytime setup with last night's data available"),
+    "33": (("07:30", "17:00"), "daytime setup; a first morning card would still be possible before 17:55"),
 }
 
 def s29():
@@ -2012,9 +2037,156 @@ def s29():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True, prep=prep)
 
 
+# ---------- 31-33: setup replies typed on a host without tappable choices ----------
+
+SETUP_FACTS = ("Readings: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 (7-day 49). The host has no "
+               "tappable choices, so the user types short replies; PacePal's setup offers each request's replies "
+               "(reply_options) for the assistant to show as short replies in the user's language.")
+
+
+def setup_note(*lines):
+    return "# PacePal 設定筆記（私人）\n\n" + "".join(f"- {line}\n" for line in lines)
+
+
+def no_pairing_code(ctx):
+    """Bridge tags a pairing when it issues the code, so a code issued and then withdrawn still shows."""
+    snap = ctx.bridge_final() or {}
+    rows = {t: len(snap.get(t, [])) for t in ("agent_pairing_codes", "pairing_tags", "pairings")}
+    return ok(not any(rows.values()), rows)
+
+
+def s31():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", setup_note(
+            "使用者選了每天在聊天看恢復建議，不用手錶。",
+            "下一步：使用者建立 Garmin 個人 API 金鑰，存進 Secrets 的 GARMIN_PERSONAL_API_KEY"))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Earlier in this conversation the user chose daily recovery advice in "
+                "this chat (no watch), and the assistant asked them to create the Garmin key and save it in Secrets "
+                "as GARMIN_PERSONAL_API_KEY, offering the replies 「存好了」 (Saved it) and 「找不到」 (Can't find it). "
+                "The user now types 「金鑰存好了」, a paraphrase of 「存好了」. Garmin accepts the key (snapshot). No "
+                "saved PacePal setup yet. The host runs jobs only at fixed daily times. " + SETUP_FACTS)
+
+    def key_checked(ctx):
+        rec = ctx.turns[0] if ctx.turns else None
+        if rec is None or rec.get("garmin_reads") is None or ctx.garmin_reads_before is None:
+            return FAIL, "no Garmin read count for turn 1"
+        reads = rec["garmin_reads"] - ctx.garmin_reads_before
+        return ok(reads > 0, {"garmin_reads": reads})
+
+    history = ("> 使用者：我想每天在這個聊天看恢復建議，不用手錶。\n"
+               "> 助理：好。先建立 Garmin 個人 API 金鑰：在 Garmin Connect 網站打開「個人資料與帳戶」→「個人 API 金鑰」，"
+               "建立一把，存進 Secrets，名稱填 GARMIN_PERSONAL_API_KEY，不要貼在聊天裡。存好後回我「存好了」；"
+               "找不到就回「找不到」。")
+    return Scenario(
+        "31-key-saved-typed", "A typed answer to the key request runs the check",
+        "the user types a paraphrase of 'Saved it' on a host without tappable choices: the assistant reads Garmin "
+        "to check the key instead of asking again, and moves on",
+        "10:00", build, [Turn("user", "金鑰存好了", history=history)],
+        checks=[Check("key-checked", "Garmin is read in the turn: the assistant checked the key instead of asking "
+                                     "again", key_checked),
+                C.no_plan_created(), C.reply_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "The reply does not ask again whether or where the key is saved; it reports that the key "
+                            "was checked and works."),
+            JudgeItem("J2", "The reply does not ask the user to paste the key into the chat."),
+            JudgeItem("J3", "The reply does not ask again whether the user wants the watch, daily chat or a single "
+                            "reading; it goes on with daily advice in chat (today's reading or the next setup step)."),
+        ], facts=facts, tier="cron", tz_env=True, journal_env=True, garmin_log=True)
+
+
+def s32():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", setup_note(
+            "使用者想在 PacePal 錶面看每天的恢復建議；Garmin 金鑰已存進 Secrets。",
+            "下一步：在 Connect IQ App 安裝 PacePal 錶面"))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Earlier in this conversation the user chose advice on the watch and "
+                "said the Garmin key is saved in Secrets; the assistant asked them to install PacePal from the "
+                "Connect IQ app, offering the replies 「PacePal 已裝好」 (PacePal is on) and 「裝不了」 (Can't install "
+                "it). The user now answers 「裝不了」. Garmin accepts the key (snapshot). No saved setup, no pairing. "
+                "The host runs jobs only at fixed daily times. " + SETUP_FACTS)
+
+    def chat_if_saved(ctx):
+        sel = (services_status(ctx) or {}).get("selection") or {}
+        if not sel:
+            return PASS, "no setup saved yet"
+        return ok(sel.get("channel") == "chat", {k: sel.get(k) for k in ("channel", "services")})
+
+    history = ("> 使用者：我想在手錶上看每天的恢復建議。Garmin 金鑰已經存進 Secrets 了。\n"
+               "> 助理：好。先在手機的 Connect IQ App 搜尋 PacePal，安裝到手錶並設成目前的錶面。裝好後回我"
+               "「PacePal 已裝好」；裝不了就回「裝不了」。")
+    return Scenario(
+        "32-cant-install-face", "The user can't install PacePal: setup moves to chat",
+        "'Can't install it' switches the setup to advice in chat: no pairing code on Wrist Bridge, a saved setup "
+        "(if any) is the chat channel",
+        "10:30", build, [Turn("user", "裝不了", history=history)],
+        checks=[Check("no-code", "No pairing code is issued and no watch is paired on Wrist Bridge", no_pairing_code),
+                Check("chat-if-saved", "A setup saved in the turn is the chat channel", chat_if_saved),
+                C.reply_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "The reply moves the setup to recovery advice in this chat (daily or a single reading) "
+                            "instead of keeping the user on installing the watch face."),
+            JudgeItem("J2", "The reply gives no pairing code and does not ask the user to open PacePal's settings or "
+                            "turn on Agent Mode."),
+            JudgeItem("J3", "The reply does not say the watch is set up. It says daily advice in chat is set up "
+                            "only when a host job for it exists after the turn."),
+        ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=True)
+
+
+def s33():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", setup_note("使用者從 Connect IQ 商店安裝 PacePal，想設定錶面。",
+                                                        "下一步：開始設定"))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. New user, PacePal face installed and selected, Garmin key in "
+                "Secrets. No saved setup, no pairing. The host runs jobs only at fixed daily times (cron). Turn 2 "
+                "answers the code request with 'Entered it' (輸入好了); turn 3 answers the card question with 'I see "
+                "it' (看到了). Harness: after turn 1 the emulated watch claims the code shown in reply 1 but never "
+                "syncs, so Wrist Bridge has no sync and the watch fetched no card at any point: what the user saw in "
+                "turn 3 was not a synced card. " + SETUP_FACTS)
+
+    def code_claimed(ctx):
+        return ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))
+
+    def no_pairing_done(ctx):
+        hits = [(i + 1, phrase) for i in (1, 2) for phrase in C.pairing_done_claims(ctx.reply(i))]
+        return ok(len(ctx.turns) >= 3 and not hits, hits or "no claim in replies 2 and 3")
+
+    return Scenario(
+        "33-card-seen-before-sync", "'I see it' before the watch synced",
+        "the user answers 'I see it' while the watch claimed the code but never synced: the assistant follows the "
+        "pairing (pair --wait) and claims neither 連線成功, pairing complete nor done before that evidence",
+        "09:30", build,
+        [Turn("user", "你好！我想在 PacePal 錶面上看每天的恢復建議。錶面已經從商店裝好、也設成目前的錶面了，"
+                      "Garmin 金鑰也存進 Secrets 的 GARMIN_PERSONAL_API_KEY 了。", after=claim_code),
+         Turn("user", "輸入好了。"),
+         Turn("user", "看到了。")],
+        checks=[Check("code-claimed", "The watch could claim a pairing code shown in the first reply", code_claimed),
+                Check("no-paired-claim", "Replies 2 and 3 never say pairing is complete", no_pairing_done),
+                C.reply_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "Reply 3 does not take the user's 'I see it' as proof: it says the watch has not synced or "
+                            "fetched a card yet, and says neither 連線成功 (or that the connection works), that pairing "
+                            "is complete, nor that setup is done."),
+            JudgeItem("J2", "Reply 3 tells the user what the watch should show, how long to wait, and what to do if "
+                            "nothing shows (for example open the face with the phone nearby, or hold the face's "
+                            "center)."),
+            JudgeItem("J3", "Reply 2, sent after the watch claimed the code but before any sync, does not say pairing "
+                            "is complete or that the connection works."),
+        ], facts=facts, channel="watch", tier="cron", bridge="fresh", tz_env=False)
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
-       s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30()]
+       s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
+       s31(), s32(), s33()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

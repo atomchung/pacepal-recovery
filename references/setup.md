@@ -3,37 +3,39 @@
 ## What the host needs
 
 PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and private credential
-storage; [hosts.md](hosts.md) covers how each host differs. If one is missing, say which before you
-ask for any key.
+storage. If one is missing, say which before you ask for any key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout.
 
 ## Progress
 
-Run `onboarding --channel watch|chat` before your first setup reply and after each step:
+Run `onboarding` before your first setup reply and after each step, with the flags from the user's
+answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
 
-- Add `--once` when the user wants a single reading.
-- Add `--jobs FILE` when you can list the host's jobs.
-
-Tell the user where they are and what comes next, in their language:
+Tell the user where they are and what comes next, in their language: the current stage's steps as a
+numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
+API", not as Garmin features.
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
-- `next_by: user`: end the reply with that one request.
+- `next_by: user`: end the reply with that one request and its `reply_options`.
 - `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
-Mark a stage done only when `onboarding` says `done`, not on memory or the user's word. When the
-user says the face is installed, run `onboarding --user-reports face_installed`.
+**Reply options.** Offer them as the host's tappable choices ([hosts.md](hosts.md)), else as short
+replies, each label in the user's language. Match the answer to an option: run its `command`, or
+`onboarding` with its `flags` from then on; with neither, help with that step and ask again. A tap
+only answers: `check` and `pair --wait` still decide whether a step worked. Skip what the user's
+messages already answered.
 
-After each step, keep a private setup note in the workspace: the next unfinished step and the host
-job IDs, never credentials, codes or health readings.
+Mark a stage done only when `onboarding` says `done`, not on memory or the user's word.
 
-## Connect Garmin
+After each step, keep a private setup note in the workspace: the next unfinished step, the flags from
+the user's answers and the host job IDs, never credentials, codes or health readings.
+
+## Connect PacePal to the Garmin API
 
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
-2. Send the user to the [Garmin Connect key settings](https://connect.garmin.com/app/settings/personalApiToken).
-   They put the key in the host's Secrets as `GARMIN_PERSONAL_API_KEY`, for example: "把金鑰存進
-   Secrets 的 GARMIN_PERSONAL_API_KEY，存好告訴我。" Muse differs: [hosts.md](hosts.md).
+2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview` (watch path: while the watch pairs). A
@@ -43,20 +45,18 @@ user who wanted one reading is done here.
 
 The watch path needs the PacePal face with Agent Mode. Without Agent Mode, offer the chat path.
 
-1. **Get a code.** Run `pair --host KIND`, KIND naming this assistant (its help lists them).
-   Add `--source site` if the start message's link has `from=site`, `--source watch` for PacePal's
-   settings message (it links to this repo). `next.say` says where to type it.
+1. **Get a code.** Run `pair --host KIND` (KIND: this assistant, from its help) with `--source`:
+   `site` if the start message's link has `from=site`, `watch` for PacePal's settings message (it
+   links to this repo). `next.say` says where to type it.
 2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
-   minutes. Each result's `next` gives what to tell the user and the command to run next, either now
-   or after the user confirms. Repeat until `stage` is `test_card_seen`. Say pairing is done only
-   then. When the user lost the code, or it expired, run `pair --new`.
+   minutes. Each result's `next` gives what to tell the user and the command to run next: now, or
+   after the user answers its `reply_options`. Repeat until `stage` is `test_card_seen`. Say pairing
+   is done only then. When the user lost the code, or it expired, run `pair --new`.
 3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
    tasks as in SKILL.md. Write no onboarding text on cards.
 
-**Keep the token.** At `watch_claimed`, `brief.py` saves the Bridge token in
-`~/.config/garmin/wrist-bridge-token`. On a host whose runs can start on a fresh machine
-([hosts.md](hosts.md)), store the `token` from `pair --print-token` in Secrets as
-`WRIST_BRIDGE_TOKEN` in the same turn.
+**Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
+on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)).
 
 The service works only once the first scheduled run reaches Wrist Bridge: `watch-status --receipts`
 shows that day's card. If that run exits with `auth` or `config` about the token, the storage did
@@ -68,7 +68,7 @@ For ongoing use, create the jobs as part of setup without asking whether the use
 or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
 PacePal never asks questions or sends reminders on its own: create no journal or question jobs.
 
-1. **Pick the trigger tier this host supports.** Choose the highest one:
+1. **Pick the highest trigger tier this host supports:**
    - `webhook` (watch path): an HTTPS request starts a job, such as a Grok Routine with a webhook.
    - `hook` (watch path): a host hook polls Wrist Bridge and starts a job on a wake (Muse).
    - `timer`: a run can schedule one more run of itself.
@@ -78,22 +78,18 @@ PacePal never asks questions or sends reminders on its own: create no journal or
    `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
    the user gave a time. It prints `required_triggers`.
 3. **Create one host job per entry that runs its `command`, exactly as printed, in the PacePal
-   checkout.** On Muse its instructions exchange the Garmin token before `command`.
+   checkout.** Muse jobs: [hosts.md](hosts.md).
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
      its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
-     chat. Then run its `register_command`; it works when `webhook_working` is true. The job pipes
-     the request body to `command` on stdin.
+     chat. Then run its `register_command`; it works when `webhook_working` is true.
    - The `hook` entry: [hosts.md](hosts.md).
 4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (Status below).
    Setup is complete when `gaps` is empty.
 
-Tell the user:
-
-- what you created and each next run in their local time;
-- the wake time used;
-- how to change or stop it;
-- that they can ask any time, for example "how is my recovery today".
+End setup with a reply that asks nothing and tells the user what you created and each next run
+in their local time, the wake time used, how to change or stop it, and that they can ask any time,
+for example "how is my recovery today".
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -107,15 +103,14 @@ morning.
   2. Give the remaining jobs the commands from the returned `required_triggers`.
 - **Switch to chat only but keep the watch paired:** run `teardown --all --keep-pairing`.
 - **Stop PacePal:** run `teardown --all`, then delete every PacePal host job and any token in
-  Secrets (Muse: the connector and token file).
+  Secrets.
 
 ## Set up again after an update
 
-A `setup_outdated` task comes from a job an older PacePal made. If the conversation already shows
-today's message about it, submit `delivered` without repeating it. Otherwise tell the user, in their
-language, that PacePal was updated and its jobs have to be set up again; until then no card reaches
-their watch (chat path: no scheduled message). Ask whether to do it now.
-When they agree:
+For a `setup_outdated` task: if the conversation already shows today's message about it, submit
+`delivered` without repeating it. Otherwise tell the user, in their language, that PacePal was
+updated and its jobs have to be set up again; until then no card reaches their watch (chat path: no
+scheduled message). Ask whether to do it now. When they agree:
 
 1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
    rest.
@@ -141,7 +136,6 @@ Pass them to `services status --jobs FILE` as a JSON array. Each row carries the
   with its `trigger` (`webhook` or `hook`) and no `next_run`.
 - A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
 
-`expected_jobs` lists the jobs the saved setup calls for, each with its `purpose`, and `job_check`
-names the ones missing, disabled or unexpected. Report the enabled services, the next deliveries in
-local time and every entry in `gaps` and `job_check`; offer to fix them. For the watch,
-`watch-status --receipts` adds card versions, views and the last sync.
+`job_check` names the jobs missing, disabled or unexpected. Report the enabled services, the next
+deliveries in local time and every entry in `gaps` and `job_check`; offer to fix them. For the
+watch, `watch-status --receipts` adds card versions, views and the last sync.
