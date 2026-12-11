@@ -11,16 +11,15 @@ jobs:
       - uses: actions/jekyll-build-pages@v1
         with:
           verbose: false
-      - name: Verify the README guide and the Pages redirects
+      - name: Verify the README pointers and the Pages redirects
         run: |
           python3 - <<'PY'
           from pathlib import Path
           for readme in ('README.md', 'README.en.md'):
               text = Path(readme).read_text()
-              for needle in ('personalApiToken', 'WRIST_BRIDGE_TOKEN', '096df627-5c78-428b-8eda-e6dec8f78f5b',
-                             'morning --preview', 'watch-status', 'test_card_ver', '/blob/main/SKILL.md',
-                             'wake register', 'wake remove', 'PACEPAL_WAKE_AUTHORIZATION', 'webhook_delivery',
-                             'docs.grok.com/grok-bot/routine-triggers'):
+              for needle in ('/blob/main/SKILL.md', '096df627-5c78-428b-8eda-e6dec8f78f5b',
+                             'paceandstaystrong.com/pacepal.html#paths', 'paceandstaystrong.com/zh/pacepal.html#paths',
+                             'wrist-bridge-production.up.railway.app/privacy', 'PACEPAL_FAILURE_REPORT=0'):
                   assert needle in text, (readme, needle)
           for page, target in (('index.html', 'https://paceandstaystrong.com/zh/pacepal.html'),
                                ('en/index.html', 'https://paceandstaystrong.com/pacepal.html')):
