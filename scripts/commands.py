@@ -450,6 +450,7 @@ def watch_status(args, bridge_factory=None):
     status = make_bridge(args.bridge_url, args.token_file, bridge_factory).status()
     synced = status.get("last_sync_at")
     return {"kind": "watch_status", "paired": True, "watch_linked": onboarding.watch_linked(status),
+            "setup_verified": type(status.get("setup_verified_at")) is int,
             **wake_status_fields(status), **(watch_receipts(status) if args.receipts else {}),
             "app_version": status.get("app_version"), "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None}
@@ -628,6 +629,8 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
                                            plan=plan_path, host=host)
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
+    if args.channel == "watch":
+        restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_plan", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
@@ -650,6 +653,17 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     if wake_say and "next" not in result:
         result["next"] = nxt(wake_say)
     return result
+
+
+def restart_setup_check(args, bridge_factory=None):
+    """New jobs get tested again: clear Bridge's record that the user heard the first scheduled run, so
+    the next one reports. Best effort: a pairing the watch has not claimed yet has no record (it starts
+    unverified), and when Bridge cannot be reached the earlier report stands."""
+    state.mark_onboarding(reset=("setup_verified_at",))
+    try:
+        make_bridge(args.bridge_url, args.token_file, bridge_factory).set_setup(False)
+    except errors.BriefError:
+        pass
 
 
 def run_teardown(args, bridge_factory=None):

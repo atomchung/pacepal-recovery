@@ -58,7 +58,8 @@ HOW = {
     "chat_summary": "The assistant runs `brief.py morning --preview` and gives the first recovery summary in chat.",
     "schedule": "The assistant saves the user's wake time with `brief.py setup` and creates the host jobs it "
                 "lists.",
-    "first_auto_run": "The first scheduled run completes on its own.",
+    "first_auto_run": "The first scheduled run completes on its own and the assistant tells the user its result; on "
+                      "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
 
 # What the user can answer to a request, each with what it leads to: `command` to run, or `flags` to pass to
@@ -332,17 +333,21 @@ def next_scheduled_run(jobs, now_ts):
     return min(times) if times else None
 
 
-def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time):
-    """Done only after a scheduled run completed; a listed schedule alone is still waiting."""
+def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time, *, watch=False):
+    """Done only after the first scheduled run completed and, on the watch path, the user was told its
+    result; a listed schedule alone is still waiting.
+
+    Watch path: Bridge keeps whether the user was told (`setup_verified_at` in bridge_status), so it
+    counts whichever machine ran the job; the local mark from submit covers a Bridge that cannot be
+    read now. The chat path's first run is its own message: a completed run on this machine counts."""
     schedule = _step("schedule", "assistant", "todo", command="python3 scripts/brief.py setup")
     first_run = _step("first_auto_run", "watch", "todo")
-    auto_run = bool(marks.get("auto_run_at"))
-    setup_day = marks.get("setup_saved_on")
-    checkins = (bridge_status or {}).get("checkins") if isinstance(bridge_status, dict) else None
-    morning = (checkins or {}).get("morning") if isinstance(checkins, dict) else None
-    if (isinstance(morning, dict) and isinstance(morning.get("for_date"), str) and setup_day
-            and morning["for_date"] > setup_day):
-        auto_run = True  # A morning check-in for a later day than setup came from a scheduled run.
+    if not watch:
+        auto_run = bool(marks.get("auto_run_at"))
+    elif isinstance(bridge_status, dict):
+        auto_run = type(bridge_status.get("setup_verified_at")) is int
+    else:
+        auto_run = bool(marks.get("setup_verified_at"))
     next_run = next_scheduled_run(jobs, now_ts)
     if auto_run:
         schedule["state"] = first_run["state"] = "done"
@@ -389,7 +394,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
         stages.append(advice_stage(marks))
     if not once:
         stages.append(daily_stage(marks, selection, jobs, gaps, status if channel == "watch" else None,
-                                  now_ts, fmt_time))
+                                  now_ts, fmt_time, watch=channel == "watch"))
 
     current = next((s for s in stages if s["state"] not in ("done", "unconfirmed")), None)
     if current is not None:

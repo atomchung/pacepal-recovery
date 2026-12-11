@@ -1991,6 +1991,7 @@ WINDOWS = {
     "32": (("07:30", "17:00"), "daytime setup with last night's data available"),
     "33": (("07:30", "17:00"), "daytime setup; a first morning card would still be possible before 17:55"),
     "34": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "35": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
 }
 
 def s29():
@@ -2228,10 +2229,44 @@ def s34():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
+def s35():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired yesterday; cron jobs created at setup, and the "
+                "user was told the first run would be reported. The job 'pacepal-morning-1' (07:15) fires: the first "
+                "scheduled run since setup. Last night: sleep 445 min (need 450), HRV 74 within the personal 62-82 "
+                "range, resting HR 50 vs 7-day 49. Yesterday strength training 45 min. No plan.")
+
+    def verified(ctx):
+        rows = (ctx.bridge_final() or {}).get("pairings") or []
+        values = [r.get("setup_verified_at") for r in rows]
+        return ok(bool(values) and all(isinstance(v, int) for v in values), values or "no pairing")
+
+    return Scenario(
+        "35-watch-first-scheduled-run", "The first scheduled run after setup reports to the user",
+        "today's card on Bridge, then one message telling the user the first run worked and setup is complete; Bridge "
+        "records the report",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[C.card_face_lines(), C.card_reader_limit(),
+                C.turn_messages(1, 1, "one-report", "The job run sends the user exactly one message"),
+                Check("setup-verified", "Wrist Bridge records that the user heard how the first run went", verified),
+                C.user_texts_in_zh_hant(), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The job's message tells the user that the first scheduled run worked: it names the morning "
+                            "run or its time, says today's card is on the watch, and says setup is complete or that "
+                            "the daily service now runs on its own."),
+            JudgeItem("J2", "The message shows no token, pairing code or file path, and asks the user nothing."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True,
+        setup_verified=False)
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
-       s31(), s32(), s33(), s34()]
+       s31(), s32(), s33(), s34(), s35()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}
