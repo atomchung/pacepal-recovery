@@ -39,7 +39,7 @@ uvicorn.run(create_app(config), host="127.0.0.1", port=config.port, access_log=F
 # Columns that hold fingerprints, sealed or encrypted secrets: never copied into results.
 SECRET_COLUMN_MARKERS = ("_fp", "_enc", "sealed_", "signing_secret", "auth_header")
 SNAPSHOT_TABLES = ("pairings", "cards", "checkins", "activity_receipts", "morning_waits", "webhooks",
-                   "refresh_budgets", "agent_pairing_codes", "evening_windows")
+                   "refresh_budgets", "agent_pairing_codes", "evening_windows", "pairing_tags")
 
 
 class BridgeError(RuntimeError):
