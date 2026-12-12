@@ -23,7 +23,6 @@ import cli  # noqa: E402
 import coach  # noqa: E402
 import errors  # noqa: E402
 import evidence  # noqa: E402
-import face_update  # noqa: E402
 import garmin_client  # noqa: E402
 import http_client  # noqa: E402
 import onboarding  # noqa: E402
@@ -1242,8 +1241,7 @@ class LocalBridgeServerTest(Case):
             "kind": "watch_status", "paired": True, "watch_linked": False, "setup_verified": False,
             "app_version": "1.1.2", "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
             "webhook_configured": False, "wake_delivery": None, "webhook_delivery_supported": True,
-            "webhook_delivery": None,
-            "face_update": face_update.TEXT["en"].format(current="1.1.2", latest=face_update.LATEST_FACE_VERSION)})
+            "webhook_delivery": None})
         payload["paired_at"] = 3600
         self.assertTrue(self.ok("watch-status", "--tz", TZ, bridge=lambda: client)["watch_linked"])
         self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 3)

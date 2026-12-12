@@ -5,6 +5,7 @@ import support
 import face_update
 import jsonschema_lite
 import protocol
+import state
 from support import TZ
 from test_run_entrypoint import garmin, job_argv
 
@@ -22,6 +23,7 @@ class FaceUpdateTest(support.CliCase):
     def setUp(self):
         super().setUp()
         self.garmin = garmin()
+        self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", "07:00")
 
     def morning_job(self, *setup):
         """`setup --channel watch`, then the morning job and its card; returns the submit result."""
@@ -53,6 +55,7 @@ class FaceUpdateTest(support.CliCase):
     def test_a_current_or_newer_face_or_an_unknown_version_gets_none(self):
         for version in (LATEST, "9.9.0", None, "beta"):
             with self.subTest(version=version):
+                (state.state_dir() / face_update.FILE).unlink(missing_ok=True)
                 self.watch_reports(version)
                 self.bridge.app_version = version
                 self.assertNotIn("face_update", self.ok("watch-status", "--tz", TZ))
@@ -76,10 +79,37 @@ class FaceUpdateTest(support.CliCase):
         self.assertEqual(self.preview()["face_update"], reminder())
         self.assertNotIn("face_update", self.preview())
 
-    def test_a_conversation_reply_ends_with_it(self):
+    def test_a_conversation_submit_carries_it_for_the_reply(self):
         self.watch_reports(OLD)
         out = face_update.attach("submit", {"status": "done", "reply": "Run 19:00 recorded."})
-        self.assertEqual(out["reply"], "Run 19:00 recorded.\n\n" + reminder())
+        self.assertEqual((out["reply"], out["face_update"]), ("Run 19:00 recorded.", reminder()))
+
+    def test_without_a_saved_watch_setup_it_waits(self):
+        # A run on a fresh machine could not keep the mark, and a chat-path user has no face to update.
+        self.watch_reports(OLD)
+        self.ok("setup", "--channel", "chat", "--tz", TZ, "--trigger", "cron", "--wake", "07:00")
+        self.assertIsNone(face_update.notice())
+        (state.state_dir() / "setup.json").unlink(missing_ok=True)
+        with mock.patch.object(face_update.services, "saved_setup", return_value=None):
+            self.assertIsNone(face_update.notice())
+
+    def test_a_version_not_seen_lately_is_not_trusted(self):
+        self.watch_reports(OLD)
+        later = face_update.time.time() + face_update.FRESH_SECONDS + 60
+        with mock.patch.object(face_update.time, "time", return_value=later):
+            self.assertIsNone(face_update.notice())
+        self.assertEqual(face_update.notice(), reminder())
+
+    def test_a_mark_that_cannot_be_saved_keeps_it_out(self):
+        self.watch_reports(OLD)
+        with mock.patch.object(face_update.state, "write_private_json", side_effect=OSError("read-only")):
+            self.assertIsNone(face_update.notice())
+        self.assertEqual(face_update.notice(), reminder())
+
+    def test_a_job_copy_follows_the_run_language(self):
+        self.watch_reports(OLD, "eng")
+        out = face_update.attach("run", {"status": "done", "chat_mirror": "今日建議"}, "zht")
+        self.assertEqual(out["chat_mirror"], "今日建議\n\n" + reminder("zht"))
 
     def test_messages_that_cannot_carry_it_leave_it_for_later(self):
         self.watch_reports(OLD)

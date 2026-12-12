@@ -374,6 +374,7 @@ class PairFlowTest(support.CliCase):
         out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=broken, bridge_factory=self.agent)
         self.assertEqual((out["status"], out["code"]), ("code_issued", "WXYZ6789"))
         self.assertNotIn("first_cards", out)
+        self.assertIn("could not go with this code (RuntimeError)", out["next"]["say"])
 
     def test_cards_for_the_pairing_in_progress_use_its_pending_token(self):
         self.pair()
@@ -648,9 +649,13 @@ class PairFlowTest(support.CliCase):
         protocol.check(first, "run_result")
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
         self.assertTrue(state.load_task(self.task(first, "morning_card")["task_id"])["options"]["pairing"])
-        self.assertIn("While the user enters the code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
-
-        self.assertNotIn("--tz", out["next"]["say"])
+        # Usually right after `pair --tz` in the same turn: the user may not have the code yet.
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
+                               [o["id"] for o in pairing.onboarding.CODE_OPTIONS])
+        self.assertIn("While the user enters the code", say)
+        self.assertIn("show it to them", say)
+        self.assertNotIn("--new", say)
+        self.assertNotIn("--tz", say)
 
         again = self.issue_with(support.TZ)
         self.assertEqual(again["status"], "code_pending")
@@ -659,8 +664,19 @@ class PairFlowTest(support.CliCase):
     def test_a_waiting_code_whose_first_cards_failed_tries_them_again(self):
         def broken():
             raise RuntimeError("unexpected Garmin data")
-        self.assertNotIn("first_cards", self.issue_with(support.TZ, broken))
+        out = self.issue_with(support.TZ, broken)
+        self.assertNotIn("first_cards", out)
+        self.assertIn("`pair --wait` prepares it once the watch shows its first card", out["next"]["say"])
+        out = self.issue_with(support.TZ, broken)
+        self.assertEqual(out["status"], "code_pending")
+        self.assertIn("could not go with this code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
         self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
+
+    def test_a_bad_timezone_says_why_the_card_comes_later(self):
+        out = self.issue_with("Mars/Olympus")
+        self.assertEqual(out["status"], "code_issued")
+        self.assertNotIn("first_cards", out)
+        self.assertIn("Today's first card could not go with this code (", out["next"]["say"])
 
     def test_a_new_code_gets_its_own_first_cards(self):
         self.assertIn("first_cards", self.issue_with(support.TZ))

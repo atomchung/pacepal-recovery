@@ -481,6 +481,9 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
     if isinstance(result, errors.Stop):
         print(json.dumps(result.payload(), ensure_ascii=False), file=out)
         return result.code
-    result = face_update.attach(args.command, result)
+    try:
+        result = face_update.attach(args.command, result, getattr(args, "lang", None))
+    except Exception:  # the reminder never costs the result it rides on
+        pass
     print(json.dumps(result, ensure_ascii=False, indent=2), file=out)
     return errors.exit_code(errors.OK)

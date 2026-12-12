@@ -604,6 +604,10 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     now = parse_now(args.now, tz)
     if args.plan and args.no_plan:
         raise errors.BriefError(errors.CONFIG, "--plan and --no-plan exclude each other")
+    if args.no_plan and os.environ.get("GARMIN_COACH_PLAN", "").strip():
+        raise errors.BriefError(errors.CONFIG, "GARMIN_COACH_PLAN still names a plan, and every run reads it: remove "
+                                               "it from the host's environment and Secrets, then run setup --no-plan "
+                                               "again")
     # Re-running setup keeps the saved choices that this run does not name.
     saved_sched = (saved or {}).get("schedule") or {}
     reused = False

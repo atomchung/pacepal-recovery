@@ -222,6 +222,12 @@ class RunEntrypointTest(support.CliCase):
                               "--no-plan")
         self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
 
+    def test_no_plan_is_refused_while_the_environment_still_names_a_plan(self):
+        with patch.dict(os.environ, {"GARMIN_COACH_PLAN": str(self.root / "plan.json")}):
+            code, out = self.call("setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--no-plan")
+        self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
+        self.assertIn("GARMIN_COACH_PLAN", out["error"]["message"])
+
     def test_setup_commands_carry_the_plan_and_keep_it_on_rerun(self):
         plan = str(self.root / "my plan.json")
         with open(plan, "w", encoding="utf-8") as handle:

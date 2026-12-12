@@ -94,6 +94,11 @@ FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and sub
 FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
                          "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
                          "takes the code.")
+CODE_PENDING_WITH_CARDS = (
+    "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
+    "cards now go with it. If the user has not seen that code yet, show it to them with its steps.")
+FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason}); `pair --wait` prepares it once "
+                     "the watch shows its first card.")
 FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
                        "name>` with the user's timezone now: the code stays the same, and that result carries the "
                        "card.")
@@ -274,8 +279,11 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
             # The code was issued before a timezone was known, or its first cards failed: a fresh `pair`
             # would send them with the code now, so the claim still brings today's card.
             marks = onboarding.load_marks(state.state_dir())
-            if not marks.get("code_cards_at"):
-                _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory)
+            if not marks.get("code_cards_at") and _cards_with_code(result, cards_options, now, garmin_factory,
+                                                                   bridge_factory):
+                # Usually right after `pair --tz`: the user may not have the code yet, so wait for them.
+                result["next"] = nxt(CODE_PENDING_WITH_CARDS.format(minutes=minutes) + " " + FIRST_CARDS_WITH_CODE,
+                                     WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
             return result
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
@@ -307,23 +315,29 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
 
 
 def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
-    """Add today's first cards for the code waiting for the watch to a `pair` result, once a timezone is known.
+    """Add today's first cards for the code waiting for the watch to a `pair` result, once a timezone is known;
+    whether they were added.
 
-    Bridge holds them until the claim. A failure leaves the result as it is: the code is issued and saved,
-    and the next `pair` tries again."""
+    Bridge holds them until the claim. A failure keeps the code, which is issued and saved, says why the card
+    comes later, and the next `pair` tries again."""
     if not (options.tz or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
         result["next"]["say"] += " " + FIRST_CARDS_NEED_TZ
-        return
+        return False
     try:
         cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
-    except Exception:  # never lose the code to a card that failed
-        return
+    except errors.BriefError as err:
+        cards = {"status": "error", "error": {"message": err.message}}
+    except Exception as exc:  # never lose the code to a card that failed
+        cards = {"status": "error", "error": {"message": type(exc).__name__}}
     if cards.get("status") == "error":
-        return
+        reason = (cards.get("error") or {}).get("message") or "unknown error"
+        result["next"]["say"] += " " + FIRST_CARDS_LATER.format(reason=reason)
+        return False
     state.mark_onboarding(code_cards_at=int(time.time()))
     result["first_cards"] = cards
     if cards.get("status") == "needs_agent":
         result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+    return True
 
 
 def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, now=None, garmin_factory=None,
