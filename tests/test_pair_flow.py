@@ -631,6 +631,43 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
         self.assertEqual(posts(), 2)
 
+    def issue_with(self, tz=None, garmin=None):
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        return pairing.issue(conn, tz_name=tz, now=NOW, garmin_factory=garmin or self.garmin,
+                             bridge_factory=self.agent)
+
+    def test_a_code_issued_before_the_timezone_gets_its_first_cards_once_one_is_set(self):
+        out = self.issue_with()
+        self.assertNotIn("first_cards", out)
+
+        out = self.issue_with(support.TZ)
+        self.assertEqual(out["status"], "code_pending")
+        self.assertNotIn("code", out)
+        first = out["first_cards"]
+        protocol.check(first, "run_result")
+        self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
+        self.assertTrue(state.load_task(self.task(first, "morning_card")["task_id"])["options"]["pairing"])
+        self.assertIn("While the user enters the code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
+
+        again = self.issue_with(support.TZ)
+        self.assertEqual(again["status"], "code_pending")
+        self.assertNotIn("first_cards", again, "the cards already went with this code")
+
+    def test_a_waiting_code_whose_first_cards_failed_tries_them_again(self):
+        def broken():
+            raise RuntimeError("unexpected Garmin data")
+        self.assertNotIn("first_cards", self.issue_with(support.TZ, broken))
+        self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
+
+    def test_a_new_code_gets_its_own_first_cards(self):
+        self.assertIn("first_cards", self.issue_with(support.TZ))
+        self.assertNotIn("first_cards", self.issue_with(support.TZ))
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.issue(conn, new=True, tz_name=support.TZ, now=NOW, garmin_factory=self.garmin,
+                            bridge_factory=self.agent)
+        self.assertEqual(out["status"], "code_issued")
+        self.assertIn("first_cards", out)
+
     def test_pair_again_after_the_watch_claimed_follows_it(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"

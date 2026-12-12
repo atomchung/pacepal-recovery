@@ -256,13 +256,22 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     if host:
         state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, host)
     pending = state.pending_token_file(conn["token_file"])
+    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
+    cards_options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
+                                 bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
     if not new and state.read_private_text(pending):
         progress = pairing_progress(conn["url"], state.read_private_text(pending), opener=conn["opener"])
         if progress["stage"] == "code_issued":
             minutes = max(0, -(-int(progress.get("expires_in") or 0) // 60))
-            return {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
-                    "bridge_url": conn["url"], "expires_in_min": minutes,
-                    "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            result = {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
+                      "bridge_url": conn["url"], "expires_in_min": minutes,
+                      "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            # The code was issued before a timezone was known, or its first cards failed: a fresh `pair`
+            # would send them with the code now, so the claim still brings today's card.
+            marks = onboarding.load_marks(state.state_dir())
+            if not marks.get("code_cards_at"):
+                _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory)
+            return result
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         pending.unlink(missing_ok=True)
@@ -277,6 +286,7 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         pending.unlink(missing_ok=True)
     code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
     state.write_private_text(pending, token)
+    state.mark_onboarding(reset=("code_cards_at",))
     minutes = max(1, expires // 60)
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
               "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"],
@@ -287,20 +297,27 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
     if host:
         result["agent_host"] = host
-    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
-    if tz_name or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
-        options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
-                               bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
-        try:
-            cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
-        except Exception:  # the code is issued and saved: never lose it to a card that failed
-            cards = {"status": "error"}
-        if cards.get("status") != "error":
-            # An older Bridge refuses cards before the claim: the SETUP OK card then comes after it.
-            result["first_cards"] = cards
-            if cards.get("status") == "needs_agent":
-                result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+    _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory)
     return result
+
+
+def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
+    """Add today's first cards for the code waiting for the watch to a `pair` result, once a timezone is known.
+
+    Bridge holds them until the claim. A failure leaves the result as it is: the code is issued and saved,
+    and the next `pair` tries again."""
+    if not (options.tz or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
+        return
+    try:
+        cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
+    except Exception:  # never lose the code to a card that failed
+        return
+    if cards.get("status") == "error":
+        return
+    state.mark_onboarding(code_cards_at=int(time.time()))
+    result["first_cards"] = cards
+    if cards.get("status") == "needs_agent":
+        result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
 
 
 def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, now=None, garmin_factory=None,
