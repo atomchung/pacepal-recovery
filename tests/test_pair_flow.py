@@ -468,7 +468,7 @@ class PairFlowTest(support.CliCase):
         self.pair()
         res = self.setup_inferred()
         wake = res["config"]["schedule"]["wake"]
-        self.assertIn("leave the question whether it is right for later", res["next"]["say"])
+        self.assertIn("Do not ask yet whether it is right", res["next"]["say"])
         say = self.see_test_card()["next"]["say"]
         self.assertIn(f"{wake} is when the user usually woke", say)
         self.assertIn("In this reply, ask whether it is right", say)
@@ -479,7 +479,7 @@ class PairFlowTest(support.CliCase):
         self.pair()
         self.endpoints.stage = "watch_synced"
         self.pair("--wait", "0")
-        self.assertIn("leave the question whether it is right for later", self.setup_inferred()["next"]["say"])
+        self.assertIn("Do not ask yet whether it is right", self.setup_inferred()["next"]["say"])
 
     def test_after_the_first_card_the_wake_question_comes_with_the_jobs(self):
         self.garmin = usual_waker()

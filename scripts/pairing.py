@@ -100,8 +100,8 @@ FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go wit
 WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
-WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time, but leave the question whether it "
-                  "is right for later: `pair --wait` asks it once the watch shows its first card.")
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time. Do not ask yet whether it is "
+                  "right, nor invite a correction: `pair --wait` asks once the watch shows its first card.")
 WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "
                        "they give another time, run `setup` again with `--wake HH:MM`.")
 

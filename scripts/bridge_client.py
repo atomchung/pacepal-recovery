@@ -95,7 +95,8 @@ def user_agent(host=None):
     return f"{USER_AGENT} (agent={kind})" if kind else USER_AGENT
 
 
-# Where the user started setup; the start message's guide link carries it as from=site or from=watch.
+# Where the user started setup: a start message whose link has from=site came from the site; PacePal's
+# settings message links to this repo without it.
 PAIRING_SOURCES = ("site", "watch")
 
 

@@ -188,8 +188,8 @@ def parse_args(argv):
                     help="chat or watch (default: saved setup, else by token, else the user picks)")
     ob.add_argument("--once", action="store_true", help="the user wants a single reading; leave out daily delivery")
     ob.add_argument("--source", choices=PAIRING_SOURCES,
-                    help="where the user started, as for pair; watch (PacePal's phone settings) means the watch "
-                         "path with the face installed")
+                    help="where the user started, as for pair; watch (PacePal's settings message) means the "
+                         "watch path with the face installed")
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did; unconfirmed until the watch reports")
@@ -208,7 +208,8 @@ def parse_args(argv):
                            "WRIST_BRIDGE_TOKEN (never show it in chat)")
     pair.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy (or PACEPAL_AGENT_HOST)")
     pair.add_argument("--source", choices=PAIRING_SOURCES,
-                      help="where the user started: the from= value of the guide link in the start message")
+                      help="where the user started: site when the start message's link has from=site; watch "
+                           "for PacePal's settings message, which links to this repo without from=site")
     _card_options(pair)
 
     coach_cmd = sub.add_parser("coach")
