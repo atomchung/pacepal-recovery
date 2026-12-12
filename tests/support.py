@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import cli  # noqa: E402
+import face_update  # noqa: E402
 import garmin_client  # noqa: E402
 import protocol  # noqa: E402
 import services  # noqa: E402
@@ -136,6 +137,7 @@ class FakeBridge:
         self.ver = 1
         self.clock = None  # epoch the test pretends is now; set by CliCase.call from --now
         self.watch_lang = lang
+        self.app_version = face_update.LATEST_FACE_VERSION
         self.morning_wait = morning_wait
         self.status_calls = 0
         self.put_calls = []
@@ -157,7 +159,7 @@ class FakeBridge:
     def status(self):
         self.status_calls += 1
         out = {"paired": self.paired, "contract_version": 3, "last_sync_at": self.last_sync_at,
-               "app_version": "1.1.0", "watch_lang": self.watch_lang, "cards": dict(self.cards),
+               "app_version": self.app_version, "watch_lang": self.watch_lang, "cards": dict(self.cards),
                "checkins": dict(self.checkins), "slot_revisions": dict(self.revisions),
                "activity_receipts": list(self.receipts), "morning_wait": self.morning_wait}
         if self.paired_at is not None:

@@ -16,19 +16,18 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
 - **A host job runs.** Run the command exactly as `setup` printed it. A webhook job or hook pipes the
   wake event to it on stdin.
 
-`run`, `submit` and the conversation commands print one JSON result:
+`run`, `submit` and the conversation commands print a JSON result:
 
 - `status: done`: no task is left. Open your final reply with any `reply`, in full. If
   `retry_at` is set and the host has only timers, schedule one more run of the same command at
   that time. Then end.
 - `status: needs_agent`: handle each entry of `tasks` in order:
   1. Read the file named in its `guide`.
-  2. Write the answer that its `input` describes. `input` lists the decisions, fields and
-     limits.
+  2. Write the answer its `input` describes: the decisions, fields and limits.
   3. Pipe the answer as one JSON object to its `submit.command`.
 
-  `submit` publishes from the task's evidence and runs any follow-up itself. If its result
-  carries more tasks, handle them the same way.
+  `submit` publishes from the task's evidence and runs any follow-up itself. Handle the tasks
+  its result carries the same way.
 - A non-zero exit prints `error.kind`:
   - `config`: fix what the message names.
   - `auth`: do what the message says about the Garmin key or the watch pairing.
@@ -36,7 +35,7 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
   - `internal`: report it.
 
 A job run reaches the user only through a chat task's message or a result's `chat_mirror`, sent to
-chat as it is.
+chat as it is. End a conversation's final reply with any `face_update`, in the user's language.
 
 ## Conversation commands
 
@@ -45,12 +44,11 @@ chat as it is.
 | How recovery looks today | `morning --preview` |
 | Today's workouts reviewed in chat | `activity --channel chat` |
 | Tonight's bedtime | `bedtime --preview` |
-| Today's watch advice revised after the chat changed the plan (a symptom, fatigue, schedule) | `morning --refresh` |
+| Today's watch advice revised after a symptom, fatigue or schedule change in chat | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | What is enabled, or whether the watch is syncing | `services status --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when the work needs
-them:
+Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status questions.
@@ -98,7 +96,7 @@ symptom details out of watch text.
   bring back intensity.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
-  after a short night. Give alternatives only when the user asks.
+  after a short night. Give alternatives only when asked.
 - **Name missing readings in chat.** When last night's sleep, HRV or resting HR is missing, a
   chat reply names each one as missing, with no value; a card leaves them out. Skip a metric the
   watch does not record, such as a null SpO2, which is not "0%". Do not guess why a night has no
@@ -106,8 +104,8 @@ symptom details out of watch text.
   - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest
     syncing Garmin Connect.
   - When the watch was not worn, that night has no data, and syncing will not bring it back.
-- **Advise for what is left of today.** `today_activities` lists workouts already finished: do
-  not prescribe them again. Steps and the step goal describe movement, not training; they never
+- **Advise for what is left of today.** `today_activities` lists finished workouts: do not
+  prescribe them again. Steps and the step goal describe movement, not training; they never
   replace a planned run.
 - **A review starts from what was recorded.** A planned session counts as done only when the
   record shows its prescribed content.
@@ -136,7 +134,7 @@ user "overtrained".
   counts on the day the user said it and the next morning, then the readings decide without asking
   the user.
 
-If the file cannot be read, say the context is unknown, and do not claim memory across
+If the file cannot be read, say the context is unknown; do not claim memory across
 conversations.
 
 ## Credentials and data

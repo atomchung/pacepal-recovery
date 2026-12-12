@@ -12,6 +12,7 @@ import time
 
 import coach
 import errors
+import face_update
 import journal
 import limits
 import onboarding
@@ -448,6 +449,7 @@ def watch_status(args, bridge_factory=None):
     """The watch's app version, last sync and wake delivery evidence; no Garmin read."""
     tz = timezone_or_utc(args.tz)
     status = make_bridge(args.bridge_url, args.token_file, bridge_factory).status()
+    face_update.remember(status)
     synced = status.get("last_sync_at")
     return {"kind": "watch_status", "paired": True, "watch_linked": onboarding.watch_linked(status),
             "setup_verified": type(status.get("setup_verified_at")) is int,

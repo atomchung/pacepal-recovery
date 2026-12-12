@@ -14,6 +14,7 @@ import urllib.request
 
 import errors
 import evidence as ev
+import face_update
 import onboarding
 import orchestrator as orch
 import services
@@ -210,6 +211,7 @@ def _stage(conn, now, lang, bridge_factory):
             raise errors.BriefError(errors.CONFIG, f"no pairing in progress: run `{PAIR_COMMAND}` for a code")
     bridge = bridge_factory() if bridge_factory is not None else BridgeClient(url, token, opener=conn["opener"])
     status = bridge.status()
+    face_update.remember(status)
     stage = "watch_synced" if status.get("last_sync_at") is not None else "watch_claimed"
     details.update(last_sync_at=status.get("last_sync_at"), watch_lang=status.get("watch_lang"),
                    app_version=status.get("app_version"), paired_at=status.get("paired_at"))

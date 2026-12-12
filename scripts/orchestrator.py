@@ -15,6 +15,7 @@ import os
 import coach
 import errors
 import evidence as ev
+import face_update
 import services
 import state
 import limits
@@ -115,6 +116,7 @@ def watch_status(ctx):
     if status.get("contract_version") != limits.CONTRACT_VERSION:
         raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report contract version {limits.CONTRACT_VERSION}")
     ctx.status = status
+    face_update.remember(status)
     return status
 
 
