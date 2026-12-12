@@ -14,6 +14,7 @@ import urllib.request
 
 import errors
 import evidence as ev
+import face_update
 import onboarding
 import orchestrator as orch
 import services
@@ -93,11 +94,19 @@ FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and sub
 FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
                          "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
                          "takes the code.")
+CODE_PENDING_WITH_CARDS = (
+    "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
+    "cards now go with it. If the user has not seen that code yet, show it to them with its steps.")
+FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason}); `pair --wait` prepares it once "
+                     "the watch shows its first card.")
+FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
+                       "name>` with the user's timezone now: the code stays the same, and that result carries the "
+                       "card.")
 WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
-WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time, but leave the question whether it "
-                  "is right for later: `pair --wait` asks it once the watch shows its first card.")
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time. Do not ask yet whether it is "
+                  "right, nor invite a correction: `pair --wait` asks once the watch shows its first card.")
 WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "
                        "they give another time, run `setup` again with `--wake HH:MM`.")
 
@@ -210,6 +219,7 @@ def _stage(conn, now, lang, bridge_factory):
             raise errors.BriefError(errors.CONFIG, f"no pairing in progress: run `{PAIR_COMMAND}` for a code")
     bridge = bridge_factory() if bridge_factory is not None else BridgeClient(url, token, opener=conn["opener"])
     status = bridge.status()
+    face_update.remember(status)
     stage = "watch_synced" if status.get("last_sync_at") is not None else "watch_claimed"
     details.update(last_sync_at=status.get("last_sync_at"), watch_lang=status.get("watch_lang"),
                    app_version=status.get("app_version"), paired_at=status.get("paired_at"))
@@ -256,13 +266,25 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     if host:
         state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, host)
     pending = state.pending_token_file(conn["token_file"])
+    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
+    cards_options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
+                                 bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
     if not new and state.read_private_text(pending):
         progress = pairing_progress(conn["url"], state.read_private_text(pending), opener=conn["opener"])
         if progress["stage"] == "code_issued":
             minutes = max(0, -(-int(progress.get("expires_in") or 0) // 60))
-            return {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
-                    "bridge_url": conn["url"], "expires_in_min": minutes,
-                    "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            result = {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
+                      "bridge_url": conn["url"], "expires_in_min": minutes,
+                      "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            # The code was issued before a timezone was known, or its first cards failed: a fresh `pair`
+            # would send them with the code now, so the claim still brings today's card.
+            marks = onboarding.load_marks(state.state_dir())
+            if not marks.get("code_cards_at") and _cards_with_code(result, cards_options, now, garmin_factory,
+                                                                   bridge_factory):
+                # Usually right after `pair --tz`: the user may not have the code yet, so wait for them.
+                result["next"] = nxt(CODE_PENDING_WITH_CARDS.format(minutes=minutes) + " " + FIRST_CARDS_WITH_CODE,
+                                     WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
+            return result
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         pending.unlink(missing_ok=True)
@@ -277,6 +299,7 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         pending.unlink(missing_ok=True)
     code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
     state.write_private_text(pending, token)
+    state.mark_onboarding(reset=("code_cards_at",))
     minutes = max(1, expires // 60)
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
               "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"],
@@ -287,20 +310,34 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
     if host:
         result["agent_host"] = host
-    tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
-    if tz_name or os.environ.get("GARMIN_BRIEF_TZ", "").strip():
-        options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
-                               bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
-        try:
-            cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
-        except Exception:  # the code is issued and saved: never lose it to a card that failed
-            cards = {"status": "error"}
-        if cards.get("status") != "error":
-            # An older Bridge refuses cards before the claim: the SETUP OK card then comes after it.
-            result["first_cards"] = cards
-            if cards.get("status") == "needs_agent":
-                result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+    _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory)
     return result
+
+
+def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
+    """Add today's first cards for the code waiting for the watch to a `pair` result, once a timezone is known;
+    whether they were added.
+
+    Bridge holds them until the claim. A failure keeps the code, which is issued and saved, says why the card
+    comes later, and the next `pair` tries again."""
+    if not (options.tz or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
+        result["next"]["say"] += " " + FIRST_CARDS_NEED_TZ
+        return False
+    try:
+        cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
+    except errors.BriefError as err:
+        cards = {"status": "error", "error": {"message": err.message}}
+    except Exception as exc:  # never lose the code to a card that failed
+        cards = {"status": "error", "error": {"message": type(exc).__name__}}
+    if cards.get("status") == "error":
+        reason = (cards.get("error") or {}).get("message") or "unknown error"
+        result["next"]["say"] += " " + FIRST_CARDS_LATER.format(reason=reason)
+        return False
+    state.mark_onboarding(code_cards_at=int(time.time()))
+    result["first_cards"] = cards
+    if cards.get("status") == "needs_agent":
+        result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+    return True
 
 
 def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, now=None, garmin_factory=None,
@@ -407,13 +444,20 @@ def awaiting_first_card(token_file=None):
     return bool(marks.get("paired_at")) and not marks.get("test_card_seen_at")
 
 
-def wake_question(wake, wake_source, *, channel, token_file=None):
+def wake_question(wake, wake_source, *, channel, token_file=None, reused=False):
     """What `setup`'s `next` says about a wake time it took from Garmin, or None for one the user gave.
 
     While a watch pairing is under way the user is entering the code or waiting for the watch, so the
-    question moves to the reply after the watch shows its first card (`wake_question_after_card`)."""
+    question moves to the reply after the watch shows its first card (`wake_question_after_card`).
+    reused: the saved setup's time, kept by a run without --wake; the user is asked about it only once."""
     if wake_source != "garmin_median_14d":
         return None
+    if reused:
+        try:
+            if onboarding.load_marks(state.state_dir()).get("wake_asked_at"):
+                return None
+        except OSError:
+            pass
     if channel == "watch" and awaiting_first_card(token_file):
         state.mark_onboarding(reset=("wake_asked_at",))
         return WAKE_ASK_LATER.format(wake=wake)

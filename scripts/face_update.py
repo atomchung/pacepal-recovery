@@ -1,0 +1,111 @@
+"""A one-line chat reminder when the watch runs an older PacePal face than the latest store release.
+
+Garmin installs a new face version only after a later watch sync, or when the user switches to another
+face and back; the face cannot tell that a newer version exists. Each Wrist Bridge status read remembers
+the version the watch reported, and the first chat message that goes out anyway ends with the reminder:
+a host job's chat_mirror as it is, or the `face_update` of a conversation's result, which the agent ends
+its reply with. Each release is mentioned once, so the reminder needs this machine's saved watch setup:
+a run on a fresh machine, or a user who left the watch path, is not reminded.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+
+import cards
+import coach
+import errors
+import services
+import state
+
+# The newest PacePal version in the Garmin store. The watch reports the same X.Y.Z for the store app and
+# the Beta, so a Beta ahead of the store is never reminded. Raised when the store approves a new version
+# (journey-watch-face AGENTS.md).
+LATEST_FACE_VERSION = "1.1.13"
+FILE = "face_version.json"
+# A version older than this is not trusted: the watch may have updated since.
+FRESH_SECONDS = 36 * 3600
+TEXT = {
+    "en": "Your PacePal watch face is still {current}; the latest is {latest}. Switch the watch to another "
+          "face, then back to PacePal, and it updates.",
+    "zht": "你的 PacePal 錶面還是 {current}，最新是 {latest}。在手錶上換到別的錶面再換回 PacePal，就會更新。",
+    "zhs": "你的 PacePal 表盘还是 {current}，最新是 {latest}。在手表上换到别的表盘再换回 PacePal，就会更新。",
+}
+# Commands only a conversation runs (host jobs use `run`): their result carries the reminder for the reply.
+# A conversation's `submit` returns a `reply`; a job's returns its `chat_mirror`.
+CONVERSATION_COMMANDS = ("morning", "bedtime", "activity", "watch-status")
+
+
+def _version(text):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.strip()) if isinstance(text, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _load():
+    try:
+        data = json.loads(state.read_private_text(state.state_dir() / FILE) or "{}")
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save(data):
+    """Whether the file was written: a reminder never fails the command it rides on."""
+    try:
+        state.write_private_json(state.state_dir() / FILE, data)
+    except OSError:
+        return False
+    return True
+
+
+def remember(status):
+    """Keep the face version, language and when they were seen; a status without a version changes nothing."""
+    version = (status or {}).get("app_version")
+    if _version(version) is None:
+        return
+    data = _load()
+    now = int(time.time())
+    if (data.get("app_version") != version or data.get("watch_lang") != status.get("watch_lang")
+            or not isinstance(data.get("seen_at"), int) or now - data["seen_at"] > 3600):
+        _save(dict(data, app_version=version, watch_lang=status.get("watch_lang"), seen_at=now))
+
+
+def notice(lang=None):
+    """The reminder in the card language, once per release; None when the watch is current or unknown.
+
+    Calling it counts as telling the user: put its sentence in a message that goes out."""
+    latest = LATEST_FACE_VERSION
+    data = _load()
+    current, seen_at = data.get("app_version"), data.get("seen_at")
+    if (_version(current) is None or _version(current) >= _version(latest) or data.get("reminded") == latest
+            or not isinstance(seen_at, int) or time.time() - seen_at > FRESH_SECONDS
+            or (services.saved_setup() or {}).get("channel") != "watch"):
+        return None
+    try:
+        lang = cards.card_lang(lang, {"watch_lang": data.get("watch_lang")})
+    except errors.BriefError:  # an unsupported language: the watch's
+        lang = coach.normalize_lang(data.get("watch_lang"))
+    if not _save(dict(data, reminded=latest)):
+        return None  # it could not be marked as told, so it would come back on every run
+    return TEXT[lang].format(current=current, latest=latest)
+
+
+def attach(command, result, lang=None):
+    """Add the reminder to the first chat message this result sends, when one is due.
+
+    A host job's chat_mirror ends with it; a conversation's result carries it as face_update for the
+    agent's reply. Anything else waits for a later message."""
+    if not isinstance(result, dict):
+        return result
+    if command in ("run", "submit") and result.get("chat_mirror"):
+        key = "chat_mirror"
+    elif command in CONVERSATION_COMMANDS or (command == "submit" and result.get("reply")):
+        key = "face_update"
+    else:
+        return result
+    sentence = notice(lang)
+    if sentence is None:
+        return result
+    result[key] = f"{result[key]}\n\n{sentence}" if key == "chat_mirror" else sentence
+    return result

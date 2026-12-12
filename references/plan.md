@@ -22,7 +22,8 @@ one. This plan belongs to PacePal; it does not read or change a Long Run Hybrid 
 4. **Validate it.** Run `coach validate --plan DRAFT`. Show the dated sessions, take edits, and
    validate again.
 5. **Save it after the user accepts that version.** Save it as the active plan and set
-   `GARMIN_COACH_PLAN`, or pass `--plan` to `setup` so the host jobs carry it.
+   `GARMIN_COACH_PLAN`, or pass `--plan` to `setup` so the host jobs carry it. When the user drops
+   the plan, run `setup` with `--no-plan` and make the host jobs match.
 
 ## Revise a plan
 

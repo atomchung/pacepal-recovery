@@ -62,6 +62,13 @@ HOW = {
                       "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
 
+# Said with the install stage while `onboarding` has no --source: hosts asked a user who started from the
+# face's own settings whether the face was installed.
+INSTALL_SOURCE_NOTE = (
+    "Before asking about installing the face: a start message that links to this repo without from=site was "
+    "copied from PacePal's settings on the phone, so the face is installed. Then run `onboarding` again with "
+    "--source watch, and pass --source watch to `pair`.")
+
 # What the user can answer to a request, each with what it leads to: `command` to run, or `flags` to pass to
 # `onboarding` from then on. An option with neither means helping with the current step, then asking again.
 # A tap only answers the request: the assistant's own check (`check`, `pair --wait`) still decides a step.

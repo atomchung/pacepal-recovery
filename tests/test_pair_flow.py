@@ -374,6 +374,7 @@ class PairFlowTest(support.CliCase):
         out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=broken, bridge_factory=self.agent)
         self.assertEqual((out["status"], out["code"]), ("code_issued", "WXYZ6789"))
         self.assertNotIn("first_cards", out)
+        self.assertIn("could not go with this code (RuntimeError)", out["next"]["say"])
 
     def test_cards_for_the_pairing_in_progress_use_its_pending_token(self):
         self.pair()
@@ -468,7 +469,7 @@ class PairFlowTest(support.CliCase):
         self.pair()
         res = self.setup_inferred()
         wake = res["config"]["schedule"]["wake"]
-        self.assertIn("leave the question whether it is right for later", res["next"]["say"])
+        self.assertIn("Do not ask yet whether it is right", res["next"]["say"])
         say = self.see_test_card()["next"]["say"]
         self.assertIn(f"{wake} is when the user usually woke", say)
         self.assertIn("In this reply, ask whether it is right", say)
@@ -479,7 +480,7 @@ class PairFlowTest(support.CliCase):
         self.pair()
         self.endpoints.stage = "watch_synced"
         self.pair("--wait", "0")
-        self.assertIn("leave the question whether it is right for later", self.setup_inferred()["next"]["say"])
+        self.assertIn("Do not ask yet whether it is right", self.setup_inferred()["next"]["say"])
 
     def test_after_the_first_card_the_wake_question_comes_with_the_jobs(self):
         self.garmin = usual_waker()
@@ -630,6 +631,61 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--new")
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
         self.assertEqual(posts(), 2)
+
+    def issue_with(self, tz=None, garmin=None):
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        return pairing.issue(conn, tz_name=tz, now=NOW, garmin_factory=garmin or self.garmin,
+                             bridge_factory=self.agent)
+
+    def test_a_code_issued_before_the_timezone_gets_its_first_cards_once_one_is_set(self):
+        out = self.issue_with()
+        self.assertNotIn("first_cards", out)
+        self.assertIn("Run `pair --tz <IANA name>`", out["next"]["say"])
+
+        out = self.issue_with(support.TZ)
+        self.assertEqual(out["status"], "code_pending")
+        self.assertNotIn("code", out)
+        first = out["first_cards"]
+        protocol.check(first, "run_result")
+        self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
+        self.assertTrue(state.load_task(self.task(first, "morning_card")["task_id"])["options"]["pairing"])
+        # Usually right after `pair --tz` in the same turn: the user may not have the code yet.
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
+                               [o["id"] for o in pairing.onboarding.CODE_OPTIONS])
+        self.assertIn("While the user enters the code", say)
+        self.assertIn("show it to them", say)
+        self.assertNotIn("--new", say)
+        self.assertNotIn("--tz", say)
+
+        again = self.issue_with(support.TZ)
+        self.assertEqual(again["status"], "code_pending")
+        self.assertNotIn("first_cards", again, "the cards already went with this code")
+
+    def test_a_waiting_code_whose_first_cards_failed_tries_them_again(self):
+        def broken():
+            raise RuntimeError("unexpected Garmin data")
+        out = self.issue_with(support.TZ, broken)
+        self.assertNotIn("first_cards", out)
+        self.assertIn("`pair --wait` prepares it once the watch shows its first card", out["next"]["say"])
+        out = self.issue_with(support.TZ, broken)
+        self.assertEqual(out["status"], "code_pending")
+        self.assertIn("could not go with this code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
+        self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
+
+    def test_a_bad_timezone_says_why_the_card_comes_later(self):
+        out = self.issue_with("Mars/Olympus")
+        self.assertEqual(out["status"], "code_issued")
+        self.assertNotIn("first_cards", out)
+        self.assertIn("Today's first card could not go with this code (", out["next"]["say"])
+
+    def test_a_new_code_gets_its_own_first_cards(self):
+        self.assertIn("first_cards", self.issue_with(support.TZ))
+        self.assertNotIn("first_cards", self.issue_with(support.TZ))
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        out = pairing.issue(conn, new=True, tz_name=support.TZ, now=NOW, garmin_factory=self.garmin,
+                            bridge_factory=self.agent)
+        self.assertEqual(out["status"], "code_issued")
+        self.assertIn("first_cards", out)
 
     def test_pair_again_after_the_watch_claimed_follows_it(self):
         self.pair()

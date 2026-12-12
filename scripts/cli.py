@@ -15,6 +15,7 @@ import time
 import coach
 import errors
 import evidence as ev
+import face_update
 import journal
 import onboarding
 import orchestrator as orch
@@ -84,14 +85,15 @@ def parse_args(argv):
     setup.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
                        help="highest background trigger this host supports: webhook, timer, cron or none")
     setup.add_argument("--tz", help=TZ_HELP)
-    setup.add_argument("--wake", help="usual wake time HH:MM (default: Garmin's 14-day median)")
+    setup.add_argument("--wake", help="usual wake time HH:MM (default: the saved time, else Garmin's 14-day median)")
     setup.add_argument("--buffer", type=int, help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
     setup.add_argument("--lang", choices=(*services.CARD_LANGS, services.FOLLOW_WATCH),
                        help="cards in en, zht or zhs instead of the watch's language; watch follows the watch again "
                             "(default: keep the saved choice)")
-    setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+    setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN; default: the saved plan)")
+    setup.add_argument("--no-plan", action="store_true", help="drop the saved plan: the jobs run without one")
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
     setup.add_argument("--host", choices=AGENT_HOSTS,
                        help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")
@@ -186,8 +188,8 @@ def parse_args(argv):
                     help="chat or watch (default: saved setup, else by token, else the user picks)")
     ob.add_argument("--once", action="store_true", help="the user wants a single reading; leave out daily delivery")
     ob.add_argument("--source", choices=PAIRING_SOURCES,
-                    help="where the user started, as for pair; watch (PacePal's phone settings) means the watch "
-                         "path with the face installed")
+                    help="where the user started, as for pair; watch (PacePal's settings message) means the "
+                         "watch path with the face installed")
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did; unconfirmed until the watch reports")
@@ -206,7 +208,8 @@ def parse_args(argv):
                            "WRIST_BRIDGE_TOKEN (never show it in chat)")
     pair.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy (or PACEPAL_AGENT_HOST)")
     pair.add_argument("--source", choices=PAIRING_SOURCES,
-                      help="where the user started: the from= value of the guide link in the start message")
+                      help="where the user started: site when the start message's link has from=site; watch "
+                           "for PacePal's settings message, which links to this repo without from=site")
     _card_options(pair)
 
     coach_cmd = sub.add_parser("coach")
@@ -478,5 +481,9 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
     if isinstance(result, errors.Stop):
         print(json.dumps(result.payload(), ensure_ascii=False), file=out)
         return result.code
+    try:
+        result = face_update.attach(args.command, result, getattr(args, "lang", None))
+    except Exception:  # the reminder never costs the result it rides on
+        pass
     print(json.dumps(result, ensure_ascii=False, indent=2), file=out)
     return errors.exit_code(errors.OK)
