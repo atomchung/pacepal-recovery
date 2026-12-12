@@ -426,13 +426,20 @@ def awaiting_first_card(token_file=None):
     return bool(marks.get("paired_at")) and not marks.get("test_card_seen_at")
 
 
-def wake_question(wake, wake_source, *, channel, token_file=None):
+def wake_question(wake, wake_source, *, channel, token_file=None, reused=False):
     """What `setup`'s `next` says about a wake time it took from Garmin, or None for one the user gave.
 
     While a watch pairing is under way the user is entering the code or waiting for the watch, so the
-    question moves to the reply after the watch shows its first card (`wake_question_after_card`)."""
+    question moves to the reply after the watch shows its first card (`wake_question_after_card`).
+    reused: the saved setup's time, kept by a run without --wake; the user is asked about it only once."""
     if wake_source != "garmin_median_14d":
         return None
+    if reused:
+        try:
+            if onboarding.load_marks(state.state_dir()).get("wake_asked_at"):
+                return None
+        except OSError:
+            pass
     if channel == "watch" and awaiting_first_card(token_file):
         state.mark_onboarding(reset=("wake_asked_at",))
         return WAKE_ASK_LATER.format(wake=wake)

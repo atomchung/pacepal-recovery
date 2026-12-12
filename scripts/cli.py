@@ -85,14 +85,15 @@ def parse_args(argv):
     setup.add_argument("--trigger", required=True, choices=services.TRIGGER_TIERS,
                        help="highest background trigger this host supports: webhook, timer, cron or none")
     setup.add_argument("--tz", help=TZ_HELP)
-    setup.add_argument("--wake", help="usual wake time HH:MM (default: Garmin's 14-day median)")
+    setup.add_argument("--wake", help="usual wake time HH:MM (default: the saved time, else Garmin's 14-day median)")
     setup.add_argument("--buffer", type=int, help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
     setup.add_argument("--lang", choices=(*services.CARD_LANGS, services.FOLLOW_WATCH),
                        help="cards in en, zht or zhs instead of the watch's language; watch follows the watch again "
                             "(default: keep the saved choice)")
-    setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN)")
+    setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN; default: the saved plan)")
+    setup.add_argument("--no-plan", action="store_true", help="drop the saved plan: the jobs run without one")
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
     setup.add_argument("--host", choices=AGENT_HOSTS,
                        help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")

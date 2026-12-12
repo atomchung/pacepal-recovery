@@ -600,21 +600,28 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     saved = services.saved_setup()
     tz = timezone(args.tz)
     now = parse_now(args.now, tz)
+    if args.plan and args.no_plan:
+        raise errors.BriefError(errors.CONFIG, "--plan and --no-plan exclude each other")
+    # Re-running setup keeps the saved choices that this run does not name.
+    saved_sched = (saved or {}).get("schedule") or {}
+    reused = False
     if args.wake:
         parse_hhmm(args.wake, "--wake")
         wake, wake_source = args.wake.strip(), "explicit"
+    elif saved_sched.get("wake") and saved_sched.get("wake_source") in ("explicit", "garmin_median_14d"):
+        # The time the user gave, or Garmin's that they were asked about: changing another choice keeps it.
+        wake, wake_source, reused = saved_sched["wake"], saved_sched["wake_source"], True
     else:
         inferred = _infer_wake_from_garmin(args.key_file, tz, now, garmin_factory=garmin_factory)
         wake, wake_source = (inferred, "garmin_median_14d") if inferred else (services.DEFAULT_WAKE, "default")
-    # Re-running setup keeps saved bedtime and evening choices that this run does not name.
-    saved_sched = (saved or {}).get("schedule") or {}
     buffer_min = args.buffer if args.buffer is not None else saved_sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else saved_sched.get("lead_min", services.DEFAULT_LEAD_MIN)
     evening_at = (args.evening_at or saved_sched.get("evening_at") or services.DEFAULT_EVENING_AT).strip()
     parse_hhmm(evening_at, "--evening-at")
     enabled = list(dict.fromkeys(args.services or (
         services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES)))
-    plan_path = args.plan or (saved or {}).get("plan_path") or os.environ.get("GARMIN_COACH_PLAN") or None
+    plan_path = None if args.no_plan else (args.plan or (saved or {}).get("plan_path")
+                                           or os.environ.get("GARMIN_COACH_PLAN") or None)
     host = agent_host(args.host)
     # The card language the user chose over the watch's, kept until `--lang watch` drops it.
     lang = (saved or {}).get("lang") if args.lang is None else None if args.lang == services.FOLLOW_WATCH else args.lang
@@ -641,7 +648,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
     # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
-    wake_say = wake_question(wake, wake_source, channel=args.channel, token_file=args.token_file)
+    wake_say = wake_question(wake, wake_source, channel=args.channel, token_file=args.token_file, reused=reused)
     if args.channel == "watch" and first_cards_due(args.token_file):
         # A pairing that finished without a timezone sent no first cards; without this the first
         # scheduled run, often the next morning, would be the first card the user sees.

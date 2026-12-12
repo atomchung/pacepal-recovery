@@ -181,6 +181,47 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(again["required_triggers"][-1]["time_local"], "21:00")
         self.assertIn("--buffer 20 --lead 45", again["required_triggers"][0]["command"])
 
+    def test_rerunning_setup_without_wake_keeps_the_saved_time(self):
+        self.garmin = garmin(wake="07:15")
+        self.setup_jobs("watch", "cron", wake="06:30")
+        # Changing another choice keeps the time the user gave instead of taking Garmin's again.
+        again = self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--lang", "zht",
+                        "--now", "2026-01-10T09:00:00+08:00")
+        self.assertEqual((again["config"]["schedule"]["wake"], again["config"]["schedule"]["wake_source"]),
+                         ("06:30", "explicit"))
+        self.assertEqual(again["required_triggers"][0]["time_local"], "06:45")
+        self.assertNotIn("next", again)
+
+    def test_a_wake_time_from_garmin_is_asked_about_once_across_reruns(self):
+        self.garmin = garmin(wake="07:15")
+        argv = ("setup", "--channel", "chat", "--tz", TZ, "--trigger", "cron", "--now", "2026-01-10T09:00:00+08:00")
+        self.assertIn("07:15 is when the user usually woke", self.ok(*argv)["next"]["say"])
+        self.garmin = garmin(wake="07:40")  # Garmin's median moved; the saved time stays
+        again = self.ok(*argv)
+        self.assertEqual((again["config"]["schedule"]["wake"], again["config"]["schedule"]["wake_source"]),
+                         ("07:15", "garmin_median_14d"))
+        self.assertNotIn("next", again)
+
+    def test_a_default_wake_time_is_taken_from_garmin_once_it_has_history(self):
+        self.garmin = support.FakeGarmin(nights=[])
+        argv = ("setup", "--channel", "chat", "--tz", TZ, "--trigger", "cron", "--now", "2026-01-10T09:00:00+08:00")
+        self.assertEqual(self.ok(*argv)["config"]["schedule"]["wake_source"], "default")
+        self.garmin = garmin(wake="07:15")
+        self.assertEqual(self.ok(*argv)["config"]["schedule"]["wake"], "07:15")
+
+    def test_no_plan_drops_the_saved_plan(self):
+        plan = str(self.root / "plan.json")
+        with open(plan, "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        self.setup_jobs("watch", "webhook", "--plan", plan)
+        res = self.setup_jobs("watch", "webhook", "--no-plan")
+        self.assertNotIn("plan_path", res["config"])
+        self.assertTrue(all("--plan" not in job["command"] for job in res["required_triggers"]))
+        self.assertNotIn("plan_path", self.setup_jobs("watch", "webhook")["config"])
+        code, out = self.call("setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--plan", plan,
+                              "--no-plan")
+        self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
+
     def test_setup_commands_carry_the_plan_and_keep_it_on_rerun(self):
         plan = str(self.root / "my plan.json")
         with open(plan, "w", encoding="utf-8") as handle:
