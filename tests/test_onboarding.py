@@ -128,6 +128,16 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
         self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
+        self.assertNotIn("note", result)
+
+    def test_the_install_question_without_a_source_says_how_to_spot_the_watch_start_message(self):
+        result = self.progress("--channel", "watch", garmin=False)
+        self.assertEqual(result["current_stage"], "install")
+        self.assertIn("--source watch", result["note"])
+        self.assertIn("without from=site", result["note"])
+        # A known start (site) or a later stage has nothing to add.
+        self.assertNotIn("note", self.progress("--channel", "watch", "--source", "site", garmin=False))
+        self.assertNotIn("note", self.progress("--channel", "chat", garmin=False))
 
     def test_a_saved_setup_or_a_pairing_settles_the_path(self):
         self.paired()

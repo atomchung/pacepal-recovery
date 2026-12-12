@@ -589,6 +589,8 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         state.mark_onboarding(test_card_seen_at=int(now.timestamp()) if seen else None)
     if bridge[1] and pairing is None:
         result["bridge_problem"] = bridge[1]
+    if result["current_stage"] == "install" and args.source is None:
+        result["note"] = onboarding.INSTALL_SOURCE_NOTE
     return result
 
 
