@@ -639,6 +639,7 @@ class PairFlowTest(support.CliCase):
     def test_a_code_issued_before_the_timezone_gets_its_first_cards_once_one_is_set(self):
         out = self.issue_with()
         self.assertNotIn("first_cards", out)
+        self.assertIn("Run `pair --tz <IANA name>`", out["next"]["say"])
 
         out = self.issue_with(support.TZ)
         self.assertEqual(out["status"], "code_pending")
@@ -648,6 +649,8 @@ class PairFlowTest(support.CliCase):
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
         self.assertTrue(state.load_task(self.task(first, "morning_card")["task_id"])["options"]["pairing"])
         self.assertIn("While the user enters the code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
+
+        self.assertNotIn("--tz", out["next"]["say"])
 
         again = self.issue_with(support.TZ)
         self.assertEqual(again["status"], "code_pending")

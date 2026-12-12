@@ -94,6 +94,9 @@ FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and sub
 FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
                          "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
                          "takes the code.")
+FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
+                       "name>` with the user's timezone now: the code stays the same, and that result carries the "
+                       "card.")
 WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
@@ -309,6 +312,7 @@ def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
     Bridge holds them until the claim. A failure leaves the result as it is: the code is issued and saved,
     and the next `pair` tries again."""
     if not (options.tz or os.environ.get("GARMIN_BRIEF_TZ", "").strip()):
+        result["next"]["say"] += " " + FIRST_CARDS_NEED_TZ
         return
     try:
         cards = first_cards(options, now, garmin_factory, bridge_factory, command="pair")
