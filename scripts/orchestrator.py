@@ -111,10 +111,17 @@ class Context:
 
 
 def watch_status(ctx):
-    """Bridge status, refusing a Bridge that does not speak this checkout's contract version."""
+    """Bridge status, refusing a Bridge older than this checkout's contract version.
+
+    A newer Bridge is accepted: it only adds to the contract, so a checkout released before a
+    Bridge deploy keeps writing cards until it updates.
+    """
     status = ctx.bridge.status()
-    if status.get("contract_version") != limits.CONTRACT_VERSION:
-        raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report contract version {limits.CONTRACT_VERSION}")
+    version = status.get("contract_version")
+    if type(version) is not int or version < limits.CONTRACT_VERSION:
+        raise errors.BriefError(
+            errors.CONFIG,
+            f"Wrist Bridge reports contract version {version}; this assistant needs {limits.CONTRACT_VERSION} or later")
     ctx.status = status
     face_update.remember(status)
     return status

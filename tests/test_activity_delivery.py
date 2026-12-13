@@ -8,6 +8,7 @@ from unittest import mock
 import support
 import errors
 import evidence
+import limits
 import orchestrator
 from support import DAY, TZ, workout
 
@@ -456,12 +457,20 @@ class ActivityDeliveryTest(support.CliCase):
                 self.assertEqual(task["evidence"]["bedtime_context"], expected)
                 self.assertEqual((self.bridge.put_calls, self.bridge.checkin_calls), ([], []))
 
-    def test_a_bridge_on_another_contract_version_is_refused_before_writing(self):
-        status = dict(self.bridge.status(), contract_version=2)
+    def test_a_bridge_on_an_older_contract_version_is_refused_before_writing(self):
+        status = self.bridge.status()
+        for version in (limits.CONTRACT_VERSION - 1, None, "3"):
+            with self.subTest(version=version):
+                self.bridge.status = lambda: dict(status, contract_version=version)
+                code, out = self.activity("20:00")
+                self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
+                self.assertEqual(self.bridge.put_calls, [])
+
+    def test_a_bridge_on_a_newer_contract_version_still_gets_cards(self):
+        status = dict(self.bridge.status(), contract_version=limits.CONTRACT_VERSION + 1)
         self.bridge.status = lambda: status
-        code, out = self.activity("20:00")
-        self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
-        self.assertEqual(self.bridge.put_calls, [])
+        _, task = self.prepare("20:00")
+        self.assertEqual(task["evidence"]["activity"]["id"], 101)
 
     def test_withdraw_clears_todays_workout_card(self):
         code, out = self.call("activity", "--withdraw", "--tz", TZ, "--now", at("21:00"))
