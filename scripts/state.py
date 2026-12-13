@@ -9,6 +9,8 @@ Credentials live in ~/.config/garmin (or the paths the user names).
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import pathlib
@@ -71,6 +73,31 @@ def write_private_json(path, data):
     return write_private_text(path, json.dumps(data, ensure_ascii=False))
 
 
+@contextlib.contextmanager
+def locked(file, wait=None):
+    """Hold `file` for one read-change-write, so overlapping runs (a webhook run and a scheduled one)
+    cannot lose each other's change. The lock is advisory and lasts until the block ends or the
+    process exits.
+
+    wait: seconds to wait for another writer before OSError; None waits as long as it takes."""
+    file = pathlib.Path(file)
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(file.with_name(f".{file.name}.lock"), "a", encoding="utf-8") as handle:
+        deadline = None if wait is None else time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if deadline is None else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OSError(f"{file.name} is busy with another write") from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def read_private_text(path):
     try:
         return pathlib.Path(path).expanduser().read_text(encoding="utf-8").strip()
@@ -106,9 +133,10 @@ def mark_onboarding(*, reset=(), **marks):
     """Record setup evidence for `onboarding`; a state directory that cannot be written is ignored."""
     try:
         directory = state_dir()
+        with locked(directory / onboarding.MARKS_FILE):
+            return onboarding.record(directory, write_private_json, reset=reset, **marks)
     except OSError:
         return None
-    return onboarding.record(directory, write_private_json, reset=reset, **marks)
 
 
 # ---------- tasks handed to the agent ----------
@@ -182,15 +210,16 @@ def chat_delivered(day, slot, item=None):
 
 
 def record_chat(day, slot, item=None):
-    days = chat_ledger()
-    entry = days.setdefault(day, {})
-    if item is None:
-        entry[slot] = True
-    else:
-        entry[slot] = sorted(set(entry.get(slot) or []) | {str(item)})
-    keep = sorted(days)[-CHAT_KEEP_DAYS:]
-    write_private_json(state_dir() / CHAT_LEDGER,
-                       {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
+    with locked(state_dir() / CHAT_LEDGER):
+        days = chat_ledger()
+        entry = days.setdefault(day, {})
+        if item is None:
+            entry[slot] = True
+        else:
+            entry[slot] = sorted(set(entry.get(slot) or []) | {str(item)})
+        keep = sorted(days)[-CHAT_KEEP_DAYS:]
+        write_private_json(state_dir() / CHAT_LEDGER,
+                           {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
 
 
 UPDATE_NOTICE = "update_notice.json"

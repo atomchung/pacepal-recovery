@@ -12,14 +12,11 @@ when the user gave them. Writes drop the entries no longer in force, so expired 
 """
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
-import fcntl
 import json
 import os
 import pathlib
 import re
-import time
 
 import state
 
@@ -125,28 +122,9 @@ def readable(file=None):
         return False
 
 
-@contextlib.contextmanager
 def _locked(file=None, wait=None):
-    """Hold the notes for one read-change-write, so two writers cannot lose each other's change.
-
-    wait: seconds to wait for another writer before OSError; None waits as long as it takes."""
-    file = file or path()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    lock = file.with_name(f".{file.name}.lock")
-    with open(lock, "a", encoding="utf-8") as handle:
-        deadline = None if wait is None else time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | (0 if deadline is None else fcntl.LOCK_NB))
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise OSError("the notes are busy with another write") from None
-                time.sleep(0.05)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    """Hold the notes for one read-change-write (state.locked)."""
+    return state.locked(file or path(), wait)
 
 
 def save(notes, file=None):
