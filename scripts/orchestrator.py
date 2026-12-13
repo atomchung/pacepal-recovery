@@ -523,13 +523,13 @@ def tonight_bedtime_card(ctx, status):
     return night if night and night.get("state") == "bedtime" else None
 
 
-def activity_watch(ctx, *, activity_id=None, catch_up=False):
+def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
     """The oldest workout not handled yet goes to the agent; the rest follow as further tasks.
 
     The task also carries today's advice and tonight's bedtime card when Wrist Bridge has them, so
     the agent rewrites them together with the review. catch_up: after pairing or a submit, say
     nothing to Bridge when no workout is new."""
-    status = watch_status(ctx)
+    status = status if status is not None else watch_status(ctx)
     today = ctx.today
     handled = {r["delivery_key"] for r in status["activity_receipts"] if r["for_date"] == today}
     token = ctx.bridge.token
@@ -570,13 +570,13 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False):
                 [task])
 
 
-def activity_chat(ctx, *, activity_id=None):
+def activity_chat(ctx, *, activity_id=None, catch_up=False):
     """The next workout this machine has not reviewed in chat yet."""
     today = ctx.today
     handled = {i for i in (state.chat_ledger().get(today) or {}).get("activities") or []}
     facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, handled, requested_id=activity_id)
     if isinstance(facts, errors.Stop):
-        return Step.stopped("activity", facts)
+        return Step([]) if catch_up else Step.stopped("activity", facts)
     facts.pop("pending")
     activity_context(ctx, None, facts, ctx.plan())
     context_evidence(ctx, facts, chat=True)
@@ -588,15 +588,44 @@ def activity_chat(ctx, *, activity_id=None):
 # ---------- flows ----------
 
 def morning_flow(ctx, host_jobs=None):
-    """The morning job: the card (or chat summary), and the bedtime card when the morning is settled."""
-    if ctx.options.channel != "watch":
-        return [morning_chat(ctx)]
-    step = morning_watch(ctx, host_jobs=host_jobs)
-    steps = [step]
-    settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
-    if settled and "bedtime" in ctx.options.services:
-        steps.append(bedtime_watch(ctx))
+    """The morning job: the card (or chat summary), the bedtime card when the morning is settled,
+    and a catch-up check for today's completed workouts so midday workouts are reviewed on the next
+    check rather than waiting until evening (#102). Triggers decide when to check, not which enabled
+    service to ignore."""
+    watch = ctx.options.channel == "watch"
+    if not watch:
+        steps = [morning_chat(ctx)]
+    else:
+        step = morning_watch(ctx, host_jobs=host_jobs)
+        steps = [step]
+        settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
+        if settled and "bedtime" in ctx.options.services:
+            steps.append(bedtime_watch(ctx))
+    if "activity" in ctx.options.services:
+        # Reuse the run's Bridge status when morning_watch read it and bedtime_watch did not write.
+        cached = ctx.status if watch and len(steps) == 1 else None
+        steps.append(activity_watch(ctx, catch_up=True, status=cached) if watch else activity_chat(ctx, catch_up=True))
     return steps
+
+
+def _ready_morning_catchup(ctx):
+    """During an activity wake, also hand out today's morning card when last night's sleep is ready
+    and no morning card or closed check-in exists yet (#102). Never sends an awaiting_sleep check-in
+    or forces a card before sleep arrives."""
+    if ctx.options.channel != "watch" or "morning" not in ctx.options.services:
+        return []
+    status = ctx.status if ctx.status is not None else watch_status(ctx)
+    today = ctx.today
+    if slot_card(status, "morning", today) or slot_checked_in(status, "morning", today):
+        return []
+    if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+        return []
+    history = ev.sleep_history(ctx.garmin, ctx.now.date())
+    if ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"]):
+        return []
+    step, facts = morning_card_task(ctx, status, history)
+    add_journal_question(ctx, step, facts)
+    return [step]
 
 
 def evening_flow(ctx):
@@ -796,6 +825,7 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
                  else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
     elif reason == "activity_completed":
         steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
+        steps += _ready_morning_catchup(ctx)
     elif slot == "evening":
         steps = evening_flow(ctx)
     else:

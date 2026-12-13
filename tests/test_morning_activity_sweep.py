@@ -1,0 +1,77 @@
+"""Scheduled morning checks and webhook wakes also pick up other enabled services (#102)."""
+import json
+import unittest
+
+import support
+from support import DAY, NIGHTS, NIGHTS_BEFORE_SYNC, TZ, FakeBridge, FakeGarmin
+
+import services
+
+
+def _run_flags(slot, *extra):
+    return ("run", slot, "--jobs-version", str(services.JOBS_VERSION), "--channel", "watch",
+            "--trigger", "cron", "--tz", TZ, "--services", "morning", "bedtime", "activity", "journal", *extra)
+
+
+def _midday_workout():
+    return {
+        "activityId": 25378837104,
+        "activityName": "Back Strength",
+        "startTimeLocal": f"{DAY} 12:32:00",
+        "startTimeGMT": f"{DAY} 04:32:00",
+        "elapsedDuration": 3720,
+        "duration": 3720,
+        "averageHR": 84,
+        "activityType": {"typeKey": "strength_training"},
+    }
+
+
+class MorningActivitySweepTest(support.CliCase):
+    def test_midday_workout_is_reviewed_on_next_morning_check_even_while_sleep_missing(self):
+        garmin = FakeGarmin(nights=NIGHTS_BEFORE_SYNC, acts=[_midday_workout()])
+        bridge = FakeBridge()
+        # 14:40 morning check: sleep is still missing, but the 13:34 workout is already in Garmin.
+        res = self.ok(*_run_flags("morning", "--now", f"{DAY}T14:40"), garmin=garmin, bridge=bridge)
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["activity_card"])
+        # Morning still checked in awaiting_sleep and did NOT force a morning card.
+        self.assertEqual(bridge.checkins["morning"]["result"], "awaiting_sleep")
+
+        # Submit the workout review; the 20:00 evening run must NOT review it again.
+        task = self.task(res, "activity_card")
+        code, _ = self.submit(task, {"detail": "Solid 62 min back session."}, now=f"{DAY}T14:41", bridge=bridge)
+        self.assertEqual(code, 0)
+        evening = self.ok(*_run_flags("evening", "--now", f"{DAY}T20:00"), garmin=garmin, bridge=bridge)
+        self.assertNotIn("activity_card", [t["kind"] for t in evening["tasks"]])
+
+    def test_morning_check_with_no_workout_keeps_awaiting_sleep_unchanged(self):
+        garmin = FakeGarmin(nights=NIGHTS_BEFORE_SYNC, acts=[])
+        bridge = FakeBridge()
+        res = self.ok(*_run_flags("morning", "--now", f"{DAY}T09:00"), garmin=garmin, bridge=bridge)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["tasks"], [])
+        self.assertEqual(bridge.checkins["morning"]["result"], "awaiting_sleep")
+
+    def test_activity_webhook_wake_also_picks_up_ready_morning_card(self):
+        garmin = FakeGarmin(nights=NIGHTS, acts=[_midday_workout()])
+        bridge = FakeBridge()
+        event = json.dumps({"reason": "activity_completed", "at": 1768020000})
+        res = self.ok("run", "webhook", "--jobs-version", str(services.JOBS_VERSION), "--channel", "watch",
+                      "--trigger", "webhook", "--tz", TZ, "--services", "morning", "bedtime", "activity",
+                      "--now", f"{DAY}T14:00", stdin=event, garmin=garmin, bridge=bridge)
+        kinds = [t["kind"] for t in res["tasks"]]
+        self.assertIn("activity_card", kinds)
+        self.assertIn("morning_card", kinds)
+
+    def test_activity_webhook_wake_does_not_force_morning_when_sleep_missing(self):
+        garmin = FakeGarmin(nights=NIGHTS_BEFORE_SYNC, acts=[_midday_workout()])
+        bridge = FakeBridge()
+        event = json.dumps({"reason": "activity_completed", "at": 1768020000})
+        res = self.ok("run", "webhook", "--jobs-version", str(services.JOBS_VERSION), "--channel", "watch",
+                      "--trigger", "webhook", "--tz", TZ, "--services", "morning", "bedtime", "activity",
+                      "--now", f"{DAY}T14:00", stdin=event, garmin=garmin, bridge=bridge)
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["activity_card"])
+        self.assertIsNone(bridge.checkins["morning"])
+
+
+if __name__ == "__main__":
+    unittest.main()
