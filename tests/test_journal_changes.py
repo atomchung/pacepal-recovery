@@ -73,6 +73,15 @@ class SwapRuleTest(unittest.TestCase):
         del answers[days[0]]
         self.assertEqual(self.due(answers, flat), [])  # 89 days
 
+    def test_feel_stays_until_the_user_asks(self):
+        # The weekly review compares the recovery score with it: same answers or no link keep it.
+        days = days_before(TODAY, 90)
+        self.assertEqual(self.due({d: {"feel_today": "4"} for d in days},
+                                  [{"id": "feel_today", "visible": False, "comparable": True, "measures": {}}]), [])
+        jc.drop_request(self.personal, "feel_today", TODAY)
+        due = jc.swap_due(self.personal, self.questions, {}, TODAY + dt.timedelta(days=1))
+        self.assertEqual(due, [{"id": "feel_today", "reason": "user_said"}])
+
     def test_user_said_it_does_not_apply_swaps_the_next_morning(self):
         jc.drop_request(self.personal, "caffeine_last", TODAY)
         self.assertEqual(self.due({}), [])
@@ -251,14 +260,14 @@ class AddQuestionTest(unittest.TestCase):
         self.assertEqual(self.personal["questions"][3], {"id": "worked_late", "since": TODAY.isoformat()})
         self.assertEqual(self.personal["retired"][-1]["reason"], "replaced")
 
-    def test_on_a_tie_the_longest_asked_goes_and_symptoms_never(self):
+    def test_on_a_tie_the_longest_asked_goes_and_symptoms_and_feel_never(self):
         change = jc.add_question(self.personal, self.library, "worked_late", TODAY)
-        self.assertEqual(change["out"], "feel_today")
+        self.assertEqual(change["out"], "alcohol")
         tomorrow = TODAY + dt.timedelta(days=1)
         change = jc.add_question(self.personal, self.library, "stress", tomorrow)
-        self.assertEqual(change["out"], "alcohol")
+        self.assertEqual(change["out"], "caffeine_last")
         self.assertIn("worked_late", [q["id"] for q in self.personal["questions"]])
-        self.assertEqual(self.personal["questions"][0], {"id": "symptoms"})
+        self.assertEqual(self.personal["questions"][:2], [{"id": "symptoms"}, {"id": "feel_today"}])
 
     def test_room_left_appends_and_a_custom_question_works(self):
         personal = {"version": 1, "questions": [{"id": "symptoms"}, {"id": "feel_today"}]}
@@ -326,8 +335,8 @@ class ChangeCommandTest(support.CliCase):
         code, out = self.change("--kind", "not_applicable", "--question", "caffeine_last")
         self.assertEqual((code, out["swap_on"]), (0, "2026-12-15"))
         code, out = self.change("--kind", "add", "--question", "worked_late")
-        self.assertEqual((out["change"]["in"], out["change"]["out"]), ("worked_late", "feel_today"))
-        self.assertEqual(out["questions"], ["symptoms", "worked_late", "alcohol", "caffeine_last", "late_meal"])
+        self.assertEqual((out["change"]["in"], out["change"]["out"]), ("worked_late", "alcohol"))
+        self.assertEqual(out["questions"], ["symptoms", "feel_today", "worked_late", "caffeine_last", "late_meal"])
         custom = '{"id":"custom_overtime","prompt":"昨天加班到幾點？","usual":["none"],' \
                  '"options":[{"value":"none","label":"沒加班"},{"value":"after_21","label":"21 點後"}]}'
         code, out = self.change("--kind", "add", "--custom", custom)

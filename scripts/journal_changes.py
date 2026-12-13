@@ -26,6 +26,7 @@ import datetime as dt
 import secrets
 
 import journal
+import weekly_review
 
 SAME_ANSWER_RUN = 14
 NO_LINK_DAYS = 90
@@ -111,7 +112,8 @@ def swap_due(personal, questions, by_date, today, link_entries=None):
     """The questions to swap this morning, each with the first reason that applies.
 
     `questions` is the resolved set, `today` the morning's date. Without `link_entries` (journal.links
-    over the last NO_LINK_DAYS) the no-link rule is not checked. The question on symptoms stays."""
+    over the last NO_LINK_DAYS) the no-link rule is not checked. The question on symptoms stays, and
+    the one on feel leaves only when the user asks: the weekly review compares the recovery score with it."""
     today = dt.date.fromisoformat(_iso(today))
     links = {e["id"]: e for e in link_entries or []}
     drop = personal.get("drop") or {}
@@ -122,6 +124,8 @@ def swap_due(personal, questions, by_date, today, link_entries=None):
         answers = counted_answers(q, by_date, today)
         if q["id"] in drop and drop[q["id"]] < today.isoformat():
             reason = "user_said"
+        elif q["id"] == weekly_review.FEEL_ID:
+            continue
         elif len(answers) >= SAME_ANSWER_RUN and len({v for _, v in answers[-SAME_ANSWER_RUN:]}) == 1:
             reason = "same_answer"
         elif (q["id"] in links and answers and not links[q["id"]]["visible"]
@@ -267,7 +271,8 @@ def add_question(personal, library, item, today, link_entries=None):
 
 
 def weakest(personal, library, link_entries=None):
-    """The question that shows the least link to the next mornings, the earliest asked on a tie."""
+    """The question that shows the least link to the next mornings, the earliest asked on a tie; the one
+    on feel only when no other can go."""
     questions, _ = journal.validate_personal(personal, library)
     links = {e["id"]: e for e in link_entries or []}
     ranked = []
@@ -275,8 +280,9 @@ def weakest(personal, library, link_entries=None):
         if q["required"]:
             continue
         strength = journal.link_strength(links[q["id"]]) if q["id"] in links else 0.0
-        ranked.append((strength, q.get("since") or "", _index(personal, q["id"]), q["id"]))
-    return min(ranked)[3] if ranked else None
+        ranked.append((q["id"] == weekly_review.FEEL_ID, strength, q.get("since") or "", _index(personal, q["id"]),
+                       q["id"]))
+    return min(ranked)[-1] if ranked else None
 
 
 def revert(personal, library, qid, today):
