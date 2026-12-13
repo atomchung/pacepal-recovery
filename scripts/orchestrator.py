@@ -759,8 +759,12 @@ def update_notice(ctx, slot, mismatch, choices):
     again only keeps the commands current. This machine keeps the job version the user was told about;
     a host whose runs start on fresh machines hands the task out again, and the conversation shows it
     was sent. mismatch: services.job_mismatch; choices: the job's flags for setup."""
-    changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
-    if not changes or state.update_notice_version() == services.JOBS_VERSION:
+    # Announce only what changed since the later of the job's version and the version already told,
+    # so a job left on an old version never repeats a notice the user heard.
+    told = state.update_notice_version()
+    since = max(mismatch["jobs_version"] or 0, told if type(told) is int else 0)
+    changes = services.job_changes(since, choices.get("--channel"))
+    if not changes:
         return None  # nothing this user would notice, or already told
     evidence = {"kind": OUTDATED, "date": ctx.today, "job": slot, **mismatch, "job_choices": choices,
                 "changes": changes}

@@ -301,6 +301,18 @@ class RunEntrypointTest(support.CliCase):
         res = self.ok("run", "webhook", "--tz", TZ, "--now", "2026-01-12T08:00:00+08:00", stdin={"reason": "ping"})
         self.assertEqual(res["tasks"], [])
 
+    def test_the_update_notice_never_repeats_a_change_the_user_was_told(self):
+        current = ["--channel", "watch", "--trigger", "cron", "--tz", TZ, "--services", "morning"]
+        state.record_update_notice(2)  # the user heard the version-2 change
+        # A job still on version 1 after the bump to 3: the watch has nothing new since version 2.
+        res = self.ok("run", "morning", "--jobs-version", "1", *current, "--now", "2026-01-10T08:00:00+08:00")
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card"])
+        # A change after the version told is still announced, and only that change.
+        later = {**services.JOBS_CHANGES[3], "watch": "a later watch change"}
+        with patch.dict(services.JOBS_CHANGES, {3: later}):
+            task = self.outdated("morning", "--jobs-version", "1", *current)
+        self.assertEqual(task["evidence"]["changes"], ["a later watch change"])
+
     def test_every_command_setup_prints_carries_this_jobs_version_and_runs(self):
         jobs = self.setup_jobs("watch", "cron")["required_triggers"]
         for job in jobs:
