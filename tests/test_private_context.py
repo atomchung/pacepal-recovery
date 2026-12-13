@@ -378,6 +378,13 @@ class AskOnceTest(support.CliCase):
         self.assertEqual(self.asked(), "2026-01-10")
         self.assertNotIn("review", self.ok(*argv)["private_context"]["facts"][0])
 
+    def test_a_preview_shows_the_fact_as_claimed(self):
+        real = private_context.evidence
+        with mock.patch.object(private_context, "evidence", lambda *a, **k: dict(real(*a, **k), facts=[])):
+            out = self.ok("morning", "--preview", "--tz", TZ, "--now", NOW)
+        self.assertEqual([(f["id"], f["review"]) for f in out["private_context"]["facts"]], [("c1", True)])
+        self.assertIn("右膝下坡會痛", out["private_context"]["facts"][0]["question"])
+
     def test_a_skipped_chat_message_asks_nothing(self):
         task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")
         self.submit(task, {"decision": "skip"}, now=NOW)

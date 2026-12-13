@@ -144,13 +144,14 @@ def context_evidence(ctx, facts, chat=False, claim=False):
     """The facts from the user's private notes still in force (private_context). chat: a chat task,
     whose message asks once about the undated facts due for review; delivering it records the question.
     claim: a reply with no submit (a --preview the agent answers in chat), so the question is recorded now."""
-    claimed = {f["id"] for f in private_context.claim_review(ctx.now)} if claim else set()
-    facts["private_context"] = private_context.evidence(ctx.now, review=chat)
-    for fact in facts["private_context"]["facts"]:
-        if fact["id"] in claimed:
-            fact["review"] = True
+    claimed = {f["id"]: dict(f, review=True) for f in private_context.claim_review(ctx.now)} if claim else {}
+    notes = private_context.evidence(ctx.now, review=chat)
+    # A claimed fact is shown as the claim recorded it, even if the notes changed or failed since.
+    shown = [claimed.pop(f["id"], f) for f in notes["facts"]] + list(claimed.values())
+    for fact in shown:
         if fact.get("review"):
             fact["question"] = review_questions([fact], card_lang(ctx.options.lang, None))
+    facts["private_context"] = dict(notes, facts=shown, status="ok" if shown else notes["status"])
     return facts
 
 
