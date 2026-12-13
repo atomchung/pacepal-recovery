@@ -91,6 +91,18 @@ class CardPayloadTest(support.CliCase):
                 self.assertIn("the score sets the highest pose", out["error"]["message"])
                 self.assertEqual(bridge.put_calls, [])
 
+    def test_without_a_score_the_highest_pose_is_easy(self):
+        code, out, bridge = self.morning({"detail": "Go.", "sub": "Tempo 40min", "headline": "MY CALL",
+                                          "recovery_score": None, "state": "push"})
+        self.assertEqual((code, out["field"], bridge.put_calls), (errors.exit_code(errors.CONFIG), "state", []))
+        self.assertIn("needs a recovery score", out["error"]["message"])
+        for state in ("easy", "rest"):
+            with self.subTest(state=state):
+                code, out, bridge = self.morning({"detail": "Keep it light.", "sub": "Walk 30min", "headline": "MY CALL",
+                                                  "recovery_score": None, "state": state})
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.sent("morning", bridge)["state"], state)
+
     def test_an_easier_state_needs_a_headline(self):
         code, out, bridge = self.morning({"detail": "Keep today easy.", "sub": "Easy 30min",
                                           "recovery_score": 80, "state": "easy"})

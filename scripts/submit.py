@@ -170,9 +170,10 @@ def morning_input(data, lang, sessions, current=None, unworn=False, score=None):
     pose = data.get("state")
     day_score = score if score is not None else ((current or {}).get("recovery_data") or {}).get("score")
     band = resolve_morning_card_style(None, day_score)[0] if day_score is not None else None
-    if band is not None and POSE_ORDER.get(pose, -1) > POSE_ORDER[band]:
+    if POSE_ORDER.get(pose, -1) > POSE_ORDER[band or "easy"]:
         raise invalid("state", f"state {pose} is above the pose of today's recovery score {day_score} ({band}); "
-                               f"the score sets the highest pose, so send {band} or an easier one")
+                               f"the score sets the highest pose, so send {band} or an easier one"
+                      if band else f"state {pose} needs a recovery score: without one today, send easy or rest")
     keeps_pose = current is not None and pose == current.get("state")
     if pose is not None and band is not None and pose != band and headline is None and not keeps_pose:
         raise invalid("headline", f"state {pose} is easier than the pose of today's recovery score ({band}); "

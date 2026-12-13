@@ -66,7 +66,7 @@ _INPUT = {
                     "rules": ["The program computed the recovery score (evidence recovery_score); its pose is the "
                               "highest the card can show. Without headline the face shows the score.",
                               "An easier state needs a headline that says why.",
-                              "Without a recovery score in the evidence, headline is required."]},
+                              "Without a recovery score in the evidence, headline is required and state is easy or rest."]},
         "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
     },
     "morning_refresh": {
@@ -75,7 +75,8 @@ _INPUT = {
                     "rules": ["The card replaces today's advice: on the face when the evidence says on_face, "
                               "otherwise quietly on the long-press.",
                               "Leave out headline so the face keeps the morning's call; send one only with a "
-                              "changed state, which needs it. The morning's recovery score stays and caps the state."]},
+                              "changed state, which needs it. The morning's recovery score "
+                              "(current_card recovery_score) stays and caps the state."]},
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {

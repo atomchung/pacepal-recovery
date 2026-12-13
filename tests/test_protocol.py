@@ -104,10 +104,12 @@ class SchemaTest(unittest.TestCase):
         jsonschema_lite.validate(dict(result, status="done"), "run_result")
         jsonschema_lite.validate({"decision": "publish", "detail": "x", "suggest": {"activity": "Run", "minutes": "20-30"}},
                                  "submit_input")
-        for bad in ({"decision": "maybe"}, {"extra": 1}, {"suggest": {"activity": "Run", "minutes": "half"}},
-                    {"recovery_score": 101}):
+        for bad in ({"decision": "maybe"}, {"extra": 1}, {"suggest": {"activity": "Run", "minutes": "half"}}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 jsonschema_lite.validate(bad, "submit_input")
+        # The program computes the score; an agent's own value is ignored, never a reason to refuse the answer.
+        for ignored in (101, 72.5, "high"):
+            jsonschema_lite.validate({"decision": "publish", "detail": "x", "recovery_score": ignored}, "submit_input")
 
     def test_run_result_tasks_follow_the_task_schema(self):
         task_id = "morning_card-2026-01-10-0a1b2c"

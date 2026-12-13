@@ -133,7 +133,7 @@ class DayRefreshTest(support.CliCase):
 
     def test_refresh_reads_the_current_card_finished_workouts_and_load_without_writing(self):
         garmin = LoadGarmin(acts=[run_workout(101, "07:00"), run_workout(102, "18:00")])
-        bridge = support.FakeBridge(cards={"morning": morning_card()})
+        bridge = support.FakeBridge(cards={"morning": morning_card(recovery_data={"score": 72})})
         code, out = self.refresh("12:00", garmin=garmin, bridge=bridge)
         self.assertEqual((code, out["status"], out["command"]), (0, "needs_agent", "morning --refresh"))
         task = self.task(out, "morning_refresh")
@@ -141,6 +141,8 @@ class DayRefreshTest(support.CliCase):
         self.assertEqual((facts["kind"], facts["date"], task["for_date"]), ("morning_refresh", DAY, DAY))
         self.assertEqual(facts["current_card"]["detail"], morning_card()["detail"])
         self.assertEqual(facts["current_card"]["ver"], 5)
+        # The morning's score caps the refresh, so the agent sees it.
+        self.assertEqual(facts["current_card"]["recovery_score"], 72)
         self.assertEqual([a["id"] for a in facts["today_activities"]], [101])  # 18:00 has not happened yet
         self.assertEqual(facts["today_load"], EXPECTED_LOAD)
         self.assertEqual(facts["planned_sessions"], [])

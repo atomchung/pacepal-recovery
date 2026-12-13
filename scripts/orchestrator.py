@@ -129,7 +129,10 @@ def watch_status(ctx):
 
 
 def visible_card(card):
-    return {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
+    """The card as the face shows it; a morning card adds its recovery score, which caps the day's pose."""
+    shown = {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
+    score = (card.get("recovery_data") or {}).get("score")
+    return dict(shown, recovery_score=score) if score is not None else shown
 
 
 def journal_evidence(ctx, facts):

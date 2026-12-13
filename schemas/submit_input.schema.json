@@ -24,9 +24,7 @@
       "description": "Face line 1: today's conclusion."
     },
     "recovery_score": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100
+      "description": "Ignored: the program computes the recovery score."
     },
     "sub": {
       "type": "string",
@@ -85,9 +83,7 @@
           "description": "Face line 1: today's conclusion."
         },
         "recovery_score": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
+          "description": "Ignored: the program computes the recovery score."
         },
         "sub": {
           "type": "string",
