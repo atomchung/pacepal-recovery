@@ -20,7 +20,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import pathlib
+import stat
 import statistics
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -35,6 +37,21 @@ CARD_BODY_MAX_STALE_DAYS = 7       # body composition fresher than 7d is current
 CARD_GAIT_MAX_STALE_DAYS = 3       # gait readings fresher than 3d may inform today's card
 PROMPT_COOLDOWN_DAYS = 14
 MAX_PROMPTS = 2
+MAX_WORKOUT_SECONDS = 7 * 24 * 3600  # longer durations are treated as missing
+MAX_FILE_BYTES = 2_000_000       # a week of workouts and a month of readings is far smaller
+MAX_TYPE_CHARS = 64
+# Plausible ranges; a value outside its range is dropped as if Apple Health had not sent it.
+HEART_RATE_BPM = (20, 250)
+BODY_MASS_KG = (20, 400)
+LEAN_MASS_KG = (10, 300)
+BMI = (8, 100)
+PERCENT = (0, 100)
+ENERGY_KCAL = (0, 20000)
+DISTANCE_M = (0, 1_000_000)
+NOTE_UNREADABLE = "apple_health_file_unreadable"  # host notes: no health values, no paths
+NOTE_FAILED = "apple_health_skipped_after_error"
+NOTE_EMPTY = "apple_health_file_has_no_usable_data"
+WHOLE_WINDOW = object()  # the Garmin activities passed in cover the whole 7-day window
 
 HOST_STATUSES = ("connected", "available", "unavailable")
 USER_STATUSES = ("connected", "declined", "deferred")
@@ -46,11 +63,25 @@ def _number(value):
     return None
 
 
+def _within(value, bounds):
+    """value as a float when it is a finite number inside bounds (inclusive), else None."""
+    number = _number(value)
+    return number if number is not None and bounds[0] <= number <= bounds[1] else None
+
+
+def _first(item, keys, bounds):
+    for key in keys:
+        value = _within(item.get(key), bounds)
+        if value is not None:
+            return value
+    return None
+
+
 def _zone(name, default_tz):
     if isinstance(name, str) and name.strip():
         try:
             return ZoneInfo(name.strip())
-        except ZoneInfoNotFoundError:
+        except (ZoneInfoNotFoundError, ValueError, OSError):
             pass
     return default_tz
 
@@ -68,7 +99,23 @@ def _parse_datetime(raw, tz):
         return None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=tz)
-    return parsed.astimezone(tz)
+    try:
+        return parsed.astimezone(tz)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _duration(value):
+    """Seconds as a float when positive and plausible for one workout, else None."""
+    seconds = _number(value)
+    return seconds if seconds is not None and 0 < seconds <= MAX_WORKOUT_SECONDS else None
+
+
+def _add_seconds(start, seconds):
+    try:
+        return start + dt.timedelta(seconds=seconds) if seconds else start
+    except OverflowError:
+        return None
 
 
 def _parse_date(raw):
@@ -98,14 +145,17 @@ def garmin_intervals(raw_items, tz):
             continue
         start = _parse_datetime(item.get("startTimeLocal"), tz)
         if start is None:
-            start = _parse_datetime(item.get("startTimeGMT"), tz)
+            start = _parse_datetime(item.get("startTimeGMT"), dt.timezone.utc)
+            try:
+                start = start.astimezone(tz) if start is not None else None
+            except (OverflowError, ValueError):
+                start = None
         if start is None:
             continue
-        dur = _number(item.get("elapsedDuration"))
-        if dur is None or dur <= 0:
-            dur = _number(item.get("duration"))
-        end = start + dt.timedelta(seconds=dur) if dur and dur > 0 else start
-        intervals.append((start, end))
+        dur = _duration(item.get("elapsedDuration")) or _duration(item.get("duration"))
+        end = _add_seconds(start, dur)
+        if end is not None:
+            intervals.append((start, end))
     return intervals
 
 
@@ -123,32 +173,77 @@ def _workouts_match(ah_start, ah_end, g_start, g_end):
 
 
 def load_payload(path):
-    """Read host-supplied Apple Health JSON safely; return None on any missing/corrupt input."""
+    """Read host-supplied Apple Health JSON safely; return None on any missing/corrupt input.
+
+    Only a regular file of at most MAX_FILE_BYTES is read; a device, pipe or larger file is refused
+    without reading it."""
     if not path:
         return None
     try:
-        raw = pathlib.Path(path).expanduser().read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (OSError, ValueError):
+        fd = os.open(pathlib.Path(path).expanduser(), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+                return None
+            raw = handle.read(MAX_FILE_BYTES + 1)
+        if len(raw) > MAX_FILE_BYTES:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 
 
-def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
+def _workout_span(item, tz):
+    """(start, end, seconds) of an Apple Health workout in tz, or None when it cannot be placed."""
+    item_tz = _zone(item.get("timezone"), tz)
+    start = _parse_datetime(item.get("start_datetime") or item.get("start"), item_tz)
+    end = _parse_datetime(item.get("end_datetime") or item.get("end"), item_tz)
+    try:
+        start = start.astimezone(tz) if start is not None else None
+        end = end.astimezone(tz) if end is not None else None
+    except (OverflowError, ValueError):
+        return None
+    if start is None:
+        return None
+    dur = _duration(item.get("active_duration_sec")) or _duration(item.get("duration_sec"))
+    if end is not None:
+        if end < start or (end - start).total_seconds() > MAX_WORKOUT_SECONDS:
+            return None
+        if dur is None:
+            dur = (end - start).total_seconds()
+    else:
+        end = _add_seconds(start, dur)
+        if end is None:
+            return None
+    return start, end, dur
+
+
+def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now, *, compared_since=WHOLE_WINDOW):
     """Deduplicate Apple Health workouts against Garmin activities.
 
-    Returns (external_for_card, external_7d, deduped_count).
+    Returns (external_for_card, external_7d, deduped_count, not_compared_count).
     - Drops any workout tagged with a Garmin source (if a host provides one).
     - Drops any workout matching a Garmin activity within +/-15 min start or >50% overlap.
     - Drops workouts that have not finished yet (`end > now`) or are older than 7 days.
+    - compared_since: the start of the time range the Garmin activities were read for, None when
+      the read failed. A workout starting before it (or within the match margin after it) could be
+      a Garmin copy that was never compared, so it is counted, not reported as external.
     - `external_for_card` holds workouts within the last 48 hours (for today's morning card).
     """
     g_intervals = garmin_intervals(garmin_raw_items, tz)
     cutoff_7d = now - dt.timedelta(days=7)
     cutoff_card = now - dt.timedelta(hours=CARD_WORKOUT_HOURS)
+    if compared_since is WHOLE_WINDOW:
+        compared_from = cutoff_7d
+    elif compared_since is None:
+        compared_from = None
+    else:
+        compared_from = compared_since + dt.timedelta(seconds=START_PROXIMITY_SECONDS)
     external_7d = []
     external_for_card = []
     deduped_count = 0
+    not_compared = 0
 
     for item in raw_workouts or ():
         if not isinstance(item, dict):
@@ -156,23 +251,10 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
         if _is_garmin_source(item):
             deduped_count += 1
             continue
-        item_tz = _zone(item.get("timezone"), tz)
-        start = _parse_datetime(item.get("start_datetime") or item.get("start"), item_tz)
-        if start is None:
+        span = _workout_span(item, tz)
+        if span is None:
             continue
-        start = start.astimezone(tz)
-        dur = _number(item.get("active_duration_sec"))
-        if dur is None:
-            dur = _number(item.get("duration_sec"))
-        end = _parse_datetime(item.get("end_datetime") or item.get("end"), item_tz)
-        if end is not None:
-            end = end.astimezone(tz)
-            if dur is None or dur <= 0:
-                dur = max(0.0, (end - start).total_seconds())
-        elif dur is not None and dur > 0:
-            end = start + dt.timedelta(seconds=dur)
-        else:
-            end = start
+        start, end, dur = span
 
         if end > now or start < cutoff_7d:
             continue
@@ -180,24 +262,21 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
         if any(_workouts_match(start, end, gs, ge) for gs, ge in g_intervals):
             deduped_count += 1
             continue
+        if compared_from is None or start < compared_from:
+            not_compared += 1
+            continue
 
         kind = item.get("workout_type") or item.get("type") or "other"
         if not isinstance(kind, str) or not kind.strip():
             kind = "other"
         minutes = round(dur / 60) if dur and dur > 0 else None
-        avg_hr = _number(item.get("hr_average_bpm"))
-        if avg_hr is None:
-            avg_hr = _number(item.get("avg_hr"))
-        max_hr = _number(item.get("hr_max_bpm"))
-        if max_hr is None:
-            max_hr = _number(item.get("max_hr"))
-        energy = _number(item.get("energy_burned_kcal"))
-        if energy is None:
-            energy = _number(item.get("calories"))
-        dist = _number(item.get("distance_meters"))
+        avg_hr = _first(item, ("hr_average_bpm", "avg_hr"), HEART_RATE_BPM)
+        max_hr = _first(item, ("hr_max_bpm", "max_hr"), HEART_RATE_BPM)
+        energy = _first(item, ("energy_burned_kcal", "calories"), ENERGY_KCAL)
+        dist = _within(item.get("distance_meters"), DISTANCE_M)
 
         normalized = {
-            "type": kind.strip(),
+            "type": kind.strip()[:MAX_TYPE_CHARS],
             "date": start.date().isoformat(),
             "start_local": start.isoformat(timespec="minutes"),
             "minutes": minutes,
@@ -213,7 +292,7 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
 
     external_7d.sort(key=lambda w: w["start_local"], reverse=True)
     external_for_card.sort(key=lambda w: w["start_local"], reverse=True)
-    return external_for_card, external_7d, deduped_count
+    return external_for_card, external_7d, deduped_count, not_compared
 
 
 def _extract_body_rows(payload):
@@ -225,16 +304,10 @@ def _extract_body_rows(payload):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            mass = _number(item.get("body_mass_kg"))
-            if mass is None:
-                mass = _number(item.get("body_mass_average"))
-            fat = _number(item.get("body_fat_pct"))
-            if fat is None:
-                fat = _number(item.get("body_fat_percentage"))
-            lean = _number(item.get("lean_body_mass_kg"))
-            if lean is None:
-                lean = _number(item.get("lean_body_mass"))
-            bmi = _number(item.get("bmi"))
+            mass = _first(item, ("body_mass_kg", "body_mass_average"), BODY_MASS_KG)
+            fat = _first(item, ("body_fat_pct", "body_fat_percentage"), PERCENT)
+            lean = _first(item, ("lean_body_mass_kg", "lean_body_mass"), LEAN_MASS_KG)
+            bmi = _within(item.get("bmi"), BMI)
             if all(v is None for v in (mass, fat, lean, bmi)):
                 continue
             day = _parse_date(item.get("date"))
@@ -299,15 +372,9 @@ def _extract_gait_rows(payload):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            asym = _number(item.get("walking_asymmetry_pct"))
-            if asym is None:
-                asym = _number(item.get("walking_asymmetry_percentage"))
-            steady = _number(item.get("walking_steadiness_pct"))
-            if steady is None:
-                steady = _number(item.get("walking_steadiness"))
-            double_sup = _number(item.get("double_support_pct"))
-            if double_sup is None:
-                double_sup = _number(item.get("walking_double_support_percentage"))
+            asym = _first(item, ("walking_asymmetry_pct", "walking_asymmetry_percentage"), PERCENT)
+            steady = _first(item, ("walking_steadiness_pct", "walking_steadiness"), PERCENT)
+            double_sup = _first(item, ("double_support_pct", "walking_double_support_percentage"), PERCENT)
             if all(v is None for v in (asym, steady, double_sup)):
                 continue
             day = _parse_date(item.get("date"))
@@ -342,12 +409,13 @@ def summarize_gait(payload, today):
     }
 
 
-def build_enrichment(payload, garmin_raw_items, tz, now):
+def build_enrichment(payload, garmin_raw_items, tz, now, *, compared_since=WHOLE_WINDOW):
     """Build the `apple_health` evidence block from a parsed payload, or None if payload is invalid."""
     if not isinstance(payload, dict):
         return None
     today = now.date()
-    ext_card, ext_7d, deduped = dedupe_workouts(payload.get("workouts"), garmin_raw_items, tz, now)
+    ext_card, ext_7d, deduped, not_compared = dedupe_workouts(
+        payload.get("workouts"), garmin_raw_items, tz, now, compared_since=compared_since)
     body = summarize_body_composition(payload, today)
     gait = summarize_gait(payload, today)
     return {
@@ -355,6 +423,7 @@ def build_enrichment(payload, garmin_raw_items, tz, now):
         "external_activities": ext_card,
         "external_workouts_7d": ext_7d,
         "deduped_workouts": deduped,
+        "workouts_not_compared": not_compared,
         "body_composition": body,
         "gait": gait,
     }
@@ -368,41 +437,67 @@ def load_state():
     return dict(raw) if isinstance(raw, dict) else {}
 
 
-def save_state(record):
-    state.mark_onboarding(reset=("apple_health",), apple_health=record)
+def _update(change):
+    """Apply change(record) -> record to the saved record as one read-change-write under the
+    onboarding.json lock, so a concurrent run cannot lose it. Returns the changed record; a state
+    directory that cannot be written leaves it unsaved, as state.mark_onboarding does."""
+    try:
+        directory = state.state_dir()
+        path = directory / onboarding.MARKS_FILE
+        with state.locked(path):
+            marks = onboarding.load_marks(directory)
+            raw = marks.get("apple_health")
+            record = change(dict(raw) if isinstance(raw, dict) else {})
+            marks["apple_health"] = record
+            state.write_private_json(path, marks)
+            return record
+    except OSError:
+        return change(load_state())
+
+
+def _stamp(record, now_ts):
+    record["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
     return record
 
 
 def record_connected(today, *, now_ts=None):
-    """Mark Apple Health as connected (called automatically whenever valid host data arrives)."""
-    cur = load_state()
-    cur.update(status="connected", last_synced_date=today.isoformat(),
-               updated_at=int(time.time()) if now_ts is None else int(now_ts))
-    return save_state(cur)
+    """Note that host data with at least one usable reading arrived. Marks Apple Health connected
+    unless the user declined it; only the user's own `apple-health set` changes that."""
+    def change(cur):
+        if cur.get("status") != "declined":
+            cur["status"] = "connected"
+        cur["last_synced_date"] = today.isoformat()
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def record_user_choice(choice, *, today=None, now_ts=None):
     """Persist an explicit user decision: connected, declined, or deferred."""
     if choice not in USER_STATUSES:
         raise ValueError(f"unsupported apple_health status: {choice}")
-    cur = load_state()
-    cur["status"] = choice
-    cur["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
-    if choice == "deferred" and today is not None:
-        cur["last_prompted_date"] = today.isoformat()
-        cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
-    return save_state(cur)
+
+    def change(cur):
+        cur["status"] = choice
+        if choice == "deferred" and today is not None:
+            # Deferring answers an invitation. One already recorded within the cooldown is that
+            # invitation; otherwise the offer was made in chat and counts now.
+            last = _parse_date(cur.get("last_prompted_date"))
+            if last is None or not 0 <= (today - last).days < PROMPT_COOLDOWN_DAYS:
+                cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
+            cur["last_prompted_date"] = today.isoformat()
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def record_prompt_shown(today, *, now_ts=None):
     """Record that the weekly-review Apple Health prompt was shown to the user."""
-    cur = load_state()
-    cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
-    cur["last_prompted_date"] = today.isoformat()
-    if cur.get("status") not in USER_STATUSES:
-        cur["status"] = "deferred"
-    cur["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
-    return save_state(cur)
+    def change(cur):
+        cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
+        cur["last_prompted_date"] = today.isoformat()
+        if cur.get("status") not in USER_STATUSES:
+            cur["status"] = "deferred"
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def should_prompt(host_status, today, *, is_weekly_review=False, record=None):
@@ -455,21 +550,52 @@ def status_summary(host_status, today, *, is_weekly_review=False, lang="zht"):
     return out
 
 
-def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=None):
+def has_data(enrichment):
+    """True when the enrichment holds at least one usable workout, body or gait reading."""
+    if not enrichment:
+        return False
+    return bool(enrichment["external_workouts_7d"] or enrichment["deduped_workouts"]
+                or enrichment["workouts_not_compared"] or enrichment["body_composition"] or enrichment["gait"])
+
+
+def _day_start(day, tz):
+    return dt.datetime.combine(day, dt.time(), tzinfo=tz)
+
+
+def compared_activities(garmin_raw_items, garmin_complete, tz, now, history=None):
+    """(Garmin activities, start of the time range they cover or None) for workout dedupe.
+
+    garmin_raw_items is the morning read of yesterday and today; history, when that read was
+    complete too, is (first date, activities) of the training-load read that ends the day before
+    yesterday. Together they cover the 7-day window without another Garmin request."""
+    if not garmin_complete:
+        return [], None
+    if history is not None:
+        first, items = history
+        return list(garmin_raw_items) + list(items), _day_start(first, tz)
+    return garmin_raw_items, _day_start(now.date() - dt.timedelta(days=1), tz)
+
+
+def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=None,
+                   garmin_complete=True, history=None):
     """Attach optional `apple_health` enrichment to morning facts without touching Garmin core.
 
     - Never modifies `overnight_deviation`, `recovery_score`, `sleep`, `hrv`, `resting_hr`, or
       Garmin `yesterday_activities`.
-    - Missing or corrupt files degrade silently (no error, no wait).
-    - Valid host data automatically marks `apple_health: connected` in `onboarding.json`.
+    - Missing or corrupt files leave the Garmin facts as they are, with only a short
+      `apple_health_note` for the host. The caller treats any exception the same way.
+    - A file with at least one usable reading marks `apple_health: connected` in
+      `onboarding.json` (see record_connected); a host status alone never does.
     """
     payload = load_payload(path)
+    if path and payload is None:
+        facts["apple_health_note"] = NOTE_UNREADABLE
     if payload is not None:
-        enrichment = build_enrichment(payload, garmin_raw_items, tz, now)
-        if enrichment is not None:
+        items, since = compared_activities(garmin_raw_items, garmin_complete, tz, now, history)
+        enrichment = build_enrichment(payload, items, tz, now, compared_since=since)
+        if has_data(enrichment):
             record_connected(now.date())
             facts["apple_health"] = enrichment
-            return facts
-    if host_status == "connected":
-        record_connected(now.date())
+        else:
+            facts["apple_health_note"] = NOTE_EMPTY
     return facts

@@ -204,8 +204,9 @@ def fetch_morning_activities(garmin, tz, now, *, return_raw=False):
     result = (matched, total_minutes if complete or matched else None, complete, done_today)
     return (*result, items) if return_raw else result
 
-def personal_training_load(garmin, today, yesterday_activities, yesterday_complete):
-    """Compare measured activity loads with the athlete's preceding 28 days."""
+def personal_training_load(garmin, today, yesterday_activities, yesterday_complete, keep=None):
+    """Compare measured activity loads with the athlete's preceding 28 days; keep, a list, receives
+    the activities of a complete read."""
     end = today - dt.timedelta(days=2)
     start = end - dt.timedelta(days=27)
     result = {"start": start.isoformat(), "end": end.isoformat(), "yesterday_load": None,
@@ -226,6 +227,8 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
         return result
     if not complete:
         return result
+    if keep is not None:
+        keep.extend(items)
     days = {}
     activity_days = {}
     for item in items:
@@ -470,6 +473,7 @@ def morning(garmin, tz, now, history=None, withhold=True, *, apple_health_path=N
     yesterday_activities, yesterday_workout_minutes, activities_complete, today_activities, raw_activities = (
         fetch_morning_activities(garmin, tz, now, return_raw=True))
     arrived_naive = arrived.replace(tzinfo=None) if arrived else None  # sleep summaries carry no arrival time
+    load_items = []
     facts = {"kind": "morning", "status": "ready", "date": today.isoformat(), "timezone": str(tz),
              "coverage": recovery_coverage(sleep, hrv, rhr, resp), "sleep": sleep,
              "overnight_upload_pending": pending,
@@ -482,7 +486,8 @@ def morning(garmin, tz, now, history=None, withhold=True, *, apple_health_path=N
              "yesterday_workout_minutes": yesterday_workout_minutes,
              "activities_complete": activities_complete,
              "today_activities": today_activities,
-             "personal_training_load": personal_training_load(garmin, today, yesterday_activities, activities_complete),
+             "personal_training_load": personal_training_load(garmin, today, yesterday_activities, activities_complete,
+                                                              keep=load_items),
              "data_arrived": hhmm(arrived_naive) if arrived_naive else None,
              "minutes_after_wake": round((arrived_naive - wake).total_seconds() / 60) if wake and arrived_naive else None,
              "requests": garmin.requests}
@@ -491,8 +496,15 @@ def morning(garmin, tz, now, history=None, withhold=True, *, apple_health_path=N
     if withhold:
         withhold_partial_readings(facts)
     if apple_health_path or apple_health_status:
-        apple_health.enrich_morning(facts, raw_activities, tz, now, path=apple_health_path,
-                                    host_status=apple_health_status)
+        try:
+            load = facts["personal_training_load"]
+            apple_health.enrich_morning(
+                facts, raw_activities, tz, now, path=apple_health_path, host_status=apple_health_status,
+                garmin_complete=activities_complete,
+                history=(dt.date.fromisoformat(load["start"]), load_items) if load["history_complete"] else None)
+        except Exception:  # optional host input never blocks or changes the Garmin evidence
+            facts.pop("apple_health", None)
+            facts["apple_health_note"] = apple_health.NOTE_FAILED
     return facts
 
 def sleep_cutoff(today, tz):
