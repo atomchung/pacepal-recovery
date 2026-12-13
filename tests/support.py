@@ -31,7 +31,8 @@ protocol.CHECK_SCHEMAS = True  # every run_result and task the tests produce is 
 LIMITS_PATH = ROOT / "bridge" / "contracts" / "limits.json"
 SAMPLE_FIXTURE = ROOT / "tests" / "fixture_sample.json"
 # No test reads or writes the notes file in this checkout (private_context.DEFAULT_PATH).
-os.environ.setdefault("GARMIN_BRIEF_CONTEXT", str(pathlib.Path(tempfile.mkdtemp(prefix="pacepal-test-")) / "context.json"))
+# Set, not defaulted: a developer's own GARMIN_BRIEF_CONTEXT must never reach a test.
+os.environ["GARMIN_BRIEF_CONTEXT"] = str(pathlib.Path(tempfile.mkdtemp(prefix="pacepal-test-")) / "context.json")
 TZ = "Asia/Taipei"
 # The jobs version every command `setup` prints carries; a `run` without it gets the update notice.
 JOB = ("--jobs-version", str(services.JOBS_VERSION))

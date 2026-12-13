@@ -11,9 +11,9 @@ conversation, where your final reply is the only way to the user, with the messa
 `skip` when nothing goes to the user. Either way the item is not offered again today.
 
 **A fact to check.** A fact in `private_context` marked `review: true` has had no end date for a
-week. End the message with one short question whether it still holds, quoting the user's words,
-and say it stops counting from its `expires_on` without a reply. Submitting `delivered` records the
-question, so it is never asked again; with no answer the fact simply expires.
+week. End the message with one short question whether the facts so marked still hold, quoting the
+user's words, and say each stops counting from its `expires_on` without a reply. Submitting
+`delivered` records the question, so it is never asked again; with no answer a fact simply expires.
 
 ## Another assistant took over the watch
 

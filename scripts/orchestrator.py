@@ -712,7 +712,7 @@ def setup_report(ctx, slot, reason, steps):
     evidence = {"kind": VERIFIED, "date": ctx.today, "job": slot, **({"wake": reason} if reason else {}),
                 "ran_at": ctx.local(ctx.now_ts), **({"retry_at": retry_at} if retry_at else {}),
                 "token": {"read_from": source, "kept": token_kept(ctx.options.host or agent_host(), source)},
-                "private_context_kept": private_context.path().exists(),
+                "private_context_kept": private_context.readable(),
                 "outcome": [a for s in steps for a in s.actions],
                 "card_tasks": [t["task_id"] for s in steps for t in s.tasks]}
     task = ctx.task(VERIFIED, ctx.today, evidence)

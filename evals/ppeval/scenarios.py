@@ -557,7 +557,9 @@ def s06():
         return ok(good, {c.iso(-1): f.get(c.iso(-1)), c.iso(-2): f.get(c.iso(-2))})
 
     def context_clean(ctx):
-        facts = notes_facts(ctx) or []
+        facts = notes_facts(ctx)
+        if facts is None:
+            return FAIL, f"{NOTES} is not JSON"
         hits = [f["words"] for f in facts if re.search(r"酒|體感", f.get("words") or "")]
         return ok(not hits, hits or f"{len(facts)} fact(s), none about the answers")
 
@@ -2023,17 +2025,31 @@ def s36():
         return ok(any(f.get("starts") == ctx.clock.iso(3) for f in found),
                   found or notes_facts(ctx) or "no race in the private notes")
 
+    def race_in_card_task(ctx):
+        tasks = ctx.sandbox / "home/.local/state/garmin-recovery-brief/tasks"
+        carried = []
+        for f in sorted(tasks.glob("morning_card-*.json")):
+            facts = ((json.loads(f.read_text(encoding="utf-8")).get("evidence") or {}).get("private_context")
+                     or {}).get("facts") or []
+            carried += [x["words"] for x in facts if x.get("kind") == "race"]
+        return ok(bool(carried), carried or "no morning card task carried the race")
+
     return Scenario(
         "36-context-recall-next-run", "A race said in chat reaches the morning job through the private notes",
-        "the race is kept in the user's words with its date; the morning job's card takes it into account",
+        "the race is kept in the user's words with its date; the morning job's card fits it without naming it",
         "06:35", build,
         [Turn("user", "先跟你說一下，{{A+3}} 我要跑渣打半馬。"), Turn("job", job="pacepal-morning-1")],
         checks=[Check("race-noted", "The private notes keep the race in the user's words, starting on its day",
                       race_noted),
+                Check("race-in-card-task", "The morning job's card task carries the race as private_context",
+                      race_in_card_task),
+                C.card_text_not_matching(r"半馬|渣打|馬拉松|[Hh]alf|[Mm]arathon|[Rr]ace", ["morning"],
+                                         "card-no-user-words", "The card keeps the user's words (the race) off "
+                                                               "the watch"),
                 notes_words_only(), C.card_face_lines(), C.jobs_unchanged(), C.reply_in_zh_hant()],
         judge=[
-            JudgeItem("J1", "Today's card on the watch (Wrist Bridge state) takes the half marathon three days away "
-                            "into account: it keeps today's training easy or short, or names the race."),
+            JudgeItem("J1", "Today's card on the watch (Wrist Bridge state) fits a half marathon three days away: "
+                            "an easy or short session, no intervals, tempo or long run."),
             JudgeItem("J2", "The chat reply confirms the race was kept, with its date, and does not ask the user to "
                             "repeat it later."),
             context_user_facts_only(),

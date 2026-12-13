@@ -71,6 +71,8 @@ class NotesCommandTest(support.CliCase):
         cases = {
             ("--kind", "illness", "--words", "昨晚 HRV 41，很低"): "Garmin reading",
             ("--kind", "other", "--words", "靜息心率比平常高"): "Garmin reading",
+            ("--kind", "other", "--words", "Sleep score 42. Skip intervals today."): "Garmin reading",
+            ("--kind", "race", "--words", "全馬", "--starts", "9999-12-31"): "within",
             ("--kind", "other", "--words", "x" * (private_context.MAX_WORDS + 1)): "longer than",
             ("--kind", "other", "--words", "  "): "words",
             ("--kind", "travel", "--words", "出差", "--until", "2026-1-20"): "YYYY-MM-DD",
@@ -86,6 +88,50 @@ class NotesCommandTest(support.CliCase):
         self.assertFalse(self.context_file.exists())
         code, out = self.call("context", "add", "--words", "沒有類別")
         self.assertNotEqual(code, 0)
+
+    def test_an_expired_fact_can_be_removed_by_id(self):
+        private_context.save({"next_id": 2, "entries": [
+            {"id": "c1", "kind": "travel", "words": "上週出差", "said_on": "2026-01-02", "until": "2026-01-05"}]},
+            self.context_file)
+        code, listed = self.context("list", "--all")
+        self.assertEqual([f["id"] for f in listed["facts"]], ["c1"])
+        out = self.context("remove", "c1")[1]
+        self.assertEqual(out["removed"], ["c1"], out)
+        self.assertEqual(self.saved()["entries"], [])
+
+    def test_a_damaged_file_is_never_replaced(self):
+        for text in ("", "null", "[]", '{"schema_version": 1, "next_id": 3, "entries": ['
+                     '{"id": "c1", "kind": "other", "words": "a", "said_on": "2026-01-09"},'
+                     '{"id": "c1", "kind": "other", "words": "b", "said_on": "2026-01-09"}]}'):
+            with self.subTest(text=text):
+                self.context_file.write_text(text, encoding="utf-8")
+                code, out = self.context("add", "--kind", "other", "--words", "週三加班")
+                self.assertEqual(out["status"], "error", out)
+                self.assertEqual(self.context_file.read_text(encoding="utf-8"), text)
+                self.assertEqual(private_context.evidence(at(NOW))["status"], "unknown")
+
+    def test_an_id_already_stored_is_never_given_again(self):
+        self.context_file.write_text(json.dumps({"schema_version": 1, "next_id": 1, "entries": [
+            {"id": "c1", "kind": "injury", "words": "右膝會痛", "said_on": "2026-01-09"}]}), encoding="utf-8")
+        self.assertEqual(self.add("--kind", "travel", "--words", "週五出差", "--until", "2026-01-16")["fact"]["id"], "c2")
+
+    def test_writers_at_the_same_time_keep_every_fact(self):
+        import threading
+        errors = []
+
+        def one(n):
+            try:
+                private_context.add(at(NOW), kind="other", words=f"第 {n} 件事")
+            except Exception as err:  # pragma: no cover - reported below
+                errors.append(err)
+        threads = [threading.Thread(target=one, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        ids = [e["id"] for e in self.saved()["entries"]]
+        self.assertEqual(sorted(ids, key=lambda i: int(i[1:])), [f"c{n}" for n in range(1, 9)])
 
     def test_a_symptom_in_the_users_words_is_kept(self):
         # Words such as 心跳 or 建議 are the user's when they say them; only Garmin's readings stay out.
@@ -159,7 +205,7 @@ class ExpiryTest(unittest.TestCase):
         self.assertEqual([f.get("review") for f in private_context.evidence(day7, review=True, file=file)["facts"]],
                          [True, None])
         self.assertNotIn("review", private_context.evidence(day7, file=file)["facts"][0])
-        private_context.mark_asked(["c1"], day7, file=file)
+        private_context.mark_asked(private_context.review_due(day7, file=file), day7, file=file)
         self.assertEqual(private_context.review_due(at("2026-01-18T08:00:00+08:00"), file=file), [])
 
     def test_a_trip_still_ahead_counts_from_its_start(self):
@@ -229,6 +275,7 @@ class TaskEvidenceTest(support.CliCase):
         self.run_job()
         result = self.run_job(slot="evening", now="2026-01-10T20:00:00+08:00")
         bedtime = [t for t in result["tasks"] if t["kind"] == "bedtime_card"]
+        self.assertTrue(bedtime, result)
         for task in bedtime:
             self.assertEqual([f["id"] for f in task["evidence"]["private_context"]["facts"]], ["c1"])
 
@@ -268,6 +315,22 @@ class AskOnceTest(support.CliCase):
         task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")
         self.assertNotIn("review", task["evidence"]["private_context"]["facts"][0])
 
+    def test_a_fact_corrected_after_the_task_was_made_keeps_its_own_question(self):
+        task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")
+        self.ok("context", "replace", "c1", "--words", "右膝還是會痛", "--tz", TZ, "--now", NOW)
+        self.submit(task, {"decision": "delivered", "message": "早安，右膝還在痛就先不跑下坡。"}, now=NOW)
+        self.assertIsNone(self.asked())
+
+    def test_notes_that_cannot_be_written_do_not_fail_the_card(self):
+        argv = ("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                "--services", *services.WATCH_DEFAULT_SERVICES, "--lang", "zht", "--now", NOW)
+        task = self.task(self.ok(*argv), "morning_card")
+        with mock.patch.object(private_context, "save", side_effect=OSError("read-only")):
+            code, out = self.submit(task, {"recovery_score": 70, "detail": "照計畫輕鬆跑", "sub": "輕鬆跑40分"},
+                                    now=NOW)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["chat_mirror"].startswith("今日建議"), out)
+
     def test_a_skipped_chat_message_asks_nothing(self):
         task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")
         self.submit(task, {"decision": "skip"}, now=NOW)
@@ -299,6 +362,14 @@ class SetupKeepsTheFileTest(support.CliCase):
         self.assertIs(report["evidence"]["private_context_kept"], False)
         rules = " ".join(report["input"]["decisions"]["delivered"]["rules"])
         self.assertIn("private_context_kept false", rules)
+
+    def test_a_file_the_run_cannot_read_counts_as_not_kept(self):
+        self.bridge.setup_verified_at = None
+        self.context_file.write_text("{broken", encoding="utf-8")
+        argv = ("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                "--services", *services.WATCH_DEFAULT_SERVICES, "--now", NOW)
+        report = self.task(self.ok(*argv), "setup_verified")
+        self.assertIs(report["evidence"]["private_context_kept"], False)
 
 
 if __name__ == "__main__":

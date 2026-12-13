@@ -368,14 +368,16 @@ REPLY_WINDOW_SECONDS = 30 * 60
 def ask_about_notes(ctx, task, decision, primary):
     """The daily chat asks once whether an undated fact in the user's notes still holds: a chat message
     the agent sent (its task marked those facts review), or on the watch path the morning card's chat
-    copy, whose question this returns. Either way the facts are marked asked, so it is never repeated."""
+    copy, whose question this returns. Either way the facts are marked asked, so it is never repeated;
+    a question that never reaches the user only means the fact expires unasked. Best effort: the card
+    or message is already out, so nothing here may fail the submit."""
     if task["kind"] in CHAT_KINDS and decision == "delivered":
         facts = (task["evidence"].get("private_context") or {}).get("facts") or []
-        private_context.mark_asked([f["id"] for f in facts if f.get("review")], ctx.now)
+        private_context.mark_asked([f for f in facts if f.get("review")], ctx.now)
     elif task["kind"] == "morning_card" and primary.mirror and primary.stop is None:
         due = private_context.review_due(ctx.now)
         if due:
-            private_context.mark_asked([f["id"] for f in due], ctx.now)
+            private_context.mark_asked(due, ctx.now)
             return orch.review_questions(due, task["snapshot"].get("card_lang"))
     return None
 
