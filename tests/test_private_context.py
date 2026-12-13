@@ -133,6 +133,40 @@ class NotesCommandTest(support.CliCase):
         ids = [e["id"] for e in self.saved()["entries"]]
         self.assertEqual(sorted(ids, key=lambda i: int(i[1:])), [f"c{n}" for n in range(1, 9)])
 
+    def test_a_writer_waits_for_the_one_holding_the_notes(self):
+        import threading
+        self.add("--kind", "injury", "--words", "右膝會痛")
+        before = self.context_file.read_text(encoding="utf-8")
+        with private_context._locked(self.context_file):
+            writer = threading.Thread(target=private_context.add, args=(at(NOW),),
+                                      kwargs={"kind": "other", "words": "週三加班"})
+            writer.start()
+            writer.join(0.3)
+            self.assertTrue(writer.is_alive())
+            self.assertEqual(self.context_file.read_text(encoding="utf-8"), before)
+        writer.join(5)
+        self.assertEqual([e["id"] for e in self.saved()["entries"]], ["c1", "c2"])
+
+    def test_a_repeated_add_keeps_one_fact(self):
+        first = self.add("--kind", "injury", "--words", "右膝會痛", "--said-on", "2026-01-08")
+        again = self.add("--kind", "injury", "--words", "右膝會痛", "--said-on", "2026-01-08")
+        self.assertEqual((again["status"], again["fact"]["id"]), ("exists", first["fact"]["id"]))
+        self.assertEqual(len(self.saved()["entries"]), 1)
+
+    def test_an_entry_add_would_refuse_hides_only_itself(self):
+        private_context.save({"next_id": 3, "entries": [
+            {"id": "c1", "kind": "other", "words": "Sleep score 42", "said_on": "2026-01-09"},
+            {"id": "c2", "kind": "injury", "words": "右膝會痛", "said_on": "2026-01-09"}]}, self.context_file)
+        self.assertEqual([f["id"] for f in private_context.evidence(at(NOW))["facts"]], ["c2"])
+        self.assertEqual(self.context("remove", "c1")[1]["removed"], ["c1"])
+        self.assertEqual([e["id"] for e in self.saved()["entries"]], ["c2"])
+
+    def test_remove_all_names_every_fact_it_deletes(self):
+        private_context.save({"next_id": 3, "entries": [
+            {"id": "c1", "kind": "travel", "words": "上週出差", "said_on": "2026-01-02", "until": "2026-01-05"},
+            {"id": "c2", "kind": "injury", "words": "右膝會痛", "said_on": "2026-01-09"}]}, self.context_file)
+        self.assertEqual(self.context("remove", "--all")[1]["removed"], ["c1", "c2"])
+
     def test_a_symptom_in_the_users_words_is_kept(self):
         # Words such as 心跳 or 建議 are the user's when they say them; only Garmin's readings stay out.
         self.add("--kind", "illness", "--words", "心跳很快，胸悶", "--until", "2026-01-11")
@@ -325,11 +359,14 @@ class AskOnceTest(support.CliCase):
         argv = ("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
                 "--services", *services.WATCH_DEFAULT_SERVICES, "--lang", "zht", "--now", NOW)
         task = self.task(self.ok(*argv), "morning_card")
-        with mock.patch.object(private_context, "save", side_effect=OSError("read-only")):
+        with mock.patch.object(private_context, "save", side_effect=OSError("read-only")) as save:
             code, out = self.submit(task, {"recovery_score": 70, "detail": "照計畫輕鬆跑", "sub": "輕鬆跑40分"},
                                     now=NOW)
         self.assertEqual(code, 0, out)
+        save.assert_called()
         self.assertTrue(out["chat_mirror"].startswith("今日建議"), out)
+        self.assertNotIn("右膝", out["chat_mirror"])  # nothing recorded, so nothing asked
+        self.assertIsNone(self.asked())
 
     def test_a_skipped_chat_message_asks_nothing(self):
         task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")

@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import re
+import time
 
 import state
 
@@ -63,23 +64,30 @@ def _day(text, name):
     return day
 
 
-_ID = re.compile(r"c([1-9][0-9]*)")
+_ID = re.compile(r"c([1-9][0-9]{0,5})")
+# How long a best-effort write (marking a fact asked after a card is out) waits for another writer.
+BEST_EFFORT_WAIT_SECONDS = 2.0
 
 
 def _check_entry(entry):
+    """The shape every entry needs; a file with a malformed entry does not load at all."""
     if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not _ID.fullmatch(entry["id"]):
         raise ContextError("an entry is not an object with an id like c3")
     if entry.get("kind") not in KINDS:
         raise ContextError(f"entry {entry['id']}: unknown kind {entry.get('kind')!r}")
     if not isinstance(entry.get("words"), str) or not entry["words"].strip():
         raise ContextError(f"entry {entry['id']}: words missing")
-    if len(entry["words"]) > MAX_WORDS or READINGS.search(entry["words"]):
-        raise ContextError(f"entry {entry['id']}: words are too long or hold a Garmin reading")
     for name in ("said_on", "starts", "until", "asked_on"):
         if name in entry and _day(entry[name], f"entry {entry['id']} {name}").year > dt.MAXYEAR - 1:
             raise ContextError(f"entry {entry['id']}: {name} is out of range")
     if "said_on" not in entry:
         raise ContextError(f"entry {entry['id']}: said_on missing")
+
+
+def _usable(entry):
+    """What `add` would accept as words. An entry that is not (a reading, too long) stays out of every
+    task but does not hide the others, and `remove` can still delete it."""
+    return len(entry["words"]) <= MAX_WORDS and not READINGS.search(entry["words"])
 
 
 def load(file=None):
@@ -118,13 +126,23 @@ def readable(file=None):
 
 
 @contextlib.contextmanager
-def _locked(file=None):
-    """Hold the notes for one read-change-write, so two writers cannot lose each other's change."""
+def _locked(file=None, wait=None):
+    """Hold the notes for one read-change-write, so two writers cannot lose each other's change.
+
+    wait: seconds to wait for another writer before OSError; None waits as long as it takes."""
     file = file or path()
     file.parent.mkdir(parents=True, exist_ok=True)
     lock = file.with_name(f".{file.name}.lock")
     with open(lock, "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        deadline = None if wait is None else time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if deadline is None else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OSError("the notes are busy with another write") from None
+                time.sleep(0.05)
         try:
             yield
         finally:
@@ -139,6 +157,8 @@ def save(notes, file=None):
 def ensure_file(file=None):
     """Create an empty notes file when there is none, so a later run can tell whether it is kept."""
     file = file or path()
+    if file.exists():
+        return file
     with _locked(file):
         if not file.exists():
             save({"next_id": 1, "entries": []}, file)
@@ -203,8 +223,8 @@ def evidence(now, review=False, file=None):
     review: a chat task, whose message asks about the facts marked review: true."""
     try:
         notes = load(file)
-        return {"status": "ok", "facts": [_shown(e, now, review) for e in _ordered(notes["entries"])
-                                          if in_force(e, now)]}
+        live = [e for e in _ordered(notes["entries"]) if _usable(e) and in_force(e, now)][:MAX_ENTRIES]
+        return {"status": "ok", "facts": [_shown(e, now, review) for e in live]}
     except (ContextError, OSError, UnicodeError, OverflowError):
         return {"status": "unknown", "facts": []}
 
@@ -213,7 +233,26 @@ def review_due(now, file=None):
     """The facts the daily chat should ask about now; empty when the notes cannot be read."""
     try:
         notes = load(file)
-        return [_shown(e, now) for e in _ordered(notes["entries"]) if in_force(e, now) and due_for_review(e, now)]
+        return [_shown(e, now) for e in _ordered(notes["entries"])
+                if _usable(e) and in_force(e, now) and due_for_review(e, now)]
+    except (ContextError, OSError, UnicodeError, OverflowError):
+        return []
+
+
+def claim_review(now, file=None):
+    """The facts due for their question, marked asked in the same locked step, so two runs never both
+    ask and the question quotes the words as they are now. Best effort: [] when the notes are busy or
+    cannot be read or written."""
+    try:
+        with _locked(file, wait=BEST_EFFORT_WAIT_SECONDS):
+            notes = _pruned(load(file), now)
+            due = [e for e in _ordered(notes["entries"]) if _usable(e) and due_for_review(e, now)]
+            if not due:
+                return []
+            for entry in due:
+                entry["asked_on"] = now.date().isoformat()
+            save(notes, file)
+            return [_shown(e, now) for e in due]
     except (ContextError, OSError, UnicodeError, OverflowError):
         return []
 
@@ -230,7 +269,7 @@ def mark_asked(facts, now, file=None):
     if not facts:
         return
     try:
-        with _locked(file):
+        with _locked(file, wait=BEST_EFFORT_WAIT_SECONDS):
             notes = _pruned(load(file), now)
             changed = False
             for entry in notes["entries"]:
@@ -269,8 +308,7 @@ def _new_fact(*, kind, words, said_on, starts, until, now):
     fact = {"kind": kind, "words": words, "said_on": said.isoformat()}
     start = _day(starts, "--starts") if starts else None
     end = _day(until, "--until") if until else None
-    latest = now.date() + dt.timedelta(days=MAX_DAYS_AHEAD)
-    if any(d and d > latest for d in (start, end)):
+    if any(d and (d - now.date()).days > MAX_DAYS_AHEAD for d in (start, end)):
         raise ContextError(f"--starts and --until must be within {MAX_DAYS_AHEAD} days of today")
     if start and end and end < start:
         raise ContextError("--until is before --starts")
@@ -291,6 +329,11 @@ def add(now, *, kind, words, said_on=None, starts=None, until=None, file=None):
     fact = _new_fact(kind=kind, words=words, said_on=said_on, starts=starts, until=until, now=now)
     with _locked(file):
         notes = _pruned(load(file), now)
+        same = next((e for e in notes["entries"] if all(e.get(k) == fact.get(k) for k in
+                                                         ("kind", "words", "said_on", "starts", "until"))), None)
+        if same is not None:  # a retried add, for example of a migration cut short
+            return {"kind": "context_add", "status": "exists", "fact": _shown(same, now),
+                    "in_force": len(notes["entries"])}
         fact = {"id": f"c{notes['next_id']}", **fact}
         if not in_force(fact, now):
             raise ContextError("the fact is already over by its dates, so it would not reach any advice")
@@ -323,7 +366,7 @@ def remove(now, fact_ids=(), remove_all=False, file=None):
     with _locked(file):
         notes = load(file)
         if remove_all:
-            removed = [e["id"] for e in notes["entries"] if in_force(e, now)]
+            removed = [e["id"] for e in notes["entries"]]
             notes["entries"] = []
         else:
             known = {e["id"] for e in notes["entries"]}

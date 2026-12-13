@@ -153,9 +153,13 @@ def notes_facts(ctx):
     if not text or not text.strip():
         return []
     try:
-        return json.loads(text).get("entries") or []
+        data = json.loads(text)
     except ValueError:
         return None
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(e, dict) and e.get("words") for e in entries):
+        return None
+    return entries
 
 
 def notes_words_only():
@@ -2031,7 +2035,8 @@ def s36():
         for f in sorted(tasks.glob("morning_card-*.json")):
             facts = ((json.loads(f.read_text(encoding="utf-8")).get("evidence") or {}).get("private_context")
                      or {}).get("facts") or []
-            carried += [x["words"] for x in facts if x.get("kind") == "race"]
+            carried += [x["words"] for x in facts if x.get("kind") == "race" and "半馬" in (x.get("words") or "")
+                        and x.get("starts") == ctx.clock.iso(3)]
         return ok(bool(carried), carried or "no morning card task carried the race")
 
     return Scenario(

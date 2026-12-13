@@ -375,9 +375,8 @@ def ask_about_notes(ctx, task, decision, primary):
         facts = (task["evidence"].get("private_context") or {}).get("facts") or []
         private_context.mark_asked([f for f in facts if f.get("review")], ctx.now)
     elif task["kind"] == "morning_card" and primary.mirror and primary.stop is None:
-        due = private_context.review_due(ctx.now)
+        due = private_context.claim_review(ctx.now)
         if due:
-            private_context.mark_asked(due, ctx.now)
             return orch.review_questions(due, task["snapshot"].get("card_lang"))
     return None
 
