@@ -323,10 +323,12 @@ def journal_change(args, path, personal, questions, by_date, log_path, today):
             out["change"] = journal_changes.revert(personal, library, args.question, today)
     except (ValueError, readings.ReadingsError) as err:
         raise config_error(f"invalid change: {err}") from None
+    resolved, problems = journal.validate_personal(personal, library)
+    if problems:  # nothing is saved and the setup question stays open
+        raise config_error(f"invalid change: {'; '.join(problems)}")
     journal.save_personal(target, personal)
     if args.kind == "add":
         state.mark_onboarding(journal_choice_at=int(time.time()))  # the setup question is answered
-    resolved, _ = journal.validate_personal(personal, library)
     out.update(journal_path=str(target), questions=[q["id"] for q in resolved],
                set_digest=journal.set_digest(resolved, include_period=True))
     return out

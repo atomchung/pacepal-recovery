@@ -280,7 +280,9 @@ def revert(personal, library, qid, today):
     """Undo the latest change that touched `qid`, because the user asked for it back. The question it
     brought in leaves the set and does not come back on its own. Returns the change, announced already
     since the assistant tells the user in that reply."""
-    for change in reversed(personal.get("changes") or []):
+    changes = personal.get("changes") or []
+    for at in range(len(changes) - 1, -1, -1):
+        change = changes[at]
         if change.get("reverted") or change["kind"] not in ("swap", "add", "rewrite"):
             continue
         if qid in (change.get("out"), change.get("in"), change.get("question")):
@@ -296,7 +298,15 @@ def revert(personal, library, qid, today):
     else:
         back = next((r["item"] for r in reversed(personal.get("retired") or [])
                      if r["item"].get("id") == change.get("out")), None) if change.get("out") else None
-        index = _index(personal, change["in"])
+        # The question now in the slot: the one brought in, or what later swaps put in its place.
+        holder = change.get("in")
+        for later in changes[at + 1:]:
+            if later["kind"] == "swap" and not later.get("reverted") and later.get("out") == holder:
+                holder = later.get("in")
+        index = _index(personal, holder) if holder else None
+        if index is None and back is not None and len(_items(personal)) >= journal.MAX_QUESTIONS:
+            holder = weakest(personal, library)
+            index = _index(personal, holder) if holder else None
         if index is not None:
             _retire(personal, _items(personal)[index], "reverted", today)
             del _items(personal)[index]

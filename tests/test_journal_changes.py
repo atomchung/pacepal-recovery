@@ -7,6 +7,7 @@ import support  # noqa: F401  (puts scripts/ on sys.path)
 import errors
 import journal
 import journal_changes as jc
+import onboarding
 
 TODAY = dt.date(2026, 12, 14)
 
@@ -134,6 +135,13 @@ class SwapTest(unittest.TestCase):
         self.assertIsNone(jc.swap(personal, small, "alcohol", "same_answer", TODAY))
         self.assertEqual(personal, journal.first_set("zht"))
 
+    def test_revert_after_a_chain_of_swaps_takes_the_slot_back(self):
+        jc.swap(self.personal, self.library, "alcohol", "same_answer", TODAY)  # alcohol -> screen_before_bed
+        later = TODAY + dt.timedelta(days=15)
+        jc.swap(self.personal, self.library, "screen_before_bed", "same_answer", later)  # -> stress
+        jc.revert(self.personal, self.library, "alcohol", later + dt.timedelta(days=1))
+        self.assertEqual(self.ids(), ["symptoms", "feel_today", "alcohol", "caffeine_last", "late_meal"])
+
     def test_revert_brings_the_question_back_and_keeps_the_new_one_out(self):
         jc.swap(self.personal, self.library, "alcohol", "same_answer", TODAY)
         later = TODAY + dt.timedelta(days=1)
@@ -255,6 +263,14 @@ class ChangeCommandTest(support.CliCase):
         code, out = self.change("--kind", "add", "--question", "late_meal")
         self.assertEqual((code, out["change"]["kind"]), (0, "add"))
         self.assertNotIn("first_set", out)
+
+    def test_an_invalid_onboarding_question_saves_nothing(self):
+        custom = {"id": "sauna", "prompt": "昨天有洗三溫暖嗎？", "options": [{"value": "yes", "label": "有"}],
+                  "usual": ["yes"]}
+        code, out = self.change("--kind", "add", "--custom", json.dumps(custom, ensure_ascii=False))
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse((self.root / "journal.json").exists())
+        self.assertNotIn("journal_choice_at", onboarding.load_marks(self.root))
 
     def test_misfit_twice_then_rewrite_on_the_default_set(self):
         code, out = self.change("--kind", "misfit", "--question", "late_meal", now="2026-12-10T20:00:00")
