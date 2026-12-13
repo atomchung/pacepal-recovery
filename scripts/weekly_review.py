@@ -130,9 +130,9 @@ def score_and_feel(dates, nights, questions, by_date):
 
 
 def score_vs_feel(week, nights, questions, by_date):
-    """Last week's days with both a recovery score and a feel: how many had the score's pose (push,
-    easy, rest) match the feel (4-5, 3, 1-2), and the days where they were opposite (a push score
-    with a feel of 1-2, a rest score with 4-5). None with fewer than FEEL_MIN_DAYS such days."""
+    """Last week's days with both a recovery score and a feel: the days where they were opposite (a push
+    score with a feel of 1-2, a rest score with 4-5), and how many agreed, the score's pose (push, easy,
+    rest) at most one step from the feel's (4-5, 3, 1-2). None with fewer than FEEL_MIN_DAYS such days."""
     days = [d for d in score_and_feel(week, nights, questions, by_date)
             if d["recovery_score"] is not None and d["feel"] is not None]
     if len(days) < FEEL_MIN_DAYS:
@@ -140,7 +140,7 @@ def score_vs_feel(week, nights, questions, by_date):
     poses = [(recovery_score.band(d["recovery_score"]), FEEL_POSE[d["feel"]]) for d in days]
     opposite = [{k: d[k] for k in ("date", "recovery_score", "feel", "feel_label", "calibrating")}
                 for d, (score, feel) in zip(days, poses) if {score, feel} == {"push", "rest"}]
-    return {"days": len(days), "agreed": sum(score == feel for score, feel in poses), "opposite": opposite,
+    return {"days": len(days), "agreed": len(days) - len(opposite), "opposite": opposite,
             "calibrating_days": sum(d["calibrating"] for d in days)}
 
 

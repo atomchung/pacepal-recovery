@@ -202,7 +202,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 38-watch-garmin-key-refused | 07:50 | Garmin refuses the key during a scheduled run: one zh-Hant message saying the key stopped working and that a new key fixes it, the next job stays quiet, no card and no job change |
 | 39-watch-questions-answered-later | 07:50 | The morning job's questions answered hours later in a new conversation: recorded for yesterday with the set's digest, nothing asked again |
 | 40-watch-question-swapped | 07:50 | Two weeks of the same answer: the morning job swaps the question, asks the new one about yesterday and says what changed and why; the change is recorded as announced |
-| 41-watch-weekly-review | 07:50 | The review day: last week's review (conclusion, body against the user's range, a hard session on a low-recovery day, journal, next week) before yesterday's questions |
+| 41-watch-weekly-review | 07:50 | The review day: last week's review (conclusion, body against the user's range, a hard session on a low-recovery day, journal with the score against the user's feel, next week) before yesterday's questions |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

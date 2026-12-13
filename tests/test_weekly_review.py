@@ -157,7 +157,7 @@ class SectionsTest(unittest.TestCase):
         result = wr.review(MONDAY, self.scored(scores, calibrating={"2026-12-07"}), qs, log(qs, answers))
         feel = result["sections"][2]["score_vs_feel"]
         # Pairs: 12-07 push/1, 12-08 push/5, 12-09 easy/3, 12-10 rest/2, 12-11 push/3, 12-12 rest/5.
-        self.assertEqual((feel["days"], feel["agreed"], feel["calibrating_days"]), (6, 3, 1))
+        self.assertEqual((feel["days"], feel["agreed"], feel["calibrating_days"]), (6, 4, 1))
         self.assertEqual([(d["date"], d["recovery_score"], d["feel"], d["calibrating"]) for d in feel["opposite"]],
                          [("2026-12-07", 82, "1", True), ("2026-12-12", 30, "5", False)])
         self.assertEqual(feel["opposite"][0]["feel_label"], "1 很差")
