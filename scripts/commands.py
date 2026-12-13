@@ -739,3 +739,57 @@ def run_teardown(args, bridge_factory=None):
     if args.all and not args.keep_pairing:
         result.update(remove_pairing(args.bridge_url, args.token_file, bridge_factory))
     return result
+
+
+def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
+    """What `restart` reports when the user asks to restart PacePal (the watch says the assistant
+    stopped): the host jobs against the saved setup, one Garmin read and, on the watch path, Wrist
+    Bridge. A failed check is reported, never raised, so every check runs; next_steps names the fix
+    for each problem, then the report to the user."""
+    selected = services.saved_setup()
+    jobs = None
+    if args.jobs:
+        try:
+            jobs = services.read_host_jobs(args.jobs, getattr(args, "stdin", None))
+        except (OSError, ValueError) as err:
+            raise errors.BriefError(errors.CONFIG, f"invalid --jobs listing: {err}") from None
+    checks, steps = [], []
+    expected = services.plan_for(selected) if selected is not None else None
+    if expected is None or jobs is None:
+        checks.append({"check": "jobs", "ok": None,
+                       "expected": [t["id"] for t in expected] if expected is not None else None,
+                       "reason": "no saved setup on this machine" if expected is None else "no --jobs listing"})
+        steps.append("List the host's PacePal jobs and run `restart --jobs FILE`." if jobs is None and expected
+                     else "Run `setup` again with the choices in the PacePal jobs' commands, then make the host "
+                          "jobs match its `required_triggers` (references/setup.md, Change or stop).")
+    else:
+        found = services.job_check(expected, jobs)
+        gaps = services.service_gaps(selected, jobs)
+        ok = not (found["missing"] or found["disabled"] or gaps)
+        checks.append({"check": "jobs", "ok": ok, **found, "gaps": gaps})
+        if not ok:
+            steps.append("Create each job in `missing` and enable each in `disabled` with the entry of the same id "
+                         "that `setup` prints for the saved choices (references/setup.md, Change or stop).")
+    ctx = orch.Context(options, args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
+    try:
+        ctx.garmin.heart_rate(ctx.today)
+        checks.append({"check": "garmin", "ok": True})
+    except errors.BriefError as err:
+        checks.append({"check": "garmin", "ok": False, "error": err.kind, "message": str(err)})
+        steps.append("Ask the user for a new Garmin key (references/setup.md)." if err.kind == errors.AUTH
+                     else "Tell the user Garmin could not be reached now; the next run tries again.")
+    if (selected or {}).get("channel", options.channel) == "watch":
+        try:
+            status = orch.watch_status(ctx)
+            synced = status.get("last_sync_at")
+            checks.append({"check": "bridge", "ok": True, "watch_linked": onboarding.watch_linked(status),
+                           "last_sync_local": ctx.local(synced) if synced is not None else None})
+        except errors.BriefError as err:
+            checks.append({"check": "bridge", "ok": False, "error": err.kind, "message": str(err)})
+            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH
+                         else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
+                         else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
+    steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
+                 "the next card or summary comes; with nothing wrong, say PacePal is running.")
+    return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
+            "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}
