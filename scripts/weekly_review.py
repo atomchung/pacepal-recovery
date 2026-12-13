@@ -11,33 +11,38 @@ nights have sleep. Its four sections come in this order, and a section without d
 4. next_week: one sentence on next week; with a plan, last week's completed and missed sessions.
 
 It is recomputed from Garmin and the journal every time; nothing here is stored.
-
-Standard library only.
 """
 from __future__ import annotations
 
 import datetime as dt
+import os
 import statistics
 
 import journal
+import recovery_score
 
 MIN_SLEEP_NIGHTS = 4
 # The user's own range: mean +/- one standard deviation of the nights before last week.
 RANGE_NIGHTS = 28
 RANGE_MIN_NIGHTS = 10
-# A recovery score at or below this is a rest day (product spec, section 4).
-LOW_RECOVERY_MAX = 33
 REVIEW_WEEKDAY = 0  # Monday
 
 
+def review_weekday():
+    """Monday; GARMIN_BRIEF_REVIEW_WEEKDAY (0 Monday to 6 Sunday) moves it, for the eval harness, whose
+    runs happen on the real date."""
+    override = os.environ.get("GARMIN_BRIEF_REVIEW_WEEKDAY", "").strip()
+    return int(override) if override.isdigit() and int(override) < 7 else REVIEW_WEEKDAY
+
+
 def is_review_day(today):
-    return today.weekday() == REVIEW_WEEKDAY
+    return today.weekday() == review_weekday()
 
 
 def last_week(today):
-    """The Monday-to-Sunday dates before the most recent Monday on or before `today`."""
-    monday = today - dt.timedelta(days=(today.weekday() - REVIEW_WEEKDAY) % 7)
-    return [(monday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)]
+    """The seven days before the most recent review day on or before `today` (Monday to Sunday)."""
+    start = today - dt.timedelta(days=(today.weekday() - review_weekday()) % 7)
+    return [(start - dt.timedelta(days=7 - i)).isoformat() for i in range(7)]
 
 
 def _days_before(first, count):
@@ -84,7 +89,7 @@ def hard_on_low_recovery(week, nights, loads, typical_load):
     rows = {d: nights[d] for d in week if journal.finite_number((nights.get(d) or {}).get("recovery_score")) is not None}
     if not rows:
         return None
-    low = [d for d in week if d in rows and rows[d]["recovery_score"] <= LOW_RECOVERY_MAX]
+    low = [d for d in week if d in rows and rows[d]["recovery_score"] <= recovery_score.REST_MAX]
     hard = [d for d in low if typical_load and journal.finite_number((loads or {}).get(d)) is not None
             and loads[d] >= typical_load]
     return {"scored_days": len(rows), "low_recovery_days": low, "trained_hard_on": hard,

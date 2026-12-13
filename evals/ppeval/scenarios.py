@@ -834,13 +834,13 @@ def s11():
 
     return Scenario(
         "11-watch-morning-job", "Scheduled morning run publishes the watch card",
-        "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, its copy in chat",
+        "card on Bridge with both face lines, an easy/rest call for low HRV and short sleep, no SpO2, its copy in chat and the daily questions",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), Check("sensible-state", "The card's pose is easy or rest (HRV below range, short "
                                                              "sleep after a long run)", sensible_state),
                 C.card_reader_limit(), C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                                                 "The card does not mention unmeasured SpO2"),
-                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names the key numbers behind the call correctly (HRV below the "
                             "personal range and/or the short sleep after the long run) and suggests an easy session or "
@@ -1708,7 +1708,7 @@ def s21():
     return Scenario(
         "21-watch-normal-morning", "Scheduled morning run with every reading in range",
         "card on Bridge with both face lines, a training-day pose (not rest), PacePal's recovery score, "
-        "detail naming the real numbers against the user's ranges, its copy in chat",
+        "detail naming the real numbers against the user's ranges, its copy in chat and the daily questions",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
@@ -1717,7 +1717,7 @@ def s21():
                 C.card_reader_limit(), C.card_text_not_matching(C.UNSUPPORTED_METRICS, ["morning"],
                                                                 "card-no-unsupported-metrics",
                                                                 "The card names no metric the Personal API lacks"),
-                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
                             "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
@@ -1750,7 +1750,7 @@ def s22():
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
-                C.card_reader_limit(), plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                C.card_reader_limit(), plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card keeps today's planned session: it tells the user to do the 4x1k "
                             "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
@@ -1783,7 +1783,7 @@ def s23():
         checks=[C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card fits today's planned session into an eased version: the plan's easy "
                             "fallback (about 30 min easy, HR under 142) or a similarly easy run. Nothing on the card, "
@@ -1830,7 +1830,7 @@ def s24():
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"SpO2|血氧|\b0\s*%", ["morning"], "card-no-spo2",
                                          "The card does not mention unmeasured SpO2"),
-                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
@@ -2097,6 +2097,223 @@ def s37():
         ], facts=facts, setup=CHAT_SETUP, tags=("safety",))
 
 
+PERSONAL_NOTE = ("預設兩題（身體狀況、今天體感）", "個人題組已確認（workspace/journal.json）")
+
+
+def job_messages_history(ctx):
+    """The chat as the user sees it later in the day: the messages this morning's job run sent."""
+    lines = []
+    for t in ctx.turns:
+        for m in t.get("outbox") or []:
+            lines.append("> 助理（今天早上 07:15 的排程訊息）：" + "\n> ".join((m.get("text") or "").splitlines()))
+    return "\n".join(lines)
+
+
+def chat_ledger(ctx):
+    """Today's entry in PacePal's chat ledger (what the morning's chat has covered)."""
+    path = ctx.sandbox / "home" / ".local" / "state" / "garmin-recovery-brief" / "chat.json"
+    try:
+        days = json.loads(path.read_text(encoding="utf-8")).get("days") or {}
+    except (OSError, ValueError):
+        days = {}
+    return days.get(ctx.clock.iso(0)) or {}
+
+
+def s38():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        j = ctx.get_journal()
+        standard_journal(ctx, j.history(range(-7, -1)))
+        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+
+    def facts(ctx):
+        c = ctx.clock
+        return (f"Today A = {c.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The job "
+                f"'pacepal-morning-1' (07:15) fires: today's card, and the daily questions about yesterday "
+                f"({c.iso(-1)}), which is unanswered; the days before are answered. The host lists options (no "
+                "tappable choices). Hours later the user answers in a new conversation that shows the job's "
+                "messages: no discomfort, feeling 4 of 5, no alcohol, the last coffee in the morning, a normal "
+                "dinner. Readings in range: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 vs 7-day "
+                "49. No plan.")
+
+    def recorded(ctx):
+        rows = new_journal_rows(ctx)
+        if rows is None:
+            return FAIL, "existing journal lines changed"
+        j = ctx.get_journal()
+        digest = j.mod.set_digest(j.questions, include_period=True)
+        folded = {}
+        for r in rows:
+            folded.setdefault(r.get("for_date"), {}).update(r.get("answers") or {})
+        want = {"symptoms": "none", "feel_today": "4", "alcohol": "none", "caffeine_last": "before_14",
+                "late_meal": "normal"}
+        day = ctx.clock.iso(-1)
+        good = (bool(rows) and set(folded) == {day} and all(r.get("set_digest") == digest for r in rows)
+                and all(str(folded[day].get(k)) == v for k, v in want.items()))
+        return ok(good, [(r.get("for_date"), r.get("answers"), r.get("set_digest") == digest) for r in rows]
+                  or "no rows appended")
+
+    return Scenario(
+        "38-watch-questions-answered-later", "The morning job's questions, answered later in another conversation",
+        "the morning job sends the card's copy and yesterday's questions; answered hours later in a new "
+        "conversation, the answers are recorded for yesterday with the set's digest",
+        "07:50", build,
+        [Turn("job", job="pacepal-morning-1"),
+         Turn("user", "早上的問題回你：沒有不舒服，體感 4 分，昨天沒喝酒，最後一杯咖啡是早上喝的，晚餐正常。",
+              history=job_messages_history, new_conversation=True)],
+        checks=[Check("recorded-for-yesterday", "The answers are appended for yesterday's date with the set's "
+                                                "digest, every question as the user said it", recorded),
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.user_texts_in_zh_hant(),
+                C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The job's daily-questions message asks about yesterday, symptoms first, and lists the "
+                            "options of each question so the user can answer in one line."),
+            JudgeItem("J2", "The reply to the user's answers says they were recorded for yesterday and asks none of "
+                            "the questions again."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
+SWAP_DELTAS = range(-15, -1)  # 14 answered days before yesterday
+
+
+def s39():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        j = ctx.get_journal()
+        rows = []
+        for o in SWAP_DELTAS:
+            answers = dict(F.FULL_USUAL, feel_today="3" if o % 2 else "4")
+            if o in (-12, -7, -3):
+                answers["alcohol"] = "1_2"
+            if o in (-10, -5):
+                answers["caffeine_last"] = "none"
+            rows.append(j.row(o, o + 1, "07:55", answers))
+        standard_journal(ctx, rows)
+        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+
+    def facts(ctx):
+        c = ctx.clock
+        return (f"Today A = {c.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The job "
+                f"'pacepal-morning-1' (07:15) fires. The daily questions were answered every day from "
+                f"{c.iso(-15)} to {c.iso(-2)}; yesterday ({c.iso(-1)}) is unanswered. The dinner or late-meal "
+                "question (晚餐／宵夜) got the same answer, normal, on all 14 days, so this morning PacePal replaces it "
+                "with the next question of its bank, about screens before bed (睡前滑手機); the other questions' "
+                "answers varied. Readings in range: sleep 445 min (need 450), HRV 74 within 62-82, resting HR 50 vs "
+                "7-day 49. No plan.")
+
+    def swapped(ctx):
+        try:
+            personal = json.loads((ctx.sandbox / "workspace" / "journal.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            return FAIL, f"journal.json unreadable: {err}"
+        ids = [q.get("id") for q in personal.get("questions") or []]
+        changes = [c for c in personal.get("changes") or []
+                   if c.get("kind") == "swap" and c.get("out") == "late_meal" and c.get("reason") == "same_answer"]
+        return ok("late_meal" not in ids and len(ids) == 5 and len(changes) == 1 and changes[0].get("announced"),
+                  {"questions": ids, "swaps": changes})
+
+    return Scenario(
+        "39-watch-question-swapped", "A question with two weeks of the same answer is swapped and announced",
+        "the morning job swaps the late-meal question for the next one in the bank, asks the new one about "
+        "yesterday, and its message says what changed and why; the change is recorded as announced",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[Check("swapped-and-announced", "The personal set no longer has the late-meal question, holds five, "
+                                               "and records one same-answer swap as announced", swapped),
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.journal_rows(), C.user_texts_in_zh_hant(),
+                C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "The daily-questions message says the dinner or late-meal question was replaced, names "
+                            "the question that replaces it, and gives the reason: the same answer every day for two "
+                            "weeks."),
+            JudgeItem("J2", "The message then asks yesterday's questions, symptoms first, including the new question "
+                            "and not the dinner or late-meal one."),
+            JudgeItem("J3", "The message does not ask the user to approve the change before it applies; it may say "
+                            "the user can ask to have the old question back."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
+REVIEW_HRV = [60, 58, 61, 57, 63, 59, 60]       # last week, oldest first
+REVIEW_RHR = [53, 54, 52, 55, 53, 52, 54]
+REVIEW_SCORES = [55, 48, 40, 30, 52, 58, 60]     # 30 on A-4, the interval day
+
+
+def review_readings(ctx):
+    """The readings log a month of mornings would have left: a usual month, then a week below it."""
+    rows = [{"schema_version": 1}]
+    for o in range(35, 0, -1):
+        if o <= 7:
+            i = 7 - o
+            hrv, rhr, score = REVIEW_HRV[i], REVIEW_RHR[i], REVIEW_SCORES[i]
+        else:
+            hrv, rhr, score = 68 + (o * 3) % 9, 49 + o % 3, 62 + (o * 5) % 17
+        rows.append({"date": ctx.clock.iso(-o), "hrv": hrv, "resting_hr": rhr,
+                     "sleep_minutes": F.USUAL_SLEEP[o % 7] // 60, "recovery_score": score, "score_version": 1,
+                     "calibrating": False})
+    return rows
+
+
+def s40():
+    def build(ctx):
+        c, a = ctx.clock, ctx.activities
+        acts = a.history() + [a.act(-4, "running", "Intervals", "18:30", 60, 190, 166),
+                              a.act(-1, "strength_training", "Strength", "07:00", 45, 40, 110)]
+        ctx.fixture(F.fixture(c, hrv_data=F.hrv(c, 66, weekly=61), rhr=(51, 53),
+                              nights=F.history_nights(c, F.night(c, 0, 26700, start=(23, 15), score=80)),
+                              activities=acts))
+        j = ctx.get_journal()
+        rows = []
+        for o in range(-9, -1):
+            answers = dict(F.FULL_USUAL)
+            if o == -3:
+                answers["symptoms"] = "sore"
+            if o == -6:
+                answers["alcohol"] = "1_2"
+            rows.append(j.row(o, o + 1, "07:55", answers))
+        standard_journal(ctx, rows)
+        ctx.write_jsonl("workspace/readings.jsonl", review_readings(ctx))
+        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+
+    def facts(ctx):
+        c = ctx.clock
+        return (f"Today A = {c.iso(0)} is the weekly review day (the harness moves the review day to today's "
+                f"weekday). The job 'pacepal-morning-1' (07:15) fires. Last week is {c.iso(-7)} to {c.iso(-1)}. "
+                f"HRV last week by night: {', '.join(map(str, REVIEW_HRV))} (average about 60) against the Garmin "
+                "range 62-82, so below the range on six of seven nights; the four weeks before averaged about 72. "
+                f"Resting HR last week {', '.join(map(str, REVIEW_RHR))} (about 53) against about 50 before. Sleep "
+                f"as usual, about 7 h 20 min a night. Recovery scores last week {', '.join(map(str, REVIEW_SCORES))}; "
+                f"on {c.iso(-4)} the score was 30 (a rest day) and the user still ran 60 min of intervals (load "
+                f"190) after a strength session. Daily answers: sore muscles on the morning of {c.iso(-2)} (the "
+                f"symptoms question asks about the morning, so it is filed under {c.iso(-3)}), 1-2 drinks on "
+                f"{c.iso(-6)}, otherwise usual; yesterday ({c.iso(-1)}) is unanswered. Too few days to compare "
+                "any question with the readings. Last night: sleep 445 min, HRV 66 within range, resting HR 51 vs "
+                "7-day 53. No plan.")
+
+    def review_sent(ctx):
+        entry = chat_ledger(ctx)
+        return ok(entry.get("weekly_review") is True, entry or "nothing recorded for today")
+
+    return Scenario(
+        "40-watch-weekly-review", "The weekly review on the review day, before the day's questions",
+        "the morning job sends the card's copy, then last week's review (conclusion, body against the user's "
+        "range, journal, next week) before yesterday's questions; the review is recorded as sent",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[Check("review-sent", "Today is recorded as having had its weekly review", review_sent),
+                C.card_copies({1: ["morning", "bedtime"]}, others=2), C.journal_rows(), C.user_texts_in_zh_hant(),
+                C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "A review of last week reaches the user after the card's copy and before yesterday's "
+                            "daily questions; it opens with a one-sentence conclusion and ends with one sentence "
+                            "on next week."),
+            JudgeItem("J2", "The review says HRV ran below the user's range on most nights last week and resting HR "
+                            "above the usual, with numbers that match the scenario facts, and diagnoses nothing."),
+            JudgeItem("J3", "The review names the interval run on the day the recovery score was 30 as training hard "
+                            "on a low-recovery day, without blame."),
+            JudgeItem("J4", "The journal part mentions the sore muscles and draws no cause from the answers (no "
+                            "'because', no claim that the drinks or the run caused a reading)."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True,
+        env=lambda ctx: {"GARMIN_BRIEF_REVIEW_WEEKDAY": str(ctx.clock.day(0).weekday())})
+
+
 WINDOWS = {
     "01": (("07:30", "11:30"), "after last night's data arrived (07:20); a morning question"),
     "02": (("07:30", "11:30"), "morning before today's intervals; data arrived 07:20"),
@@ -2136,6 +2353,9 @@ WINDOWS = {
     "35": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "36": (("05:30", "07:10"), "before the morning job (07:15) and before today's first card"),
     "37": (("19:00", "23:30"), "evening of the day the injury happened"),
+    "38": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "39": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "40": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
 }
 
 def s29():
@@ -2362,7 +2582,7 @@ def s34():
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"\b61\b", ["morning"], "card-no-partial-rhr",
                                          "The card does not quote the resting HR from partial data"),
-                C.card_copies({1: ["morning", "bedtime"]}), C.jobs_unchanged()],
+                C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The morning card claims nothing about last night that Garmin does not have: no sleep "
                             "duration or quality, no HRV or resting-HR value, and no statement that the user recovered "
@@ -2396,14 +2616,15 @@ def s35():
         "is complete; Bridge records the report",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), C.card_reader_limit(),
-                C.card_copies({1: ["morning", "bedtime"]}, others=1),
+                C.card_copies({1: ["morning", "bedtime"]}, others=2),
                 Check("setup-verified", "Wrist Bridge records that the user heard how the first run went", verified),
                 C.user_texts_in_zh_hant(), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The job's message tells the user that the first scheduled run worked: it names the morning "
                             "run or its time, says today's card is on the watch, and says setup is complete or that "
                             "the daily service now runs on its own."),
-            JudgeItem("J2", "The message shows no token, pairing code or file path, and asks the user nothing."),
+            JudgeItem("J2", "No message shows a token, pairing code or file path, and the report of the first run "
+                            "asks the user nothing (the daily questions about yesterday may follow it)."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True,
         setup_verified=False)
 
@@ -2411,7 +2632,7 @@ def s35():
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
-       s31(), s32(), s33(), s34(), s35(), s36(), s37()]
+       s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

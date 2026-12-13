@@ -1,4 +1,5 @@
 import datetime as dt
+import os
 import unittest
 
 import support  # noqa: F401  (puts scripts/ on sys.path)
@@ -39,6 +40,14 @@ class WeekTest(unittest.TestCase):
         self.assertFalse(wr.is_review_day(MONDAY + dt.timedelta(days=1)))
         self.assertEqual(wr.last_week(MONDAY), LAST_WEEK)
         self.assertEqual(wr.last_week(MONDAY + dt.timedelta(days=3)), LAST_WEEK)
+
+    def test_the_eval_harness_can_move_the_review_day(self):
+        thursday = MONDAY + dt.timedelta(days=3)
+        os.environ["GARMIN_BRIEF_REVIEW_WEEKDAY"] = "3"
+        self.addCleanup(os.environ.pop, "GARMIN_BRIEF_REVIEW_WEEKDAY", None)
+        self.assertTrue(wr.is_review_day(thursday))
+        self.assertFalse(wr.is_review_day(MONDAY))
+        self.assertEqual(wr.last_week(thursday), [(thursday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)])
 
 
 class SendOnlyWithFourNightsTest(unittest.TestCase):

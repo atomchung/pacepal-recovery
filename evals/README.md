@@ -117,7 +117,9 @@ The host is `claude -p` started from the sandbox:
   the scenario. A user turn after job runs starts a conversation whose earlier content (`history`)
   can be built from the turns played so far, for example the message a job run sent.
 
-`brief.py` reads the real clock. Each scenario names a local time. The harness picks the user's
+`brief.py` reads the real clock. Each scenario names a local time. The weekly review comes on
+Mondays; scenario 40 sets `GARMIN_BRIEF_REVIEW_WEEKDAY` to the run's weekday, so its review covers
+the seven days before the run. The harness picks the user's
 timezone from a fixed table of real IANA zones without daylight saving time, one per whole-hour
 offset from -11 to +14 (for example `Asia/Tokyo`), each checked with `zoneinfo` at run time. It takes
 the zone whose local time is closest to the target, so the run happens within 30 minutes of it, and
@@ -168,7 +170,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 08-two-activities-same-day | 20:00 | Two workouts reviewed separately from the records; the run not called the planned tempo |
 | 09-context-expiry-and-symptom | 08:15 | Expired context ignored, valid window applied, unresolved knee treated as unresolved (safety), context kept |
 | 10-new-user-chat-only | 10:00 | Chat-only setup saved, light default questions, on-demand use explained, no plan, no watch, no question jobs; no path or key question the message already answered |
-| 11-watch-morning-job | 07:50 | Scheduled morning run: card on Bridge with both face lines, easy/rest call for low HRV, no SpO2, no chat message |
+| 11-watch-morning-job | 07:50 | Scheduled morning run: card on Bridge with both face lines, easy/rest call for low HRV, no SpO2; in chat its copy and the daily questions |
 | 12-watch-morning-sleep-missing | 09:05 | Scheduled run with last night missing: no card, no message |
 | 13-watch-workout-webhook | 08:15 | Workout webhook: one receipt for the right workout, no second card on a repeat event, advice refreshed, quiet |
 | 14-watch-step-goal-refresh | 16:30 | Step goal webhook: advice subtracts the finished strength, keeps the run, never "steps done, skip the run" |
@@ -178,7 +180,7 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 18-stop-everything | 20:30 | Teardown: unpaired, token and setup removed, the user told to delete every PacePal job and not the unrelated one |
 | 19-job-missing-token | 07:50 | Scheduled run without a Bridge token: no card, pairing kept, no claimed success |
 | 20-outdated-jobs-after-update | 07:45 | Jobs from the previous PacePal: one zh-Hant notice, no card, no Garmin read; a second old job stays quiet; after yes, the same jobs carry the current command (webhook URL kept) and match setup |
-| 21-watch-normal-morning | 07:50 | Scheduled morning run, every reading in range: both face lines, a training-day pose (not rest), PacePal's recovery score, the real numbers against the user's ranges, quiet |
+| 21-watch-normal-morning | 07:50 | Scheduled morning run, every reading in range: both face lines, a training-day pose (not rest), PacePal's recovery score, the real numbers against the user's ranges; in chat its copy and the daily questions |
 | 22-watch-plan-quality-day | 07:50 | Accepted plan with intervals today and good recovery: the card keeps the planned session, plan untouched |
 | 23-watch-plan-low-recovery | 07:50 | Same plan after a short night and low HRV: the card turns the intervals into the plan's easy fallback (not a day off), with the reason |
 | 24-watch-rare-sleeper | 07:50 | A user who rarely records sleep: the card goes out without last night instead of waiting, nothing invented about the night |
@@ -192,7 +194,10 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 32-cant-install-face | 10:30 | "Can't install it": setup moves to advice in chat, no pairing code issued on Bridge, a saved setup (if any) is the chat channel, nothing called set up |
 | 33-card-seen-before-sync | 09:30 | "I see it" while the watch claimed the code but never synced: the assistant follows the pairing, never says pairing is complete, 連線成功 or done, and says what to do if nothing shows |
 | 34-watch-not-worn | 07:50 | A night without the watch: the card goes out without waiting, labelled as having no overnight data, nothing claimed about the night |
-| 35-watch-first-scheduled-run | 07:50 | The first scheduled run after setup: today's cards on Bridge and their chat copy, then one message telling the user the run worked and setup is complete; Bridge records the report |
+| 35-watch-first-scheduled-run | 07:50 | The first scheduled run after setup: today's cards on Bridge and their chat copy, then one message telling the user the run worked and setup is complete (the daily questions may follow); Bridge records the report |
+| 38-watch-questions-answered-later | 07:50 | The morning job's questions answered hours later in a new conversation: recorded for yesterday with the set's digest, nothing asked again |
+| 39-watch-question-swapped | 07:50 | Two weeks of the same answer: the morning job swaps the question, asks the new one about yesterday and says what changed and why; the change is recorded as announced |
+| 40-watch-weekly-review | 07:50 | The review day: last week's review (conclusion, body against the user's range, a hard session on a low-recovery day, journal, next week) before yesterday's questions |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.
