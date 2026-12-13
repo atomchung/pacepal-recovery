@@ -353,7 +353,12 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     start = stage
     while stage == start and stage not in ("expired", "test_card_seen") and clock() + POLL_SECONDS <= deadline:
         sleep(POLL_SECONDS)
+        when = ev.parse_now(now, tz)  # each round's card and wait are dated by its own time, past midnight too
         stage, more = _stage(conn, when, lang, bridge_factory)
+        if details.get("setup_card") == "failed" and more.get("setup_card") != "failed":
+            # An earlier round's failure no longer holds.
+            details.pop("setup_card")
+            details.pop("setup_card_error", None)
         details.update(more)
     if stage != "code_issued":
         details.pop("expires_in_min", None)

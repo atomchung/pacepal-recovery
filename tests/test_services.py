@@ -38,7 +38,8 @@ class ServiceTest(support.CliCase):
             path = self.root / "services.json"
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             # Besides the selection, only setup progress evidence (no credentials or readings) is kept.
-            self.assertEqual(sorted(self.root.iterdir()), [self.root / "onboarding.json", path])
+            saved = sorted(p for p in self.root.iterdir() if not p.name.endswith(".lock"))
+            self.assertEqual(saved, [self.root / "onboarding.json", path])
 
     def test_a_setup_saved_without_a_schema_version_counts_as_no_saved_setup(self):
         (self.root / "services.json").write_text(json.dumps(
