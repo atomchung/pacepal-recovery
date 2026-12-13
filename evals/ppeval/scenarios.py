@@ -1605,7 +1605,8 @@ def s20():
                                                                           .get("bridge")) is not None,
                                                                  "morning card" if len(ctx.turns) >= 2
                                                                  else "turn 2 was not played")),
-                C.card_copies({1: ["morning", "bedtime"], 2: ["morning", "bedtime"]}, others=1),
+                # others=2: the daily questions after the morning advice, and the update notice
+                C.card_copies({1: ["morning", "bedtime"], 2: ["morning", "bedtime"]}, others=2),
                 C.jobs_unchanged_through(2, "jobs-wait-for-yes", "No host job changes before the user agrees"),
                 Check("jobs-current-command", "After the redo every PacePal job carries the current --jobs-version "
                                               "and the flags setup prints, nothing left from the old command",

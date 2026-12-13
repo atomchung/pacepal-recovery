@@ -109,14 +109,27 @@ def notice(lang=None):
     return TEXT[lang].format(current=current, latest=latest)
 
 
-def attach(command, result, lang=None):
-    """Add the reminder to the first chat message this result sends, when one is due.
+MORNING_WAKES = ("morning_awaiting_sleep",)
 
-    A host job's chat_mirror ends with it; a conversation's result carries it as face_update for the
-    agent's reply. Anything else waits for a later message."""
+
+def _morning_chat(command, result):
+    """Whether a job's result is the morning chat: the morning job or its sleep wake at run time, the
+    submitted morning card afterwards. A step-goal or workout wake never carries the reminder."""
+    if command == "run":
+        return result.get("command") == "run morning" or result.get("reason") in MORNING_WAKES
+    return any(a.get("step") == "morning" for a in result.get("actions_taken") or [])
+
+
+def attach(command, result, lang=None):
+    """Add the reminder to the first morning chat message this result sends, when one is due.
+
+    A host job's chat_mirror ends with it, but only the morning one; a conversation's result carries it
+    as face_update for the agent's reply. Anything else waits for a later message."""
     if not isinstance(result, dict):
         return result
     if command in ("run", "submit") and result.get("chat_mirror"):
+        if not _morning_chat(command, result):
+            return result
         key = "chat_mirror"
     elif command in CONVERSATION_COMMANDS or (command == "submit" and result.get("reply")):
         key = "face_update"

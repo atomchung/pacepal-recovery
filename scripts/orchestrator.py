@@ -6,6 +6,7 @@ that ends without doing anything carries a Stop (not ready yet, or nothing to do
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime as dt
 import hashlib
@@ -915,7 +916,10 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
         steps = [refresh(ctx) if ctx.options.channel == "watch"
                  else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
         if ctx.options.channel == "watch" and "activity" in ctx.options.services:
-            sweep(steps, "activity", lambda: [activity_watch(ctx, catch_up=True, status=ctx.status)])
+            # The step goal never messages the user: a workout it finds goes on the watch without its chat copy.
+            quiet = copy.copy(ctx)
+            quiet.options = dataclasses.replace(ctx.options, mirror_chat=False)
+            sweep(steps, "activity", lambda: [activity_watch(quiet, catch_up=True, status=quiet.status)])
     elif reason == "activity_completed":
         steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
         sweep(steps, "morning", lambda: _ready_morning_catchup(ctx))
@@ -925,7 +929,9 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     report = setup_report(ctx, slot, reason, steps)
-    notice = update_notice(ctx, slot, *outdated) if outdated else None
+    # The notice is a chat message, so it belongs to the morning chat, never to a step-goal or workout wake.
+    morning_chat = slot == "morning" or reason in face_update.MORNING_WAKES
+    notice = update_notice(ctx, slot, *outdated) if outdated and morning_chat else None
     return run_result(f"run {slot}", steps + [s for s in (report, notice) if s], reason=reason)
 
 
