@@ -38,10 +38,10 @@ class LoadGarmin(support.FakeGarmin):
     def __init__(self, row=LOAD_ROW, **kwargs):
         super().__init__(**kwargs)
         self.row = row
-        self.summary_calls = 0
+        self.summary_days = []
 
     def summary(self, day):
-        self.summary_calls += 1
+        self.summary_days.append(day)
         return self._count({"data": [self.row]})
 
 
@@ -108,7 +108,8 @@ class DayRefreshTest(support.CliCase):
         facts = self.ok("morning", "--preview", "--tz", TZ, "--now", f"{DAY}T09:00", garmin=garmin)
         self.assertEqual(facts["today_load"], EXPECTED_LOAD)
         self.assertEqual(facts["body_battery"]["now"], 60)
-        self.assertEqual(garmin.summary_calls, 1)
+        # Today is read once; the recovery score reads the three days before for their stress.
+        self.assertEqual(garmin.summary_days.count(DAY), 1)
         facts = self.ok("morning", "--preview", "--tz", TZ, "--now", f"{DAY}T09:00",
                         garmin=LoadGarmin(row={"bodyBattery": {}}))
         self.assertEqual(facts["today_load"], NULL_LOAD)
@@ -230,9 +231,14 @@ class DayRefreshTest(support.CliCase):
         payload = bridge.put_calls[0][1]
         self.assertEqual((payload["state"], payload["tone"], payload["headline"], payload["sub"]),
                          ("rest", "alert", "WALK INSTEAD", "Walk 20min"))
-        # A score in another band changes the pose too.
-        bridge = RefreshBridge(cards={"morning": morning_card()})
-        code, out = self.submit_refresh({"detail": "Rest the rest of today.", "recovery_score": 30,
+        # The morning's score caps the pose: a refresh cannot go above it.
+        scored = morning_card(state="easy", tone="easy", recovery_data={"score": 50})
+        bridge = RefreshBridge(cards={"morning": scored})
+        code, out = self.submit_refresh({"detail": "Feeling great; run the tempo.", "state": "push",
+                                         "headline": "Tempo after all", "sub": "Tempo 40min"}, bridge=bridge,
+                                        clock="15:00", lang="en")
+        self.assertEqual((code, out["field"], bridge.put_calls), (CONFIG, "state", []))
+        code, out = self.submit_refresh({"detail": "Rest the rest of today.", "state": "rest",
                                          "headline": "Easy now", "sub": "Stretch only"}, bridge=bridge,
                                         clock="15:00", lang="en")
         payload = bridge.put_calls[0][1]
@@ -242,17 +248,19 @@ class DayRefreshTest(support.CliCase):
                                         bridge=RefreshBridge(cards={"morning": morning_card()}), clock="15:00")
         self.assertEqual((code, out["field"]), (CONFIG, "detail"))
 
-    def test_refresh_keeps_the_mornings_numbers_and_takes_a_new_score(self):
+    def test_refresh_keeps_the_mornings_numbers_and_score(self):
         numbers = {"score": 72, "hrv_ms": 61, "rhr_bpm": 52, "sleep_min": 455}
         bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
         self.submit_refresh({"detail": "Run done; stretch tonight.", "sub": "Stretch tonight"}, bridge=bridge)
         self.assertEqual(bridge.put_calls[0][1]["recovery_data"], numbers)
+        # One score a day: an agent's recovery_score on a refresh is ignored.
         bridge = RefreshBridge(cards={"morning": morning_card(recovery_data=numbers)})
-        code, out = self.submit_refresh({"detail": "Legs heavy; rest.", "recovery_score": 70, "sub": "Rest today"},
+        code, out = self.submit_refresh({"detail": "Legs heavy; rest.", "recovery_score": 30, "sub": "Rest today"},
                                         bridge=bridge)
         self.assertEqual(code, 0, out)
-        self.assertEqual(bridge.put_calls[0][1]["recovery_data"], dict(numbers, score=70))
-        self.assertEqual(bridge.put_calls[0][1]["headline"], "RECOVERY 70/100")  # the watch language, en
+        self.assertEqual(bridge.put_calls[0][1]["recovery_data"], numbers)
+        self.assertEqual((bridge.put_calls[0][1]["state"], bridge.put_calls[0][1]["headline"]),
+                         ("push", "恢復 72/100"))
         bridge = RefreshBridge(cards={"morning": morning_card()})
         self.submit_refresh({"detail": "Run done; stretch tonight.", "sub": "Stretch tonight"}, bridge=bridge)
         self.assertNotIn("recovery_data", bridge.put_calls[0][1])

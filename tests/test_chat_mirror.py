@@ -11,7 +11,7 @@ from support import TZ, workout
 from test_run_entrypoint import garmin, job_argv, run_args
 
 MORNING = "2026-01-10T09:00:00+08:00"
-MORNING_ANSWER = {"recovery_score": 72, "detail": "Slept well; a steady run fits today.", "sub": "Easy 40min"}
+MORNING_ANSWER = {"detail": "Slept well; a steady run fits today.", "sub": "Easy 40min"}
 
 
 class RefusingBridge(support.FakeBridge):
@@ -26,6 +26,7 @@ class ChatMirrorTest(support.CliCase):
     def setUp(self):
         super().setUp()
         self.garmin = garmin()
+        self.pin_score(72)
 
     def setup_watch(self, *extra, trigger="webhook"):
         return self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", trigger, "--wake", "07:00", *extra)

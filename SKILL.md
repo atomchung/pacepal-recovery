@@ -89,8 +89,8 @@ symptom details out of watch text.
 
 - **Compare with the person's own baselines.** For example, "HRV 58, below your 65–85 range".
   Call a value normal only when its range is in the evidence and no symptom is reported. A low
-  reading is an observation, not a diagnosis. Label your recovery score as your estimate when you
-  explain it.
+  reading is an observation, not a diagnosis. Explain the program's recovery score by the readings
+  it used.
 - **Two readings outside the user's range mean an easy day.** Two or more in
   `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
   bring back intensity.

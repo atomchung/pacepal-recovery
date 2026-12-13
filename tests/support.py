@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 # Never send anonymous failure reports to the real Wrist Bridge from tests.
 os.environ["PACEPAL_FAILURE_REPORT"] = "0"
@@ -340,6 +341,17 @@ class CliCase(unittest.TestCase):
         code, out = self.call(*argv, **kwargs)
         self.assertEqual(code, 0, out)
         return out
+
+    def pin_score(self, value):
+        """Make the program's morning recovery score `value` (None: no score) for the rest of the test."""
+        import evidence
+        import recovery_score
+        result = None if value is None else {
+            "score": value, "band": recovery_score.band(value), "version": recovery_score.VERSION,
+            "used": [], "missing": [], "calibrating": False, "capped": False}
+        patcher = mock.patch.object(evidence, "morning_recovery_score", lambda *args, **kwargs: result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def submit(self, task, answer=None, now=None, **kwargs):
         """Hand back an answer for a task (dict or task_id); returns (exit code, output)."""
