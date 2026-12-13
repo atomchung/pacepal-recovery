@@ -230,6 +230,18 @@ class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
         apple_health.record_user_choice("declined")
         self.assertFalse(apple_health.should_prompt("available", today + dt.timedelta(days=60), is_weekly_review=True))
 
+    def test_deferring_a_shown_invitation_counts_it_once(self):
+        today = dt.date(2026, 1, 12)
+        apple_health.record_prompt_shown(today)  # submit records the delivered weekly review
+        apple_health.record_user_choice("deferred", today=today)
+        self.assertEqual(apple_health.load_state()["prompted_count"], 1)
+        later = today + dt.timedelta(days=apple_health.PROMPT_COOLDOWN_DAYS)
+        self.assertTrue(apple_health.should_prompt("available", later, is_weekly_review=True))
+        # An offer made in chat, with no invitation recorded, counts when the user defers it.
+        state.mark_onboarding(reset=("apple_health",), apple_health={})
+        apple_health.record_user_choice("deferred", today=today)
+        self.assertEqual(apple_health.load_state()["prompted_count"], 1)
+
     def test_cli_morning_preview_and_apple_health_subcommands(self):
         ah_file = self._write_json("ah_cli.json", {
             "workouts": [{

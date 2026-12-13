@@ -435,8 +435,12 @@ def record_user_choice(choice, *, today=None, now_ts=None):
     cur["status"] = choice
     cur["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
     if choice == "deferred" and today is not None:
+        # Deferring answers an invitation. One already recorded within the cooldown is that
+        # invitation; otherwise the offer was made in chat and counts now.
+        last = _parse_date(cur.get("last_prompted_date"))
+        if last is None or not 0 <= (today - last).days < PROMPT_COOLDOWN_DAYS:
+            cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
         cur["last_prompted_date"] = today.isoformat()
-        cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
     return save_state(cur)
 
 
