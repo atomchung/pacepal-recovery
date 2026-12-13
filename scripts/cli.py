@@ -26,7 +26,7 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_context, run_journal,
+from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_context, run_journal,
                       run_onboarding, run_setup, run_teardown, watch_status)
 from protocol import run_result
 
@@ -180,6 +180,13 @@ def parse_args(argv):
     status.add_argument("--receipts", action="store_true", help="card versions, views and workout counts per date")
     status.add_argument("--tz", help="timezone for last_sync_local (default: the saved setup's, else GARMIN_BRIEF_TZ, else UTC)")
     _bridge_options(status)
+
+    rst = sub.add_parser("restart", help="the user asks to restart PacePal: check the host jobs, Garmin and "
+                                         "Wrist Bridge and list the fixes")
+    rst.add_argument("--jobs", metavar="FILE", help="the host's PacePal jobs as for `services status --jobs`, or -")
+    rst.add_argument("--tz", help=TZ_HELP)
+    _garmin_options(rst)
+    _bridge_options(rst)
 
     chk = sub.add_parser("check", help="verify the Garmin key; --bridge also sends the SETUP OK card")
     chk.add_argument("--bridge", action="store_true", help="send a 40-minute SETUP OK test card")
@@ -421,6 +428,9 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         return configure_wake(args, bridge_factory)
     if command == "watch-status":
         return watch_status(args, bridge_factory)
+    if command == "restart":
+        return restart_check(args, options(args), garmin_factory=garmin_factory,
+                             bridge_factory=bridge_factory)
     if command == "check":
         return check(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory, opener=opener)
     if command == "onboarding":
