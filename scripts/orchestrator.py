@@ -20,6 +20,7 @@ import services
 import private_context
 import state
 import limits
+import weekly_review as wr
 from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
                            token_source)
 from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
@@ -158,33 +159,68 @@ def context_evidence(ctx, facts, chat=False, claim=False):
     return facts
 
 
-def journal_ask(ctx, facts):
-    """Yesterday's open daily questions when last night left the user's range, for the chat to ask.
+def deviation_opening(ctx, facts):
+    """Last night's readings outside the user's range, for the daily questions to open with, or None.
 
-    They come once for a run of such nights: a night after one already covered carries the run on."""
+    Only the first night of a run of such nights opens with them; every night of the run is kept in
+    the chat ledger, so the next morning knows the run goes on."""
     deviation = facts.get("overnight_deviation")
     if deviation is None or deviation["count"] < ev.DEVIATION_SIGNAL:
         return None
-    if state.chat_delivered(ctx.today, "journal"):
-        return None
     yesterday = (ctx.now.date() - dt.timedelta(days=1)).isoformat()
-    if state.chat_delivered(yesterday, "journal"):
-        state.record_chat(ctx.today, "journal")  # so the next night of the run sees it too
+    first = not state.chat_delivered(yesterday, "deviation")
+    state.record_chat(ctx.today, "deviation")
+    return deviation if first else None
+
+
+def weekly_review(ctx, facts):
+    """Monday's weekly review in a job run, once a day; None on other days or when last week has too
+    few nights of sleep. Recomputed from Garmin, the readings log and the answers each time."""
+    if not wr.is_review_day(ctx.now.date()) or state.chat_delivered(ctx.today, "weekly_review"):
         return None
-    return ev.optional_open_questions(ctx.now.date())
+    hrv = facts.get("hrv") or {}
+    given = ((hrv["balanced_low"], hrv["balanced_high"])
+             if hrv.get("balanced_low") is not None and hrv.get("balanced_high") is not None else None)
+    inputs = ev.weekly_review_inputs(ctx.garmin, ctx.now.date(), ctx.plan(),
+                                     with_journal="journal" in ctx.options.services)
+    return wr.review(ctx.now.date(), inputs["nights"], inputs.get("questions", ()), inputs.get("by_date"),
+                     link_entries=inputs.get("link_entries"), hrv_range=given, loads=inputs.get("loads"),
+                     typical_load=inputs.get("typical_load"), plan_sessions=inputs.get("plan_sessions"))
 
 
-def add_journal_question(ctx, step, facts):
-    """Add the daily questions to a morning card step after a night outside the range. A watch
-    setup reaches the user only through a chat task, so they come as journal_chat."""
-    ask = journal_ask(ctx, facts)
-    if ask is None:
+def daily_chat(ctx, facts, *, first_card=False):
+    """What follows the morning advice in chat, in order: Monday's weekly review, then the daily
+    questions (with the journal service on, once a day). They come with a scheduled run's morning, or
+    with a first card made from the chat, which that run then finds published. {} when nothing does."""
+    if not (ctx.options.trigger or first_card):
+        return {}
+    out = {}
+    review = weekly_review(ctx, facts)
+    if review is not None:
+        out["weekly_review"] = review
+    if "journal" in ctx.options.services and not state.chat_delivered(ctx.today, "journal"):
+        ask = ev.daily_questions(ctx.now.date())
+        if ask is not None:
+            deviation = deviation_opening(ctx, facts)
+            if deviation is not None:
+                ask["overnight_deviation"] = deviation
+            out["journal_ask"] = ask
+    return out
+
+
+def add_daily_chat(ctx, step, facts, *, first_card=False):
+    """Add the chat that follows a morning card: a watch setup reaches the user only through a chat
+    task, so the weekly review and the daily questions come as journal_chat."""
+    follow = daily_chat(ctx, facts, first_card=first_card)
+    if not follow:
         return
-    question = ctx.task("journal_chat", ctx.today, {
-        "date": ctx.today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
-        "yesterday_activities": facts["yesterday_activities"],
-        "personal_training_load": facts["personal_training_load"],
-        "private_context": facts.get("private_context") or private_context.evidence(ctx.now)})
+    evidence = {"date": ctx.today, **follow,
+                "private_context": facts.get("private_context") or private_context.evidence(ctx.now)}
+    if "overnight_deviation" in follow.get("journal_ask", {}):
+        # Yesterday's training may explain the night; then the questions skip the numbers.
+        evidence.update(yesterday_activities=facts["yesterday_activities"],
+                        personal_training_load=facts["personal_training_load"])
+    question = ctx.task("journal_chat", ctx.today, evidence)
     step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
     step.tasks.append(question)
 
@@ -283,7 +319,7 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
                     step.retry_at = ctx.local(recheck[0])
                 return step
     step, facts = morning_card_task(ctx, status, history, replace=force, unworn=unworn)
-    add_journal_question(ctx, step, facts)
+    add_daily_chat(ctx, step, facts)
     return step
 
 
@@ -315,9 +351,7 @@ def morning_chat(ctx, *, force=False):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
     context_evidence(ctx, facts, chat=True)
-    ask = journal_ask(ctx, facts)
-    if ask is not None:
-        facts["journal_ask"] = ask
+    facts.update(daily_chat(ctx, facts))
     task = ctx.task("morning_chat", today, facts)
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -353,7 +387,7 @@ def refresh(ctx, *, first_card=False, on_face=False):
             unworn = (ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"])
                       and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date(), status))
             step, facts = morning_card_task(ctx, status, history, unworn=unworn)
-            add_journal_question(ctx, step, facts)
+            add_daily_chat(ctx, step, facts, first_card=True)
             return step
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
     garmin = ctx.garmin

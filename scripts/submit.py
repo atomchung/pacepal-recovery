@@ -17,6 +17,7 @@ import time
 
 import coach
 import errors
+import evidence as ev
 import jsonschema_lite
 import orchestrator as orch
 import private_context
@@ -358,16 +359,27 @@ def activity_review(ctx, task, decision, data):
                         card=card)])
 
 
+def followed_morning(task, decision):
+    """The weekly review and daily questions a morning chat or journal_chat carried are not offered
+    again today; the set's changes count as announced once the questions went out."""
+    facts = task["evidence"]
+    if facts.get("weekly_review"):
+        state.record_chat(task["for_date"], "weekly_review")
+    if facts.get("journal_ask"):
+        state.record_chat(task["for_date"], "journal")
+        if decision == "delivered" and facts["journal_ask"].get("changes"):
+            ev.announce_journal_changes()
+
+
 def chat(ctx, task, decision):
     kind, facts = task["kind"], task["evidence"]
     if kind == "morning_chat":
         state.record_chat(task["for_date"], "morning")
-        if facts.get("journal_ask"):
-            state.record_chat(task["for_date"], "journal")
+        followed_morning(task, decision)
     elif kind == "bedtime_chat":
         state.record_chat(task["for_date"], "bedtime")
     elif kind == "journal_chat":
-        state.record_chat(task["for_date"], "journal")
+        followed_morning(task, decision)
     else:
         state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
     step = kind.split("_")[0]
@@ -470,6 +482,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     if "message" in data:
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
     state.save_task(record)
+    if kind in ("morning_card", "morning_chat"):
+        ev.record_morning_readings(task["for_date"], task["evidence"])
     followups = []
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))

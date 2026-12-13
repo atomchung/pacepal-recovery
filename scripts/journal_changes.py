@@ -156,9 +156,10 @@ def mention(personal, qid):
 
 # ---------- changes ----------
 
-def swap(personal, library, qid, reason, today):
+def swap(personal, library, qid, reason, today, since=None):
     """Replace `qid` with the first candidate, in the same place. Returns the change, or None when no
-    candidate is left (the question stays)."""
+    candidate is left (the question stays). `since` is the first day the new question is answered for:
+    a morning run asks about the day before, so it passes that day; it defaults to `today`."""
     if reason not in SWAP_REASONS:
         raise ChangeError(f"unknown swap reason {reason}")
     index = _index(personal, qid)
@@ -170,7 +171,7 @@ def swap(personal, library, qid, reason, today):
     before = copy.deepcopy(personal)
     new_id = queue[0]
     _retire(personal, _items(personal)[index], reason, today)
-    _items(personal)[index] = {"id": new_id, "since": _iso(today)}
+    _items(personal)[index] = {"id": new_id, "since": _iso(since or today)}
     _unretire(personal, new_id)
     personal["mentioned"] = [m for m in personal.get("mentioned") or [] if m != new_id]
     _forget_feedback(personal, qid)
@@ -179,11 +180,11 @@ def swap(personal, library, qid, reason, today):
     return change
 
 
-def apply_due_swaps(personal, library, due, today):
+def apply_due_swaps(personal, library, due, today, since=None):
     """Run swap() for each due entry; returns the changes made."""
     changes = []
     for entry in due:
-        change = swap(personal, library, entry["id"], entry["reason"], today)
+        change = swap(personal, library, entry["id"], entry["reason"], today, since)
         if change is not None:
             changes.append(change)
     return changes

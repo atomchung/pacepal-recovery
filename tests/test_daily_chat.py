@@ -1,0 +1,130 @@
+"""The chat after each scheduled morning: Monday's weekly review, then the daily questions, with the
+swaps made that morning announced once, and the morning's readings kept for later comparisons.
+
+Every reading here is synthetic.
+"""
+import datetime as dt
+import json
+import pathlib
+import unittest
+
+import support
+from support import DAY, TZ, FakeBridge, FakeGarmin, night
+
+import readings
+import state
+
+YESTERDAY = "2026-01-09"
+MONDAY = "2026-01-12"
+WATCH_SERVICES = ("morning", "bedtime", "activity", "journal")
+MONDAY_NIGHTS = [night(f"2026-01-{d:02d}", 400 + d) for d in range(1, 12)] + [
+    night(MONDAY, 400, start=f"{MONDAY}T00:30:00", end=f"{MONDAY}T06:40:00")]
+MONDAY_HRV = {"hrvSummary": dict(support.READY_HRV["hrvSummary"], calendarDate=MONDAY,
+                                 createTimeStamp=f"{MONDAY}T00:30:00.0")}
+
+
+class DailyChatCase(support.CliCase):
+    def run_morning(self, day=DAY, garmin=None, services=WATCH_SERVICES, channel="watch"):
+        """The scheduled morning run at 08:00 on `day`."""
+        return self.ok("run", "morning", *support.JOB, "--channel", channel, "--trigger", "cron", "--tz", TZ,
+                       "--now", f"{day}T08:00", "--services", *services, garmin=garmin or FakeGarmin(),
+                       bridge=FakeBridge())
+
+    def monday(self, **kwargs):
+        return self.run_morning(MONDAY, FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), **kwargs)
+
+    def kinds(self, result):
+        return [t["kind"] for t in result["tasks"]]
+
+    def answer(self, day, *answers):
+        argv = ["journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", day]
+        for pair in answers:
+            argv += ["--answer", pair]
+        self.ok(*argv)
+
+    def saved_set(self):
+        return json.loads((pathlib.Path(state.state_dir()) / "journal.json").read_text())
+
+
+class SwapTest(DailyChatCase):
+    def test_a_question_answered_the_same_for_two_weeks_is_swapped_and_announced_once(self):
+        start = dt.date(2025, 12, 26)
+        for i in range(14):
+            self.answer((start + dt.timedelta(days=i)).isoformat(), "alcohol=none")
+        task = self.task(self.run_morning(), "journal_chat")
+        ask = task["evidence"]["journal_ask"]
+        self.assertEqual([q["id"] for q in ask["questions"]],
+                         ["symptoms", "feel_today", "screen_before_bed", "caffeine_last", "late_meal"])
+        self.assertEqual(ask["changes"], [{"on": DAY, "kind": "swap", "out": "alcohol", "in": "screen_before_bed",
+                                           "reason": "same_answer", "announced": False}])
+        # The new question counts from the day it is first asked about.
+        saved = {q["id"]: q for q in self.saved_set()["questions"]}
+        self.assertEqual(saved["screen_before_bed"]["since"], YESTERDAY)
+
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
+        self.assertEqual(self.saved_set()["changes"][-1]["announced"], True)
+        tomorrow = self.task(self.run_morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
+        self.assertNotIn("changes", tomorrow["evidence"]["journal_ask"])
+
+    def test_a_skipped_card_leaves_the_change_to_announce(self):
+        start = dt.date(2025, 12, 26)
+        for i in range(14):
+            self.answer((start + dt.timedelta(days=i)).isoformat(), "alcohol=none")
+        task = self.task(self.run_morning(), "journal_chat")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={"decision": "skip"})
+        tomorrow = self.task(self.run_morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
+        self.assertEqual([c["in"] for c in tomorrow["evidence"]["journal_ask"]["changes"]], ["screen_before_bed"])
+
+
+class ReadingsTest(DailyChatCase):
+    def test_the_morning_card_keeps_the_nights_readings(self):
+        task = self.task(self.run_morning(), "morning_card")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05",
+                stdin={"detail": "Easy run today.", "recovery_score": 60, "sub": "Easy 30min"})
+        kept = readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl")
+        self.assertEqual(kept[DAY], {"hrv": 70, "resting_hr": 50, "sleep_minutes": 360})
+
+    def test_the_morning_chat_keeps_them_too(self):
+        task = self.task(self.run_morning(services=("morning", "journal"), channel="chat"), "morning_chat")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
+        self.assertIn(DAY, readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl"))
+
+
+class WeeklyReviewTest(DailyChatCase):
+    def test_monday_brings_the_review_before_the_questions(self):
+        task = self.task(self.monday(), "journal_chat")
+        evidence = task["evidence"]
+        self.assertEqual(list(evidence)[1:], ["weekly_review", "journal_ask"])
+        review = evidence["weekly_review"]
+        self.assertEqual(review["week"], {"from": "2026-01-05", "to": "2026-01-11"})
+        self.assertEqual(review["sleep_nights"], 7)
+        self.assertEqual([s["name"] for s in review["sections"]], ["conclusion", "body", "next_week"])
+        self.assertEqual(review["sections"][1]["sleep_minutes"]["nights"], 7)
+
+        self.ok("submit", "--task", task["task_id"], "--now", f"{MONDAY}T08:05", stdin={})
+        self.assertTrue(state.chat_delivered(MONDAY, "weekly_review"))
+        self.assertNotIn("journal_chat", self.kinds(self.monday()))
+
+    def test_other_days_have_no_review(self):
+        self.assertNotIn("weekly_review", self.task(self.run_morning(), "journal_chat")["evidence"])
+
+    def test_the_review_comes_with_the_journal_service_off(self):
+        task = self.task(self.monday(services=("morning", "bedtime", "activity")), "journal_chat")
+        self.assertIn("weekly_review", task["evidence"])
+        self.assertNotIn("journal_ask", task["evidence"])
+
+    def test_fewer_than_four_nights_send_nothing(self):
+        sparse = [n for n in MONDAY_NIGHTS if n["calendarDate"] not in
+                  ("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08")]
+        result = self.run_morning(MONDAY, FakeGarmin(nights=sparse, hrv=MONDAY_HRV),
+                                  services=("morning", "bedtime", "activity"))
+        self.assertEqual(self.kinds(result), ["morning_card"])
+
+    def test_the_chat_path_carries_it_in_the_morning_chat(self):
+        task = self.task(self.monday(services=("morning", "journal"), channel="chat"), "morning_chat")
+        self.assertEqual(task["evidence"]["weekly_review"]["week"]["to"], "2026-01-11")
+        self.assertIn("journal_ask", task["evidence"])
+
+
+if __name__ == "__main__":
+    unittest.main()
