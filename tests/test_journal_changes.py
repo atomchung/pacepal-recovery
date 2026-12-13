@@ -3,6 +3,7 @@ import datetime as dt
 import unittest
 
 import support  # noqa: F401  (puts scripts/ on sys.path)
+import errors
 import journal
 import journal_changes as jc
 
@@ -232,6 +233,58 @@ class AddQuestionTest(unittest.TestCase):
         change = jc.add_question(personal, self.library, "stress", TODAY)
         self.assertEqual(change["out"], "feel_today")
         self.assertEqual(len(personal["questions"]), 2)
+
+
+
+class ChangeCommandTest(support.CliCase):
+    """`journal change` records what the user said in chat and saves the set."""
+
+    def change(self, *args, now="2026-12-14T20:00:00"):
+        return self.call("journal", "change", "--tz", "Asia/Taipei", "--now", now, *args)
+
+    def today(self, now="2026-12-15T08:00:00"):
+        return self.call("journal", "today", "--tz", "Asia/Taipei", "--now", now)[1]
+
+    def test_misfit_twice_then_rewrite_on_the_default_set(self):
+        code, out = self.change("--kind", "misfit", "--question", "late_meal", now="2026-12-10T20:00:00")
+        self.assertEqual((code, out["rewrite_due"]), (0, False))
+        saved = self.root / "journal.json"
+        self.assertTrue(saved.exists())
+        self.assertEqual(out["journal_path"], str(saved))
+        code, out = self.change("--kind", "misfit", "--question", "late_meal")
+        self.assertTrue(out["rewrite_due"])
+        options = '[{"value":"normal","label":"正常"},{"value":"skipped","label":"沒吃晚餐"},{"value":"late","label":"晚吃或宵夜"}]'
+        code, out = self.change("--kind", "rewrite", "--question", "late_meal", "--options", options,
+                                "--usual", "normal,skipped")
+        self.assertEqual((code, out["change"]["kind"]), (0, "rewrite"))
+        late = next(q for q in self.today()["questions"] if q["id"] == "late_meal")
+        self.assertEqual([o["label"] for o in late["options"]], ["正常", "沒吃晚餐", "晚吃或宵夜"])
+        code, out = self.change("--kind", "revert", "--question", "late_meal")
+        late = next(q for q in self.today()["questions"] if q["id"] == "late_meal")
+        self.assertEqual(late["options"][1]["value"], "late_or_big")
+
+    def test_not_applicable_and_add(self):
+        code, out = self.change("--kind", "not_applicable", "--question", "caffeine_last")
+        self.assertEqual((code, out["swap_on"]), (0, "2026-12-15"))
+        code, out = self.change("--kind", "add", "--question", "worked_late")
+        self.assertEqual((out["change"]["in"], out["change"]["out"]), ("worked_late", "feel_today"))
+        self.assertEqual(out["questions"], ["symptoms", "worked_late", "alcohol", "caffeine_last", "late_meal"])
+        custom = '{"id":"custom_overtime","prompt":"昨天加班到幾點？","usual":["none"],' \
+                 '"options":[{"value":"none","label":"沒加班"},{"value":"after_21","label":"21 點後"}]}'
+        code, out = self.change("--kind", "add", "--custom", custom)
+        self.assertEqual((code, out["change"]["in"]), (0, "custom_overtime"))
+        code, out = self.change("--kind", "add", "--question", "custom_overtime")
+        self.assertEqual(out["status"], "unchanged")
+
+    def test_bad_input_changes_nothing(self):
+        for args in (["--kind", "misfit"], ["--kind", "misfit", "--question", "nap"],
+                     ["--kind", "add", "--question", "dog_walk"], ["--kind", "add"],
+                     ["--kind", "rewrite", "--question", "late_meal", "--options", "not json"],
+                     ["--kind", "revert", "--question", "alcohol"]):
+            with self.subTest(args=args):
+                code, out = self.change(*args)
+                self.assertEqual(code, errors.exit_code(errors.CONFIG), out)
+        self.assertFalse((self.root / "journal.json").exists())
 
 
 if __name__ == "__main__":

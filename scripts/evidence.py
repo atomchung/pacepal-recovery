@@ -793,8 +793,17 @@ def timezone_or_utc(name):
 
 
 def journal_personal_path(explicit=None):
+    """The personal set: the given file, else the one changes were saved to; None for the defaults."""
     explicit = (explicit or os.environ.get("GARMIN_BRIEF_JOURNAL", "")).strip()
-    return pathlib.Path(explicit).expanduser() if explicit else None
+    if explicit:
+        return pathlib.Path(explicit).expanduser()
+    saved = journal_saved_path()
+    return saved if saved.exists() else None
+
+
+def journal_saved_path():
+    """Where a change to the default set is saved when no personal file is configured."""
+    return state.state_dir() / "journal.json"
 
 
 def journal_answers_path(journal_path):

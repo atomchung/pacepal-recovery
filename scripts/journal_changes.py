@@ -34,6 +34,8 @@ KEEP_RETIRED = 30
 KEEP_CHANGES = 30
 
 SWAP_REASONS = ("user_said", "same_answer", "no_link")
+# What the assistant reports from the chat (journal change --kind).
+CHANGE_KINDS = ("misfit", "not_applicable", "add", "rewrite", "revert")
 
 
 class ChangeError(journal.JournalError):

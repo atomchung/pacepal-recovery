@@ -14,16 +14,18 @@ import coach
 import errors
 import face_update
 import journal
+import journal_changes
 import private_context
 import limits
 import onboarding
 import orchestrator as orch
+import readings
 import services
 import state
 from bridge_client import BridgeClient, agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
-from evidence import (hhmm, journal_answers_path, load_journal_set, parse_hhmm, parse_now, sleep_history, timezone,
-                      timezone_or_utc, usual_wake_at)
+from evidence import (hhmm, journal_answers_path, journal_saved_path, load_journal_set, parse_hhmm, parse_now,
+                      sleep_history, timezone, timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
 from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
                      test_card_ref, wake_question)
@@ -242,8 +244,53 @@ def run_journal(args):
             "set_digest": digest,
         }
 
+    if args.journal_command == "change":
+        return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+
     days = max(7, min(int(args.days), 365))
     return {"kind": "journal_review", "source": source, **journal.review(questions, by_date, now.date() - dt.timedelta(days=1), days=days)}
+
+def journal_change(args, path, personal, questions, by_date, log_path, today):
+    """Apply what the user said in chat about the daily questions, and save the set. Without a
+    personal file the default set is saved to the state directory first."""
+    library = journal.load_library()
+    target = path or journal_saved_path()
+    personal = json.loads(json.dumps(personal))
+    out = {"kind": "journal_change", "status": "changed", "change_kind": args.kind}
+    try:
+        if args.kind != "add" and not args.question:
+            raise journal.JournalError(f"--kind {args.kind} needs --question")
+        if args.kind == "misfit":
+            out["rewrite_due"] = journal_changes.report_misfit(personal, args.question, today)
+        elif args.kind == "not_applicable":
+            journal_changes.drop_request(personal, args.question, today)
+            out["swap_on"] = (today + dt.timedelta(days=1)).isoformat()
+        elif args.kind == "add":
+            if bool(args.question) == bool(args.custom):
+                raise journal.JournalError("--kind add needs --question or --custom")
+            item = json.loads(args.custom) if args.custom else args.question
+            in_set = {q["id"] for q in questions}
+            if args.question and args.question not in library and args.question not in in_set:
+                raise journal.JournalError(f"{args.question} is not in the library; pass --custom")
+            metrics = readings.read(readings.path_for(log_path))
+            links = journal.links(questions, by_date, metrics, today - dt.timedelta(days=1))
+            out["change"] = journal_changes.add_question(personal, library, item, today, links)
+            if out["change"] is None:
+                out["status"] = "unchanged"
+        elif args.kind == "rewrite":
+            options = json.loads(args.options or "null")
+            usual = [u.strip() for u in (args.usual or "").split(",") if u.strip()]
+            out["change"] = journal_changes.rewrite_options(personal, library, args.question, options, usual, today)
+        else:
+            out["change"] = journal_changes.revert(personal, library, args.question, today)
+    except (ValueError, readings.ReadingsError) as err:
+        raise config_error(f"invalid change: {err}") from None
+    journal.save_personal(target, personal)
+    resolved, _ = journal.validate_personal(personal, library)
+    out.update(journal_path=str(target), questions=[q["id"] for q in resolved],
+               set_digest=journal.set_digest(resolved, include_period=True))
+    return out
+
 
 def wake_receipt(receipt):
     """Validate one Bridge delivery receipt; None stays None."""

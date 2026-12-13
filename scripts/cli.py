@@ -17,6 +17,7 @@ import errors
 import evidence as ev
 import face_update
 import journal
+import journal_changes
 import onboarding
 import orchestrator as orch
 import pairing
@@ -232,7 +233,7 @@ def parse_args(argv):
     j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True, parser_class=Parser)
     j_lib = j_sub.add_parser("library")
     j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
-    for name in ("validate", "today", "record", "review"):
+    for name in ("validate", "today", "record", "review", "change"):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
         if name != "validate":
@@ -247,6 +248,14 @@ def parse_args(argv):
                                          "option numbers, or for one --question its number or label")
     j_sub.choices["record"].add_argument("--question", help="the one question a --reply answers")
     j_sub.choices["record"].add_argument("--note", help=f"free text, up to {journal.MAX_NOTE_CHARS} characters")
+    j_change = j_sub.choices["change"]
+    j_change.add_argument("--kind", required=True, choices=journal_changes.CHANGE_KINDS,
+                          help="misfit: the options do not fit; not_applicable: the question does not apply; "
+                               "add: a question the user brought up; rewrite: new options; revert: undo a change")
+    j_change.add_argument("--question", help="question id (for add: a library id)")
+    j_change.add_argument("--custom", help="for add: a custom question as JSON, id starting with custom_")
+    j_change.add_argument("--options", help='for rewrite: JSON list of {"value", "label"}')
+    j_change.add_argument("--usual", help="for rewrite: comma-separated values of an ordinary day")
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")
 
