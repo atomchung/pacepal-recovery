@@ -524,6 +524,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
     result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))
     if primary.stop is not None and not result["tasks"]:
+        result.pop("delivery_order", None)
         result.pop("chat_mirror", None)  # a stopped run stays quiet, whatever else it published
         return dataclasses.replace(primary.stop, details={**primary.stop.details, "run_result": result})
     return result

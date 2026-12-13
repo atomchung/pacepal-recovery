@@ -54,7 +54,7 @@ def read_json(path):
         return None
 
 
-def write_private_text(path, text):
+def write_private_text(path, text, *, normalize=True):
     """Write text atomically with mode 600, creating private parent directories."""
     p = pathlib.Path(path).expanduser()
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -62,7 +62,7 @@ def write_private_text(path, text):
     tmp = pathlib.Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text.strip() + "\n")
+            fh.write(text.strip() + "\n" if normalize else text)
         os.replace(tmp, p)
     finally:
         tmp.unlink(missing_ok=True)

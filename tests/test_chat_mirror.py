@@ -127,6 +127,7 @@ class ChatMirrorTest(support.CliCase):
                                       f"Card v{card['ver']}"])
                 else:
                     self.assertNotIn("chat_mirror", result)
+                    self.assertNotIn("delivery_order", result)
 
     def test_the_copy_is_in_the_card_language(self):
         card = {"headline": "恢復 72/100", "sub": "輕鬆跑 40分鐘", "detail": "昨晚睡得不錯，今天穩穩跑。",
@@ -148,6 +149,7 @@ class ChatMirrorTest(support.CliCase):
         self.assertEqual((code, out["status"]), (errors.exit_code(errors.NOTHING_TO_DO), "superseded"))
         self.assertNotIn("chat_mirror", out)
         self.assertNotIn("chat_mirror", out["run_result"])
+        self.assertNotIn("delivery_order", out["run_result"])
         # Bridge refused the card.
         self.bridge = RefusingBridge()
         code, out = self.morning_card(jobs)
@@ -174,6 +176,7 @@ class ChatMirrorTest(support.CliCase):
         code, result = self.submit(task, MORNING_ANSWER, now="2026-01-10T09:01:00+08:00")
         self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "published"))
         self.assertNotIn("chat_mirror", result)
+        self.assertNotIn("delivery_order", result)
 
     # --- turned off ---
 
@@ -188,6 +191,7 @@ class ChatMirrorTest(support.CliCase):
         code, result = self.morning_card(res["required_triggers"])
         self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "published"))
         self.assertNotIn("chat_mirror", result)
+        self.assertNotIn("delivery_order", result)
         # Setting up again without the flag keeps the saved choice; --mirror-chat turns it back on.
         self.assertIs(self.setup_watch()["config"]["mirror_chat"], False)
         again = self.setup_watch("--mirror-chat")

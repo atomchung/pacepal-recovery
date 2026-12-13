@@ -16,7 +16,9 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
 - **A host job runs.** Run the command exactly as `setup` printed it. A webhook job or hook pipes the
   wake event to it on stdin.
 
-`run`, `submit` and the conversation commands print a JSON result:
+`run`, `submit` and the conversation commands print JSON.
+In jobs, send any `chat_mirror` verbatim once before tasks. Follow `delivery_order`.
+Only that copy and chat tasks reach the user.
 
 - `status: done`: no task is left. Open your final reply with any `reply`, in full. If
   `retry_at` is set and the host has only timers, schedule one more run of the same command at
@@ -34,8 +36,7 @@ in the user's language and script (Traditional or Simplified Chinese as they wri
   - `rate_limit` or `transient`: leave it to the next run.
   - `internal`: report it.
 
-A job run reaches the user only through a chat task's message or a result's `chat_mirror`, sent to
-chat as it is. End a conversation's final reply with any `face_update`, in the user's language.
+End a conversation's final reply with any `face_update`, in the user's language.
 
 ## Conversation commands
 

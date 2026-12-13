@@ -475,4 +475,7 @@ def run(args):
                                     if key in t} for t in expected]
         if jobs is not None:
             result["job_check"] = job_check(expected, jobs)
+        checks = sum(t["service"] == "morning" for t in expected)
+        if checks > 1:
+            result["expected_morning_schedule"] = {"checks_per_day": checks, "daily_reading_limit": 1}
     return result

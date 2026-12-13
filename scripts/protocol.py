@@ -227,10 +227,22 @@ def run_result(command, steps, *, reason=None, retry_at=None, **extra):
     tasks = [t for s in steps for t in s.tasks]
     retry = retry_at if retry_at is not None else next((s.retry_at for s in steps if s.retry_at), None)
     mirror = "\n\n".join(s.mirror for s in steps if s.mirror)
+    # Put the exact copy before potentially long task evidence. Reference the field so reminders
+    # appended by face_update are part of the same message, never a second stale copy.
+    delivery = {}
+    if mirror:
+        order = ["Send chat_mirror verbatim as one message, including every version line."]
+        for task in tasks:
+            if task["kind"] == "journal_chat":
+                parts = [key for key in ("weekly_review", "journal_ask") if key in task["evidence"]]
+                order.append(f"Then send a separate journal_chat message: {', '.join(parts)}.")
+            else:
+                order.append(f"Then handle task {task['task_id']}.")
+        delivery = {"delivery_order": order, "chat_mirror": mirror}
     result = {"kind": "run_result", "schema_version": SCHEMA_VERSION, "command": command,
-              "status": "needs_agent" if tasks else "done", "actions_taken": actions, "tasks": tasks,
-              "retry_at": retry, **({"reason": reason} if reason else {}),
-              **({"chat_mirror": mirror} if mirror else {}), **extra}
+              "status": "needs_agent" if tasks else "done", **delivery,
+              "actions_taken": actions, "tasks": tasks,
+              "retry_at": retry, **({"reason": reason} if reason else {}), **extra}
     return check(result, "run_result")
 
 

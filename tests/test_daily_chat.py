@@ -165,6 +165,24 @@ class LateReplyTest(DailyChatCase):
 
 
 class CardCopyFirstTest(DailyChatCase):
+    def test_monday_sends_the_exact_card_copy_before_review_and_questions(self):
+        garmin, bridge = FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), FakeBridge()
+        run = self.run_morning(MONDAY, garmin, bridge=bridge)
+        self.assertNotIn("delivery_order", run)
+        result = self.ok("submit", "--task", self.task(run, "morning_card")["task_id"],
+                         "--now", f"{MONDAY}T08:01", stdin={"detail": "Easy run today.", "sub": "Easy 30min"},
+                         garmin=garmin, bridge=bridge)
+        self.assertLess(list(result).index("chat_mirror"), list(result).index("tasks"))
+        self.assertEqual(result["delivery_order"], [
+            "Send chat_mirror verbatim as one message, including every version line.",
+            "Then send a separate journal_chat message: weekly_review, journal_ask."])
+        copies = result["chat_mirror"].split("\n\n")
+        self.assertEqual(len(copies), 2)
+        for slot, text in zip(("morning", "bedtime"), copies):
+            card = bridge.cards[slot]
+            for line in (card["headline"], card["sub"], card["detail"], f"v{card['ver']}"):
+                self.assertIn(line, text)
+
     def test_the_questions_come_with_the_cards_chat_copy(self):
         garmin, bridge = FakeGarmin(), FakeBridge()
         result = self.run_morning(garmin=garmin, bridge=bridge)
@@ -173,6 +191,7 @@ class CardCopyFirstTest(DailyChatCase):
                         stdin={"detail": "Easy run today.", "sub": "Easy 30min"}, garmin=garmin, bridge=bridge)
         self.assertIn("Easy run today.", after["chat_mirror"])
         self.assertEqual(self.kinds(after), ["journal_chat"])
+        self.assertEqual(after["delivery_order"][-1], "Then send a separate journal_chat message: journal_ask.")
 
 
 class FirstCardHintTest(DailyChatCase):
