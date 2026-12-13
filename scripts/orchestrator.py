@@ -149,6 +149,8 @@ def context_evidence(ctx, facts, chat=False, claim=False):
     for fact in facts["private_context"]["facts"]:
         if fact["id"] in claimed:
             fact["review"] = True
+        if fact.get("review"):
+            fact["question"] = review_questions([fact], card_lang(ctx.options.lang, None))
     return facts
 
 

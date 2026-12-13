@@ -372,6 +372,9 @@ class AskOnceTest(support.CliCase):
         argv = ("morning", "--preview", "--tz", TZ, "--now", NOW)
         first = self.ok(*argv)
         self.assertIs(first["private_context"]["facts"][0]["review"], True)
+        self.assertEqual(first["private_context"]["facts"][0]["question"],
+                         'On Jan 3 you said "右膝下坡會痛". Is that still so? Without a reply it stops counting '
+                         'from Jan 17.')
         self.assertEqual(self.asked(), "2026-01-10")
         self.assertNotIn("review", self.ok(*argv)["private_context"]["facts"][0])
 
