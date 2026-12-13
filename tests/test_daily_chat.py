@@ -69,7 +69,8 @@ class SwapTest(DailyChatCase):
                          ["symptoms", "feel_today", "screen_before_bed", "caffeine_last", "late_meal"])
         self.assertEqual([{k: v for k, v in c.items() if k != "id"} for c in ask["changes"]],
                          [{"on": DAY, "kind": "swap", "out": "alcohol", "in": "screen_before_bed",
-                           "reason": "same_answer", "announced": False}])
+                           "reason": "same_answer", "announced": False,
+                           "out_prompt": "昨晚喝酒？", "in_prompt": "睡前滑手機或工作？"}])
         # The new question counts from the day it is first asked about.
         saved = {q["id"]: q for q in self.saved_set()["questions"]}
         self.assertEqual(saved["screen_before_bed"]["since"], YESTERDAY)
@@ -145,7 +146,8 @@ class LateReplyTest(DailyChatCase):
         self.answer("2026-01-08", "symptoms=sore")  # told in the chat before the card
         asked = self.delivered_card(YESTERDAY)
         self.assertEqual([q["id"] for q in asked["questions"]], ["feel_today", "alcohol", "caffeine_last", "late_meal"])
-        self.record("--reply", "2026-01-08:late_meal=normal")  # one tap first
+        code, out = self.record("--reply", "2026-01-08:late_meal=normal")  # one tap first
+        self.assertEqual((code, len(out["unanswered"])), (0, 3), out)
         code, out = self.record("--date", "2026-01-08", "--reply", "3 1 2 1")  # then the card's four numbers
         self.assertEqual(code, 0, out)
         self.assertEqual(self.last_row()["answers"], {"feel_today": "3", "alcohol": "none",
@@ -254,6 +256,20 @@ class ReviewFailureTest(DailyChatCase):
         self.assertGreater(len(garmin.sleep_calls), 1)  # the review did try Garmin
         self.assertIn({"step": "bedtime", "result": "error", "kind": "rate_limit", "reason": "429"},
                       after["actions_taken"])
+        self.assertIn({"step": "journal", "result": "error", "kind": "rate_limit", "reason": "weekly review: 429"},
+                      after["actions_taken"])
+
+    def test_a_review_failure_alone_is_reported(self):
+        garmin, bridge = FlakyGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), FakeBridge()
+        card = self.task(self.run_morning(MONDAY, garmin, bridge=bridge, services=("morning", "journal")),
+                         "morning_card")
+        code, after = self.call("submit", "--task", card["task_id"], "--now", f"{MONDAY}T08:01",
+                                stdin={"detail": "Easy run today.", "sub": "Easy 30min"}, garmin=garmin, bridge=bridge)
+        self.assertEqual(code, 0, after)
+        self.assertNotIn("bedtime", [a["step"] for a in after["actions_taken"]])
+        self.assertIn({"step": "journal", "result": "error", "kind": "rate_limit", "reason": "weekly review: 429"},
+                      after["actions_taken"])
+        self.assertIn("journal_ask", self.task(after, "journal_chat")["evidence"])
 
 
 class SetLockTest(DailyChatCase):
@@ -266,6 +282,15 @@ class SetLockTest(DailyChatCase):
             self.assertIsNone(evidence.daily_questions(dt.date.fromisoformat(DAY)))
         self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.TRANSIENT), errors.TRANSIENT))
         self.assertFalse((pathlib.Path(state.state_dir()) / "journal.json").exists())
+
+
+class ExplicitSetLockTest(DailyChatCase):
+    def test_a_configured_set_is_locked_where_it_is(self):
+        import evidence
+        configured = pathlib.Path(self.tmp.name) / "mine" / "journal.json"
+        configured.parent.mkdir()
+        with evidence.journal_set_lock(str(configured)):
+            self.assertTrue((configured.parent / ".journal.json.lock").exists())
 
 
 class ScoresListTest(DailyChatCase):

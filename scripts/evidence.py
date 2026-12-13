@@ -894,10 +894,11 @@ def _save_set(path, personal):
 JOURNAL_LOCK_WAIT = 10  # seconds; a read-change-write of the set takes milliseconds
 
 
-def journal_set_lock():
-    """Held for one read-change-write of the daily-question set, so the morning's swaps and a change
-    from the chat cannot lose each other's write. OSError when another writer holds it too long."""
-    return state.locked(journal_saved_path(), wait=JOURNAL_LOCK_WAIT)
+def journal_set_lock(explicit=None):
+    """Held for one read-change-write of the daily-question set (the configured file, else the saved
+    one), so the morning's swaps and a change from the chat cannot lose each other's write. OSError
+    when another writer holds it too long."""
+    return state.locked(journal_personal_path(explicit) or journal_saved_path(), wait=JOURNAL_LOCK_WAIT)
 
 
 def daily_questions(today, explicit=None):
@@ -909,7 +910,7 @@ def daily_questions(today, explicit=None):
     question does not fit."""
     for_date = today - dt.timedelta(days=1)
     try:
-        with journal_set_lock():
+        with journal_set_lock(explicit):
             path, personal, questions = load_journal_set(explicit)
             log_path = journal_answers_path(path)
             by_date = journal.read_answers(log_path, questions)
@@ -921,7 +922,7 @@ def daily_questions(today, explicit=None):
                 _save_set(path, personal)
                 questions, _ = journal.validate_personal(personal, journal.load_library())
         pending = journal.open_questions(questions, by_date, for_date.isoformat())
-        changes = journal_changes.pending_changes(personal)
+        changes = _with_prompts(journal_changes.pending_changes(personal), questions, personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None
     if not pending:
@@ -941,13 +942,30 @@ def daily_questions(today, explicit=None):
     return ask
 
 
+def _with_prompts(changes, questions, personal):
+    """Each change with the words of the questions it names (out_prompt, in_prompt, question_prompt),
+    so the card says which question changed without guessing it from an id."""
+    words = {q["id"]: q["prompt"] for q in journal.retired_questions(personal, journal.load_library())}
+    words.update({q["id"]: q["prompt"] for q in questions})
+    out = []
+    for change in changes:
+        change = dict(change)
+        for key in ("out", "in", "question"):
+            if change.get(key) in words:
+                change[f"{key}_prompt"] = words[change[key]]
+        out.append(change)
+    return out
+
+
 def mark_questions_delivered(ask, explicit=None):
-    """The question card `ask` went out: a later reply without a digest is read against its set."""
+    """The question card `ask` went out: a later reply without a digest is read against its set and
+    the questions it showed."""
     try:
         path, _, _ = load_journal_set(explicit)
         asked = journal.asked_path(journal_answers_path(path))
         with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
-            return journal.mark_asked_delivered(asked, ask["for_date"], ask["set_digest"])
+            return journal.mark_asked_delivered(asked, ask["for_date"], ask["set_digest"],
+                                                [q["id"] for q in ask.get("questions") or []])
     except (errors.BriefError, journal.JournalError, OSError, ValueError, KeyError):
         return False
 
@@ -956,7 +974,7 @@ def announce_journal_changes(changes, explicit=None):
     """The question card that announced `changes` went out: they are not announced again. A change
     made after the card was prepared stays for the next card."""
     try:
-        with journal_set_lock():
+        with journal_set_lock(explicit):
             path, personal, _ = load_journal_set(explicit)
             if journal_changes.mark_announced(personal, changes):
                 _save_set(path, personal)

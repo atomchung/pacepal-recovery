@@ -301,6 +301,8 @@ def revert(personal, library, qid, today):
     else:
         back = next((r["item"] for r in reversed(personal.get("retired") or [])
                      if r["item"].get("id") == change.get("out")), None) if change.get("out") else None
+        if change.get("out") and back is None:
+            raise ChangeError(f"{change['out']} is no longer kept; nothing was changed")
         # The question now in the slot: the one brought in, or what later swaps and adds put in its place.
         holder = change.get("in")
         for later in changes[at + 1:]:

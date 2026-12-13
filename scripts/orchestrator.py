@@ -202,18 +202,21 @@ def weekly_review(ctx, facts):
     return review
 
 
-def daily_chat(ctx, facts, *, first_card=False):
+def daily_chat(ctx, facts, *, first_card=False, failed=None):
     """What follows the morning advice in chat, in order: Monday's weekly review, then the daily
     questions (with the journal service on, once a day). They come with a scheduled run's morning, or
-    with a first card made from the chat, which that run then finds published. {} when nothing does."""
+    with a first card made from the chat, which that run then finds published. {} when nothing does.
+    failed: a list that gets an error action when Garmin fails for the review."""
     if not (ctx.options.trigger or first_card):
         return {}
     out = {}
     # A first card made in the setup chat brings the questions but not a review of a week before setup.
     try:
         review = weekly_review(ctx, facts) if ctx.options.trigger else None
-    except errors.BriefError:
+    except errors.BriefError as err:
         review = None  # best effort: a Garmin failure leaves this week's review out, not the questions
+        if failed is not None:
+            failed.append(action("journal", "error", kind=err.kind, reason=f"weekly review: {err.message}"))
     if review is not None:
         out["weekly_review"] = review
     if "journal" in ctx.options.services and not state.chat_delivered(ctx.today, "journal"):
@@ -229,7 +232,7 @@ def daily_chat(ctx, facts, *, first_card=False):
 def add_daily_chat(ctx, step, facts, *, first_card=False):
     """Add the chat that follows a morning card: a watch setup reaches the user only through a chat
     task, so the weekly review and the daily questions come as journal_chat. facts: the card's evidence."""
-    follow = daily_chat(ctx, facts, first_card=first_card)
+    follow = daily_chat(ctx, facts, first_card=first_card, failed=step.actions)
     if not follow:
         return
     evidence = {"date": ctx.today, **follow,
@@ -752,7 +755,7 @@ def after_morning_card(ctx, task, *, stopped=False):
         def chat():
             step = Step([])
             add_daily_chat(ctx, step, task["evidence"], first_card=bool(task["snapshot"].get("first_card")))
-            return [step] if step.tasks else []
+            return [step] if step.tasks or step.actions else []
         sweep(steps, "journal", chat)
     return steps
 

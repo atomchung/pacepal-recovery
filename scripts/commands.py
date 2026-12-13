@@ -280,7 +280,7 @@ def run_journal(args):
 
     if args.journal_command == "change":
         try:
-            with journal_set_lock():
+            with journal_set_lock(args.journal):
                 path, personal, questions = load_journal_set(args.journal)  # again, under the lock
                 return journal_change(args, path, personal, questions, by_date, log_path, now.date())
         except OSError as err:

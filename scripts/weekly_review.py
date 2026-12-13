@@ -163,7 +163,7 @@ def journal_section(week, questions, by_date, link_entries=None, nights=None):
             observed = (observed + dt.timedelta(days=shift)).isoformat()
             if observed in week:
                 answered.append(observed)
-                if value not in symptoms["usual"]:
+                if value != "none":  # as journal record reports a symptom
                     unwell[observed] = next((o["label"] for o in symptoms["options"] if o["value"] == value), value)
     results = []
     for entry in link_entries or []:

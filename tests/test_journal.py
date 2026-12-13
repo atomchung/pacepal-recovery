@@ -630,5 +630,58 @@ class ReplyCliTest(JournalCliCase):
         self.assertEqual(code, errors.exit_code(errors.CONFIG))
 
 
+class AskedSetTest(unittest.TestCase):
+    """The sets the question cards asked, kept per day by digest."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = journal.asked_path(pathlib.Path(self.tmp.name) / "journal-answers.jsonl")
+        self.questions = example_questions()
+        self.ids = [q["id"] for q in self.questions]
+        self.digest = journal.set_digest(self.questions, include_period=True)
+
+    def test_it_is_named_after_the_answers_log(self):
+        self.assertEqual(self.path.name, "journal-answers-asked.json")
+        self.assertEqual(journal.asked_path(pathlib.Path(self.tmp.name) / "x-asked.json").name, "x-asked-asked.json")
+
+    def test_the_delivered_card_keeps_what_it_showed(self):
+        journal.record_asked(self.path, "2026-12-06", self.questions, self.ids[1:])
+        self.assertTrue(journal.mark_asked_delivered(self.path, "2026-12-06", self.digest, self.ids[1:]))
+        # A tap answered one; a card prepared again from the same set shows one fewer and is never sent.
+        journal.record_asked(self.path, "2026-12-06", self.questions, self.ids[2:])
+        self.assertEqual(journal.asked_set(self.path, "2026-12-06")["shown"], self.ids[1:])
+        self.assertEqual(journal.asked_set(self.path, "2026-12-06", self.digest)["shown"], self.ids[1:])
+
+    def test_a_malformed_day_leaves_the_others(self):
+        journal.record_asked(self.path, "2026-12-06", self.questions)
+        data = json.loads(self.path.read_text())
+        data["days"]["2026-12-05"] = {"sets": {}, "latest": ["x"], "delivered": {"y": 1}}
+        bad_label = {"questions": [{**self.questions[0], "options": [{"value": "none"}]}]}
+        data["days"]["2026-12-04"] = {"sets": {"d": bad_label}, "latest": "d", "delivered": None}
+        self.path.write_text(json.dumps(data))
+        self.assertIsNone(journal.asked_set(self.path, "2026-12-05"))
+        self.assertIsNone(journal.asked_set(self.path, "2026-12-04"))
+        self.assertEqual(journal.asked_set(self.path, "2026-12-06")["set_digest"], self.digest)
+        journal.record_asked(self.path, "2026-12-07", self.questions)  # and it is still written
+
+    def test_a_file_that_cannot_be_read_is_not_erased(self):
+        journal.record_asked(self.path, "2026-12-06", self.questions)
+        before = self.path.read_bytes()
+        self.path.chmod(0)
+        self.addCleanup(self.path.chmod, 0o600)
+        with self.assertRaises(OSError):
+            journal.record_asked(self.path, "2026-12-07", self.questions)
+        self.path.chmod(0o600)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_thirty_days_include_the_last(self):
+        journal.record_asked(self.path, "2026-12-01", self.questions)
+        journal.record_asked(self.path, "2026-12-02", self.questions)
+        journal.record_asked(self.path, "2026-12-31", self.questions)
+        self.assertIsNone(journal.asked_set(self.path, "2026-12-01"))
+        self.assertIsNotNone(journal.asked_set(self.path, "2026-12-02"))
+
+
 if __name__ == "__main__":
     unittest.main()

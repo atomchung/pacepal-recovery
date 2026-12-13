@@ -593,7 +593,8 @@ def asked_path(answers_log):
 def _asked_question(q):
     return (isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("prompt"), str)
             and isinstance(q.get("options"), list) and all(
-                isinstance(o, dict) and isinstance(o.get("value"), str) for o in q["options"])
+                isinstance(o, dict) and isinstance(o.get("value"), str) and isinstance(o.get("label"), str)
+                for o in q["options"])
             and isinstance(q.get("usual", []), list) and q.get("period", "previous_day") in PERIODS)
 
 
@@ -612,16 +613,25 @@ def _asked_day(value):
             return None
         sets[digest] = {"questions": kept["questions"], "shown": shown}
     latest, delivered = value.get("latest"), value.get("delivered")
-    if latest not in sets or (delivered is not None and delivered not in sets):
+    if not isinstance(latest, str) or latest not in sets:
+        return None
+    if delivered is not None and (not isinstance(delivered, str) or delivered not in sets):
         return None
     return {"sets": sets, "latest": latest, "delivered": delivered}
 
 
-def _read_asked(path):
-    """{date: day} from the file; a day of the wrong shape is left out, a broken file reads as empty."""
+def _read_asked(path, strict=False):
+    """{date: day} from the file; a day of the wrong shape is left out, a broken file reads as empty.
+    strict: a file that exists but cannot be read raises OSError, so a write does not erase it."""
     try:
         data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if strict:
+            raise
+        return {}
+    except ValueError:
         return {}
     days = data.get("days") if isinstance(data, dict) else None
     if not isinstance(days, dict):
@@ -649,23 +659,29 @@ def record_asked(path, for_date, questions, shown=None, keep_days=ASKED_KEEP_DAY
     shows (shown, the open ones). A day keeps every set a card was prepared with, by digest, so a reply
     is read against the card it answers. Days older than keep_days (today included) are dropped."""
     first = (dt.date.fromisoformat(for_date) - dt.timedelta(days=keep_days - 1)).isoformat()
-    days = {d: v for d, v in _read_asked(path).items() if d >= first}
+    days = {d: v for d, v in _read_asked(path, strict=True).items() if d >= first}
     digest = set_digest(questions, include_period=True)
     day = days.get(for_date) or {"sets": {}, "latest": None, "delivered": None}
-    day["sets"][digest] = {"questions": [{k: q[k] for k in _ASKED_FIELDS if k in q} for q in questions],
-                           "shown": list(shown) if shown is not None else [q["id"] for q in questions]}
+    if not (digest == day["delivered"] and digest in day["sets"]):  # the card that went out keeps its own
+        day["sets"][digest] = {"questions": [{k: q[k] for k in _ASKED_FIELDS if k in q} for q in questions],
+                               "shown": list(shown) if shown is not None else [q["id"] for q in questions]}
     day["latest"] = digest
     days[for_date] = day
     _write_asked(path, days)
 
 
-def mark_asked_delivered(path, for_date, digest):
-    """The card with `digest` for `for_date` went out: replies without a digest are read against it."""
-    days = _read_asked(path)
+def mark_asked_delivered(path, for_date, digest, shown=None):
+    """The card with `digest` for `for_date` went out, showing `shown` (ids in order): replies without
+    a digest are read against it, and a card prepared later with the same set leaves it as it was."""
+    days = _read_asked(path, strict=True)
     day = days.get(for_date)
-    if day is None or digest not in day["sets"] or day["delivered"] == digest:
+    if day is None or digest not in day["sets"]:
         return False
-    day["delivered"] = digest
+    kept = day["sets"][digest]
+    shown = [s for s in shown or kept["shown"] if s in {q["id"] for q in kept["questions"]}] or kept["shown"]
+    if day["delivered"] == digest and kept["shown"] == shown:
+        return True
+    day["delivered"], kept["shown"] = digest, shown
     _write_asked(path, days)
     return True
 

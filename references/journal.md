@@ -24,8 +24,9 @@ or in a `journal_chat` task that the morning card's submit hands out: send that 
    range, for example「昨晚靜止心率 58，比平常高 6 下；HRV 41，低於你的 45–60」. Leave the numbers out
    when yesterday's training explains the night, such as a race, or the user has just told you how
    they feel.
-3. One sentence per entry of `journal_ask.changes`: what changed and why, for example「「昨晚喝酒」兩週都是
-   沒有，換成「睡前滑手機」」. The user asking for it back is enough to undo it.
+3. One sentence per entry of `journal_ask.changes`: what changed, in the words of its `out_prompt`,
+   `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
+   The user asking for it back is enough to undo it.
 4. The questions, `symptoms` first, in the user's language, in the host's tappable form
    ([hosts.md](hosts.md)). Each option's `tap` is what a tap sends back.
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their

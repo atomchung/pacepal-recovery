@@ -157,6 +157,14 @@ class SwapTest(unittest.TestCase):
         jc.revert(self.personal, self.library, "alcohol", later)
         self.assertEqual(self.ids(), ["symptoms", "feel_today", "alcohol", "caffeine_last", "late_meal"])
 
+    def test_revert_without_the_question_kept_changes_nothing(self):
+        jc.swap(self.personal, self.library, "alcohol", "same_answer", TODAY)
+        self.personal["retired"] = [r for r in self.personal["retired"] if r["item"]["id"] != "alcohol"]
+        before = copy.deepcopy(self.personal)
+        with self.assertRaises(jc.ChangeError):
+            jc.revert(self.personal, self.library, "alcohol", TODAY)
+        self.assertEqual(self.personal, before)
+
     def test_revert_with_no_slot_to_take_changes_nothing(self):
         jc.swap(self.personal, self.library, "alcohol", "same_answer", TODAY)
         # The question that came in was taken out by hand; the set is full again with another.

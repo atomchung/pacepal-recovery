@@ -70,6 +70,12 @@ class ReadingsTest(unittest.TestCase):
         self.path.write_text('{"schema_version": 2}\n')
         with self.assertRaisesRegex(readings.ReadingsError, "version"):
             readings.read(self.path)
+        # A blank line first changes nothing, and a record leaves the file as it was.
+        content = '\n{"schema_version": 2}\n{"date": "2026-01-01", "hrv": 60, "new_field": 1}\n'
+        self.path.write_text(content)
+        with self.assertRaisesRegex(readings.ReadingsError, "version"):
+            readings.record(self.path, "2026-01-02", {"hrv": 61})
+        self.assertEqual(self.path.read_text(), content)
 
 
 if __name__ == "__main__":

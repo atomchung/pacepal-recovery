@@ -124,6 +124,15 @@ class SectionsTest(unittest.TestCase):
         body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
         self.assertEqual(body["recovery"]["score_versions"], [1, 2])
 
+    def test_a_symptom_set_as_usual_is_still_listed(self):
+        personal = journal.first_set("zht")
+        personal["questions"][0] = {"id": "symptoms", "usual": ["none", "sore"]}
+        qs, problems = journal.validate_personal(personal, journal.load_library())
+        self.assertFalse(problems)
+        part = wr.review(MONDAY, nights(14), qs, log(qs, {"2026-12-08": {"symptoms": "sore"}}))["sections"][2]
+        sore = next(o["label"] for o in qs[0]["options"] if o["value"] == "sore")
+        self.assertEqual(part["symptom_days"], [{"date": "2026-12-09", "label": sore}])
+
     def test_journal_symptom_days_and_comparisons(self):
         qs = questions()
         # symptoms describes the morning after its day: 12-06 answers describe the 12-07 morning.

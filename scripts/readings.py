@@ -62,17 +62,19 @@ def _rows(path):
         lines = pathlib.Path(path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return []
-    rows = []
-    for number, line in enumerate(lines, 1):
+    rows, first = [], True
+    for line in lines:
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except ValueError:
+            first = False
             continue  # a broken line costs that morning, not the whole log
-        if number == 1 and row == {"schema_version": SCHEMA_VERSION}:
+        header, first = first, False
+        if header and row == {"schema_version": SCHEMA_VERSION}:
             continue
-        if number == 1 and isinstance(row, dict) and set(row) == {"schema_version"}:
+        if isinstance(row, dict) and set(row) == {"schema_version"}:
             raise ReadingsError(f"unsupported readings version in {path}")
         if not isinstance(row, dict) or journal._parse_date(row.get("date")) is None:
             continue
