@@ -96,6 +96,7 @@ class SectionsTest(unittest.TestCase):
         self.assertLess(low, 420)
         self.assertGreater(high, 420)
         self.assertEqual(body["hrv"]["position"], "below")
+        self.assertEqual((body["hrv"]["nights_below"], body["hrv"]["nights_above"]), (7, 0))
         self.assertEqual(body["resting_hr"]["position"], "within")
 
     def test_garmins_hrv_range_wins_and_a_short_history_has_no_range(self):
@@ -105,6 +106,7 @@ class SectionsTest(unittest.TestCase):
         body = wr.review(MONDAY, nights(14))["sections"][1]
         self.assertIsNone(body["sleep_minutes"]["range"])
         self.assertIsNone(body["sleep_minutes"]["position"])
+        self.assertNotIn("nights_below", body["sleep_minutes"])
         self.assertIsNotNone(body["sleep_minutes"]["previous_week_avg"])
 
     def test_hard_training_on_low_recovery_days(self):
@@ -134,7 +136,9 @@ class SectionsTest(unittest.TestCase):
         not_comparable = {"id": "late_meal", "comparable": False, "visible": False, "measures": {}}
         result = wr.review(MONDAY, nights(14), qs, log(qs, answers), link_entries=[link, not_comparable])
         part = result["sections"][2]
-        self.assertEqual(part["symptom_days"], ["2026-12-07", "2026-12-08"])
+        ill = next(o["label"] for o in qs[0]["options"] if o["value"] == "ill")
+        self.assertEqual(part["symptom_days"], [{"date": "2026-12-07", "label": ill},
+                                                {"date": "2026-12-08", "label": ill}])
         self.assertEqual(part["answered_days"], 3)
         self.assertEqual([c["id"] for c in part["comparisons"]], ["alcohol"])
         self.assertEqual(part["comparisons"][0]["unusual"], ["1–2 杯", "3 杯以上"])
