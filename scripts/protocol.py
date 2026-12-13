@@ -116,7 +116,8 @@ _CONVERSATION_DELIVERED = {
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Set up again after an update" in the guide.',
-                            "The message also names each entry of the evidence's changes, when it has any.",
+                            "The message also names each entry of the evidence's changes, when it has any, in plain words "
+                            "without command names or flags.",
                             "Submit after the chat message was sent; the old jobs do not hand the notice "
                             "out again."]},
 }
