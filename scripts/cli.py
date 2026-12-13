@@ -243,6 +243,9 @@ def parse_args(argv):
     j_sub.choices["record"].add_argument("--set-digest", help="fingerprint from today; refused if the set changed")
     j_sub.choices["record"].add_argument("--date", help="day the answers describe, YYYY-MM-DD (default yesterday)")
     j_sub.choices["record"].add_argument("--answer", action="append", default=[], help="id=value; repeat per question")
+    j_sub.choices["record"].add_argument("--reply", help="the user's reply as sent: tap values, one line of "
+                                         "option numbers, or for one --question its number or label")
+    j_sub.choices["record"].add_argument("--question", help="the one question a --reply answers")
     j_sub.choices["record"].add_argument("--note", help=f"free text, up to {journal.MAX_NOTE_CHARS} characters")
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")

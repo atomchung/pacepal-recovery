@@ -1,0 +1,170 @@
+"""The weekly review: Monday morning in chat, after today's advice and before the day's questions.
+
+It covers last week, Monday to Sunday, and goes out only when at least MIN_SLEEP_NIGHTS of those
+nights have sleep. Its four sections come in this order, and a section without data is left out:
+
+1. conclusion: one sentence the assistant writes from the others;
+2. body: sleep, HRV and resting heart rate against the user's own range and the week before, and
+   whether the user still trained hard on days of low recovery;
+3. journal: days with symptoms, and one result for each question that can be compared;
+4. next_week: one sentence on next week; with a plan, last week's completed and missed sessions.
+
+It is recomputed from Garmin and the journal every time; nothing here is stored.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import statistics
+
+import journal
+
+MIN_SLEEP_NIGHTS = 4
+# The user's own range: mean +/- one standard deviation of the nights before last week.
+RANGE_NIGHTS = 28
+RANGE_MIN_NIGHTS = 10
+# A recovery score at or below this is a rest day (product spec, section 4).
+LOW_RECOVERY_MAX = 33
+REVIEW_WEEKDAY = 0  # Monday
+
+
+def is_review_day(today):
+    return today.weekday() == REVIEW_WEEKDAY
+
+
+def last_week(today):
+    """The Monday-to-Sunday dates before the most recent Monday on or before `today`."""
+    monday = today - dt.timedelta(days=(today.weekday() - REVIEW_WEEKDAY) % 7)
+    return [(monday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)]
+
+
+def _days_before(first, count):
+    start = dt.date.fromisoformat(first)
+    return [(start - dt.timedelta(days=count - i)).isoformat() for i in range(count)]
+
+
+def _values(nights, dates, measure):
+    return [v for v in (journal.finite_number((nights.get(d) or {}).get(measure)) for d in dates) if v is not None]
+
+
+def personal_range(values):
+    """(low, high) as mean +/- one standard deviation, or None with fewer than RANGE_MIN_NIGHTS."""
+    if len(values) < RANGE_MIN_NIGHTS:
+        return None
+    mean, sd = statistics.fmean(values), statistics.stdev(values)
+    return round(mean - sd, 1), round(mean + sd, 1)
+
+
+def metric_summary(nights, measure, week, given_range=None):
+    """Last week's average of one reading against the user's range and the week before; None without
+    a reading last week. `given_range` (such as Garmin's balanced HRV range) wins over the computed one."""
+    values = _values(nights, week, measure)
+    if not values:
+        return None
+    previous = _values(nights, _days_before(week[0], 7), measure)
+    computed = personal_range(_values(nights, _days_before(week[0], RANGE_NIGHTS), measure))
+    low_high = tuple(given_range) if given_range and None not in given_range else computed
+    average = statistics.fmean(values)
+    position = None
+    if low_high:
+        position = "below" if average < low_high[0] else "above" if average > low_high[1] else "within"
+    return {"week_avg": round(average, 1), "nights": len(values),
+            "previous_week_avg": round(statistics.fmean(previous), 1) if previous else None,
+            "change": round(average - statistics.fmean(previous), 1) if previous else None,
+            "range": list(low_high) if low_high else None, "position": position}
+
+
+def hard_on_low_recovery(week, recovery, loads, typical_load):
+    """Days of low recovery last week and those of them with a training load at or above the user's
+    typical training day; None without recovery scores."""
+    scored = {d: recovery[d] for d in week if journal.finite_number((recovery or {}).get(d)) is not None}
+    if not scored:
+        return None
+    low = [d for d in week if d in scored and scored[d] <= LOW_RECOVERY_MAX]
+    hard = [d for d in low if typical_load and journal.finite_number((loads or {}).get(d)) is not None
+            and loads[d] >= typical_load]
+    return {"scored_days": len(scored), "low_recovery_days": low, "trained_hard_on": hard}
+
+
+def journal_section(week, questions, by_date, link_entries=None):
+    """Days with symptoms last week and one result per comparable question; None when the week has
+    no answers and nothing can be compared."""
+    by_id = {q["id"]: q for q in questions}
+    symptoms = by_id.get("symptoms")
+    answered, unwell = [], []
+    if symptoms is not None:
+        shift = 1 if symptoms["period"] == "morning" else 0
+        for day, entry in by_date.items():
+            observed = journal._parse_date(day)
+            value = journal.matching_answers(entry, [symptoms]).get("symptoms")
+            if observed is None or value is None:
+                continue
+            observed = (observed + dt.timedelta(days=shift)).isoformat()
+            if observed in week:
+                answered.append(observed)
+                if value not in symptoms["usual"]:
+                    unwell.append(observed)
+    results = []
+    for entry in link_entries or []:
+        q = by_id.get(entry["id"])
+        if q is None or not entry["comparable"]:
+            continue
+        results.append({
+            "id": q["id"], "prompt": q["prompt"],
+            "unusual": [o["label"] for o in q["options"] if o["value"] not in q["usual"]],
+            "visible": entry["visible"],
+            "measures": {m: {k: v[k] for k in ("usual_mean", "unusual_mean", "difference", "visible",
+                                                "usual_mornings", "unusual_mornings")}
+                         for m, v in entry["measures"].items() if "difference" in v},
+        })
+    if not answered and not results:
+        return None
+    return {"name": "journal", "symptom_days": sorted(unwell), "answered_days": len(answered),
+            "comparisons": results}
+
+
+def plan_week(week, sessions):
+    """Last week's planned sessions that were completed and missed; None without a plan."""
+    if not sessions:
+        return None
+    in_week = [s for s in sessions if s.get("date") in week and s.get("sport") != "rest"]
+    if not in_week:
+        return None
+    pick = lambda statuses: [{"date": s["date"], "title": s.get("title") or s.get("sport")}
+                             for s in in_week if s.get("status") in statuses]
+    return {"completed": pick(("completed", "completed_different_sport")), "missed": pick(("missed",))}
+
+
+def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_range=None,
+           recovery=None, loads=None, typical_load=None, plan_sessions=None):
+    """The weekly review sent on `today`, or None when last week has fewer than MIN_SLEEP_NIGHTS
+    nights of sleep (then nothing is sent and nothing is said).
+
+    nights: {Garmin calendar date: {"sleep_minutes", "hrv", "resting_hr"}}, covering last week and,
+    for the user's range, up to RANGE_NIGHTS before it. recovery and loads: {date: value} for last
+    week. link_entries: journal.links() up to last Sunday. plan_sessions: coach.reconcile_plan()'s
+    sessions."""
+    week = last_week(today)
+    slept = len(_values(nights, week, "sleep_minutes"))
+    if slept < MIN_SLEEP_NIGHTS:
+        return None
+    body = {"name": "body"}
+    for measure, given in (("sleep_minutes", None), ("hrv", hrv_range), ("resting_hr", None)):
+        summary = metric_summary(nights, measure, week, given)
+        if summary is not None:
+            body[measure] = summary
+    effort = hard_on_low_recovery(week, recovery, loads, typical_load)
+    if effort is not None:
+        body["recovery"] = effort
+    sections = [{"name": "conclusion"}, body]
+    journal_part = journal_section(week, list(questions), by_date or {}, link_entries)
+    if journal_part is not None:
+        sections.append(journal_part)
+    next_week = {"name": "next_week"}
+    plan = plan_week(week, plan_sessions)
+    if plan is not None:
+        next_week["plan"] = plan
+    sections.append(next_week)
+    return {"kind": "weekly_review", "week": {"from": week[0], "to": week[-1]}, "sleep_nights": slept,
+            "sections": sections}

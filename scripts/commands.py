@@ -125,14 +125,15 @@ def run_journal(args):
         return {
             "kind": "journal_library",
             "lang": lang,
-            "default_max_questions": journal.DEFAULT_MAX_QUESTIONS,
-            "hard_max_questions": journal.HARD_MAX_QUESTIONS,
+            "max_questions": journal.MAX_QUESTIONS,
+            "first_set": [item["id"] for item in journal.first_set(lang)["questions"]],
+            "onboarding_choices": list(journal.ONBOARDING_CHOICES),
             "questions": [
                 {
                     "id": qid,
                     "category": q["category"],
                     "required": bool(q.get("required")),
-                    "default": bool(q.get("default")),
+                    "only_if_mentioned": bool(q.get("only_if_mentioned")),
                     "period": q.get("period", "previous_day"),
                     "measures": q.get("measures", []),
                     "prompt": journal._localized(q["prompt"], lang),
@@ -152,7 +153,7 @@ def run_journal(args):
             "status": "ok",
             "source": source,
             "journal_path": str(path) if path else None,
-            "max_questions": personal.get("max_questions", journal.DEFAULT_MAX_QUESTIONS),
+            "max_questions": personal.get("max_questions", journal.MAX_QUESTIONS),
             "question_count": len(questions),
             "set_digest": digest,
         }
@@ -185,26 +186,44 @@ def run_journal(args):
         if args.set_digest and args.set_digest != digest:
             raise config_error("the question set changed; run journal today before recording", field="set_digest")
         for_date = args.date or (now.date() - dt.timedelta(days=1)).isoformat()
-        parsed = journal._parse_date(for_date)
-        if parsed is None or parsed.isoformat() != for_date or parsed >= now.date():
-            raise config_error(f"--date must be a past day in YYYY-MM-DD format: {for_date}")
+        # A question swapped out after its day was asked still takes that day's late answer.
+        retired = journal.retired_questions(personal, journal.load_library())
+        known = questions + [q for q in retired if q["id"] not in {k["id"] for k in questions}]
         note = (args.note or "").strip()
         if len(note) > journal.MAX_NOTE_CHARS:
             raise config_error(f"--note is longer than {journal.MAX_NOTE_CHARS} characters")
         try:
             answers = journal.parse_answer_pairs(args.answer)
-            journal.check_answers(answers, questions)
+            if args.reply is not None:
+                if args.question:
+                    asked = [q for q in known if q["id"] == args.question]
+                    if not asked:
+                        raise journal.JournalError(f"{args.question} is not in the question set")
+                else:
+                    asked = journal.reply_questions(questions, by_date, for_date, args.reply)
+                reply = journal.parse_reply(args.reply, asked, known=known)
+                if reply["for_date"] and args.date and reply["for_date"] != args.date:
+                    raise journal.JournalError(f"the taps describe {reply['for_date']}, not {args.date}")
+                for_date = reply["for_date"] or for_date
+                clash = {k for k in answers if k in reply["answers"] and answers[k] != reply["answers"][k]}
+                if clash:
+                    raise journal.JournalError(f"--answer and --reply disagree on {', '.join(sorted(clash))}")
+                answers = {**reply["answers"], **answers}
+            journal.check_answers(answers, known)
         except journal.JournalError as err:
             raise config_error(f"invalid answer: {err}") from None
+        parsed = journal._parse_date(for_date)
+        if parsed is None or parsed.isoformat() != for_date or parsed >= now.date():
+            raise config_error(f"--date must be a past day in YYYY-MM-DD format: {for_date}")
         if not answers and not note:
-            raise config_error("pass at least one --answer id=value or a --note")
+            raise config_error("pass at least one --answer id=value, a --reply or a --note")
         entry = {
             "for_date": for_date,
             "recorded_at": now.isoformat(timespec="seconds"),
             "set_digest": digest,
             "answers": answers,
             "update": True,
-            "question_digests": {q["id"]: journal.question_digest(q) for q in questions if q["id"] in answers},
+            "question_digests": {q["id"]: journal.question_digest(q) for q in known if q["id"] in answers},
         }
         if note:
             entry["note"] = note

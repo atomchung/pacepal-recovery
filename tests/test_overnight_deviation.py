@@ -92,8 +92,8 @@ class WatchQuestionsTest(support.CliCase):
         self.assertEqual(task["guide"], "references/journal.md")
         ask = task["evidence"]["journal_ask"]
         self.assertEqual((ask["for_date"], [q["id"] for q in ask["questions"]]),
-                         (YESTERDAY, ["symptoms", "feel_today"]))
-        self.assertEqual({q["observation_date"] for q in ask["questions"]}, {DAY})
+                         (YESTERDAY, ["symptoms", "feel_today", "alcohol", "caffeine_last", "late_meal"]))
+        self.assertEqual({q["observation_date"] for q in ask["questions"]}, {DAY, YESTERDAY})
         self.assertEqual(task["evidence"]["overnight_deviation"]["count"], 2)
         self.assertIn("personal_training_load", task["evidence"])
         # The card task carries the same comparison.
@@ -124,7 +124,8 @@ class WatchQuestionsTest(support.CliCase):
 
     def test_answered_questions_are_not_asked_again(self):
         self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", YESTERDAY,
-                "--answer", "symptoms=none", "--answer", "feel_today=4")
+                "--answer", "symptoms=none", "--answer", "feel_today=4", "--answer", "alcohol=none",
+                "--answer", "caffeine_last=none", "--answer", "late_meal=normal")
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
 
@@ -132,7 +133,7 @@ class WatchQuestionsTest(support.CliCase):
         self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", YESTERDAY, "--answer", "symptoms=ill")
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         ask = self.task(result, "journal_chat")["evidence"]["journal_ask"]
-        self.assertEqual([q["id"] for q in ask["questions"]], ["feel_today"])
+        self.assertEqual([q["id"] for q in ask["questions"]], ["feel_today", "alcohol", "caffeine_last", "late_meal"])
 
 
 class FirstCardFromChatTest(support.CliCase):
