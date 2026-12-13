@@ -40,6 +40,17 @@ class ReadingsTest(unittest.TestCase):
         window = readings.read(self.path, dt.date(2026, 4, 1), dt.date(2026, 4, 3))
         self.assertEqual(list(window), ["2026-04-01", "2026-04-02", "2026-04-03"])
 
+    def test_the_score_keeps_its_version_and_flag_and_null_is_no_score(self):
+        readings.record(self.path, "2026-12-14", {"hrv": 60, "recovery_score": 72, "score_version": 1,
+                                                  "calibrating": True})
+        readings.record(self.path, "2026-12-14", {"recovery_score": 58, "score_version": 2})
+        self.assertEqual(readings.read(self.path)["2026-12-14"],
+                         {"hrv": 60, "recovery_score": 58, "score_version": 2})
+        readings.record(self.path, "2026-12-15", {"sleep_minutes": 400, "recovery_score": None, "score_version": 2,
+                                                  "calibrating": "yes"})
+        self.assertEqual(readings.read(self.path)["2026-12-15"], {"sleep_minutes": 400})
+        self.assertFalse(readings.record(self.path, "2026-12-16", {"score_version": 2, "calibrating": False}))
+
     def test_from_morning(self):
         facts = {"overnight_upload_pending": False, "hrv": {"last_night": 58}, "resting_hr": {"today": 51},
                  "sleep": {"minutes": 412}}

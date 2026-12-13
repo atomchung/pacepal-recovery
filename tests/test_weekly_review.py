@@ -99,11 +99,19 @@ class SectionsTest(unittest.TestCase):
         self.assertIsNotNone(body["sleep_minutes"]["previous_week_avg"])
 
     def test_hard_training_on_low_recovery_days(self):
-        recovery = {LAST_WEEK[0]: 25, LAST_WEEK[1]: 30, LAST_WEEK[2]: 70, LAST_WEEK[3]: 33}
-        loads = {LAST_WEEK[0]: 120, LAST_WEEK[1]: 20, LAST_WEEK[2]: 150, LAST_WEEK[3]: 80}
-        body = wr.review(MONDAY, nights(14), recovery=recovery, loads=loads, typical_load=80)["sections"][1]
+        data = nights(14)
+        for day, score in zip(LAST_WEEK, (25, 30, 70, 33, None)):
+            data[day].update(recovery_score=score, score_version=1, calibrating=False)
+        data[LAST_WEEK[1]]["calibrating"] = True
+        loads = {LAST_WEEK[0]: 120, LAST_WEEK[1]: 20, LAST_WEEK[2]: 150, LAST_WEEK[3]: 80, LAST_WEEK[4]: 200}
+        body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
+        # The day without a score (LAST_WEEK[4]) is not a low day, whatever its load.
         self.assertEqual(body["recovery"], {"scored_days": 4, "low_recovery_days": [LAST_WEEK[0], LAST_WEEK[1], LAST_WEEK[3]],
-                                            "trained_hard_on": [LAST_WEEK[0], LAST_WEEK[3]]})
+                                            "trained_hard_on": [LAST_WEEK[0], LAST_WEEK[3]],
+                                            "calibrating": True, "score_versions": [1]})
+        data[LAST_WEEK[2]]["score_version"] = 2
+        body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
+        self.assertEqual(body["recovery"]["score_versions"], [1, 2])
 
     def test_journal_symptom_days_and_comparisons(self):
         qs = questions()

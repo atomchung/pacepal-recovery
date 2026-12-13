@@ -5,7 +5,8 @@ nights have sleep. Its four sections come in this order, and a section without d
 
 1. conclusion: one sentence the assistant writes from the others;
 2. body: sleep, HRV and resting heart rate against the user's own range and the week before, and
-   whether the user still trained hard on days of low recovery;
+   whether the user still trained hard on days of low recovery (from the recovery scores the watch
+   cards carried; the review says when a score was still calibrating);
 3. journal: days with symptoms, and one result for each question that can be compared;
 4. next_week: one sentence on next week; with a plan, last week's completed and missed sessions.
 
@@ -75,16 +76,20 @@ def metric_summary(nights, measure, week, given_range=None):
             "range": list(low_high) if low_high else None, "position": position}
 
 
-def hard_on_low_recovery(week, recovery, loads, typical_load):
+def hard_on_low_recovery(week, nights, loads, typical_load):
     """Days of low recovery last week and those of them with a training load at or above the user's
-    typical training day; None without recovery scores."""
-    scored = {d: recovery[d] for d in week if journal.finite_number((recovery or {}).get(d)) is not None}
-    if not scored:
+    typical training day; None without recovery scores. A day without a score is left out, not
+    counted as low. `calibrating` says whether any score was still calibrating, `score_versions` which
+    formulas made them."""
+    rows = {d: nights[d] for d in week if journal.finite_number((nights.get(d) or {}).get("recovery_score")) is not None}
+    if not rows:
         return None
-    low = [d for d in week if d in scored and scored[d] <= LOW_RECOVERY_MAX]
+    low = [d for d in week if d in rows and rows[d]["recovery_score"] <= LOW_RECOVERY_MAX]
     hard = [d for d in low if typical_load and journal.finite_number((loads or {}).get(d)) is not None
             and loads[d] >= typical_load]
-    return {"scored_days": len(scored), "low_recovery_days": low, "trained_hard_on": hard}
+    return {"scored_days": len(rows), "low_recovery_days": low, "trained_hard_on": hard,
+            "calibrating": any(r.get("calibrating") is True for r in rows.values()),
+            "score_versions": sorted({r["score_version"] for r in rows.values() if type(r.get("score_version")) is int})}
 
 
 def journal_section(week, questions, by_date, link_entries=None):
@@ -137,14 +142,13 @@ def plan_week(week, sessions):
 
 
 def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_range=None,
-           recovery=None, loads=None, typical_load=None, plan_sessions=None):
+           loads=None, typical_load=None, plan_sessions=None):
     """The weekly review sent on `today`, or None when last week has fewer than MIN_SLEEP_NIGHTS
     nights of sleep (then nothing is sent and nothing is said).
 
-    nights: {Garmin calendar date: {"sleep_minutes", "hrv", "resting_hr"}}, covering last week and,
-    for the user's range, up to RANGE_NIGHTS before it. recovery and loads: {date: value} for last
-    week. link_entries: journal.links() up to last Sunday. plan_sessions: coach.reconcile_plan()'s
-    sessions."""
+    nights: readings.read() rows by morning date, covering last week and, for the user's range, up
+    to RANGE_NIGHTS before it. loads: {date: training load} for last week. link_entries: journal.links()
+    up to last Sunday. plan_sessions: coach.reconcile_plan()'s sessions."""
     week = last_week(today)
     slept = len(_values(nights, week, "sleep_minutes"))
     if slept < MIN_SLEEP_NIGHTS:
@@ -154,7 +158,7 @@ def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_
         summary = metric_summary(nights, measure, week, given)
         if summary is not None:
             body[measure] = summary
-    effort = hard_on_low_recovery(week, recovery, loads, typical_load)
+    effort = hard_on_low_recovery(week, nights, loads, typical_load)
     if effort is not None:
         body["recovery"] = effort
     sections = [{"name": "conclusion"}, body]
