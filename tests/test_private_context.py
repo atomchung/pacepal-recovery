@@ -368,6 +368,13 @@ class AskOnceTest(support.CliCase):
         self.assertNotIn("右膝", out["chat_mirror"])  # nothing recorded, so nothing asked
         self.assertIsNone(self.asked())
 
+    def test_a_preview_hands_the_question_over_once(self):
+        argv = ("morning", "--preview", "--tz", TZ, "--now", NOW)
+        first = self.ok(*argv)
+        self.assertIs(first["private_context"]["facts"][0]["review"], True)
+        self.assertEqual(self.asked(), "2026-01-10")
+        self.assertNotIn("review", self.ok(*argv)["private_context"]["facts"][0])
+
     def test_a_skipped_chat_message_asks_nothing(self):
         task = self.task(self.ok("morning", "--channel", "chat", "--force", "--tz", TZ, "--now", NOW), "morning_chat")
         self.submit(task, {"decision": "skip"}, now=NOW)

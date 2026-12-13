@@ -140,10 +140,15 @@ def journal_evidence(ctx, facts):
     return context_evidence(ctx, facts)
 
 
-def context_evidence(ctx, facts, chat=False):
+def context_evidence(ctx, facts, chat=False, claim=False):
     """The facts from the user's private notes still in force (private_context). chat: a chat task,
-    whose message asks once about the undated facts due for review."""
+    whose message asks once about the undated facts due for review; delivering it records the question.
+    claim: a reply with no submit (a --preview the agent answers in chat), so the question is recorded now."""
+    claimed = {f["id"] for f in private_context.claim_review(ctx.now)} if claim else set()
     facts["private_context"] = private_context.evidence(ctx.now, review=chat)
+    for fact in facts["private_context"]["facts"]:
+        if fact["id"] in claimed:
+            fact["review"] = True
     return facts
 
 

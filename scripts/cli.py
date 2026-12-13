@@ -134,7 +134,8 @@ def parse_args(argv):
 
     morning = sub.add_parser("morning", help="today's morning card or chat summary")
     mode = morning.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--preview", action="store_true", help="recovery readings for chat; marks nothing")
+    mode.add_argument("--preview", action="store_true",
+                      help="recovery readings for chat; marks nothing but a notes question it hands over")
     mode.add_argument("--channel", choices=services.CHANNELS, help="prepare today's card (watch) or summary (chat)")
     mode.add_argument("--refresh", action="store_true", help="prepare a rewrite of today's card for the face, or its first card when there is none")
     mode.add_argument("--withdraw", action="store_true", help="withdraw today's morning card")
@@ -336,6 +337,7 @@ def run_morning(args, ctx):
             ev.mark_no_overnight_data(facts)
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
+        orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
         return facts
     if args.refresh:
