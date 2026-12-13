@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import support
+import bridge_client
 import cli
 import errors
 import onboarding
@@ -141,7 +142,7 @@ class OnboardingTest(unittest.TestCase):
 
     def test_a_saved_setup_or_a_pairing_settles_the_path(self):
         self.paired()
-        self.assertEqual(self.progress(garmin=False)["channel"], "watch")
+        self.assertEqual(self.progress(garmin=False, bridge=StatusBridge())["channel"], "watch")
         self.token_file.unlink()
         self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00", "--now", NOW])
         self.assertEqual(self.progress(garmin=False)["channel"], "chat")
@@ -393,3 +394,10 @@ class WatchLinkedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoProductionBridgeTest(unittest.TestCase):
+    def test_tests_resolve_the_bridge_to_a_closed_local_port(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(bridge_client.bridge_url(), support.UNREACHABLE_BRIDGE_URL)
+

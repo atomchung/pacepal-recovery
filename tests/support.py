@@ -19,6 +19,7 @@ os.environ["PACEPAL_FAILURE_REPORT"] = "0"
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import bridge_client  # noqa: E402
 import cli  # noqa: E402
 import face_update  # noqa: E402
 import garmin_client  # noqa: E402
@@ -33,6 +34,10 @@ TZ = "Asia/Taipei"
 # The jobs version every command `setup` prints carries; a `run` without it gets the update notice.
 JOB = ("--jobs-version", str(services.JOBS_VERSION))
 DAY = "2026-01-10"
+UNREACHABLE_BRIDGE_URL = "http://127.0.0.1:9"
+# No test reaches the production Bridge, even one that clears the environment: the default address
+# becomes a closed local port for the whole test run.
+bridge_client.DEFAULT_BRIDGE_URL = UNREACHABLE_BRIDGE_URL
 ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_ACCESS_TOKEN", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
              "GARMIN_BRIEF_LANG", "GARMIN_BRIEF_JOURNAL", "WRIST_BRIDGE_URL", "WRIST_BRIDGE_TOKEN",
              "PACEPAL_AGENT_HOST", "PACEPAL_WAKE_URL", "PACEPAL_WAKE_AUTHORIZATION",
@@ -295,6 +300,10 @@ class CliCase(unittest.TestCase):
         for name in ENV_UNSET:
             stack.enter_context(unset(name))
         os.environ["GARMIN_BRIEF_STATE_DIR"] = self.tmp.name
+        # Tests never reach the production Bridge: a request a test did not stub goes to a closed
+        # local port and fails there. A test that needs a Bridge passes a stub or a local server.
+        os.environ["WRIST_BRIDGE_URL"] = UNREACHABLE_BRIDGE_URL
+        self.addCleanup(os.environ.pop, "WRIST_BRIDGE_URL", None)
         os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(self.root / "no-token")
         os.environ["GARMIN_ACCESS_TOKEN_FILE"] = str(self.root / "no-garmin-token")
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_STATE_DIR", None)
