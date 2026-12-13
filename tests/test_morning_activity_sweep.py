@@ -133,13 +133,17 @@ class MorningActivitySweepTest(support.CliCase):
                       garmin=garmin, bridge=bridge)
         return res, bridge
 
-    def test_a_workout_found_on_a_step_goal_wake_goes_on_the_watch_without_a_chat_copy(self):
-        res, bridge = self.step_goal_wake(("--jobs-version", str(services.JOBS_VERSION)))
+    def test_a_step_goal_wake_adds_no_message_besides_the_swept_workout_review_copy(self):
+        res, bridge = self.step_goal_wake(("--jobs-version", "1"))  # an old job: its notice waits for the morning
+        self.assertNotIn("chat_mirror", res)  # the wake itself copies nothing and delivers no notice
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["activity_card"])
         task = self.task(res, "activity_card")
         code, out = self.submit(task, {"detail": "Solid 62 min back session."}, now=f"{DAY}T15:01", bridge=bridge)
         self.assertEqual(code, 0)
-        self.assertEqual(out["actions_taken"][0]["result"], "published")
-        self.assertNotIn("chat_mirror", out)
+        # The review is a workout review reaching the watch: its copy is the one message, nothing after it.
+        self.assertTrue(out["chat_mirror"].startswith("Workout review | "), out["chat_mirror"])
+        self.assertEqual(out["chat_mirror"].count("\n\n"), 0)
+        self.assertEqual(out["tasks"], [])
 
     def test_the_update_notice_waits_for_the_morning_chat(self):
         old = ("--jobs-version", "1")
