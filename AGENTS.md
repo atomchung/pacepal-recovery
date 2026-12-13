@@ -13,5 +13,5 @@
    - 寫要達成的結果，理由只在會改變做法時附上。禁止句只留有具體風險或評測重現過的失誤，不用大寫強調（MUST、NEVER）。
    - `tests/test_skill_docs.py` 檢查大小上限、連結、重複句子、強調字，以及文件裡的指令能否解析；超過上限時先刪內容，不調高上限。
    - 改到助理行為時，合併前跑單元測試，加上和改動直接相關的 `evals/` 情境。完整評測在打 `assistant-*` tag 前對 `main` 跑一次。
-8. 改變 host job 命令的樣子（`services.run_command` 印出的內容）時，把 `services.JOBS_VERSION` 加一，並在 `services.JOBS_CHANGES` 寫使用者會注意到的改變。舊版號的 job 照常出卡：新參數要有預設值，舊命令少了它時用預設；助理在聊天告知一次改變並建議重新設定排程。
+8. 改變 `setup` 印出的 host job（`services.run_command` 的命令或 `services.build_trigger_plan` 的排程）時，把 `services.JOBS_VERSION` 加一，並在 `services.JOBS_CHANGES` 寫使用者會注意到的改變。舊版號的 job 照常出卡：新參數要有預設值，舊命令少了它時用預設；助理在聊天告知一次改變並建議重新設定排程。
 9. 發布 = 在 `main` 的某個 commit 上推 `assistant-YYYYMMDD.N` tag（同日第幾次 N）。使用者的 checkout 由 `brief.py update` 移到最新的這種 tag（版本排序最高者）；尚無 tag 時跟 `main`。合併到 `main` 要打了 tag 才會到使用者手上；測試安裝跟著 PR 分支，合併或刪除後回到最新 tag。

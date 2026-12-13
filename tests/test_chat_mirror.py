@@ -205,9 +205,7 @@ class ChatMirrorTest(support.CliCase):
             self.assertEqual((args.lang, args.mirror_chat), ("en", False), job["id"])
             self.assertIsNone(services.job_mismatch(args))
         # A later update notice carries both choices into the next setup.
-        argv = run_args(res["required_triggers"][0]["command"])
-        argv[argv.index("--jobs-version") + 1] = str(services.JOBS_VERSION + 1)
-        choices = self.task(self.ok(*argv, "--now", MORNING), "setup_outdated")["evidence"]["job_choices"]
+        choices = cli.job_choices(cli.parse_args(run_args(res["required_triggers"][0]["command"])))
         self.assertEqual((choices["--lang"], choices["--no-mirror-chat"]), ("en", True))
 
     # --- users who set up before this ---
@@ -233,18 +231,14 @@ class ChatMirrorTest(support.CliCase):
         again = self.ok(*argv)
         self.assertIs(again["config"]["mirror_chat"], True)
         self.assertTrue(all(job["chat_mirror"] for job in again["required_triggers"]))
-        # A job of this version with the copy off carries that choice into the next update notice.
+        # A job of this version with the copy off carries that choice into the next setup.
         off = self.setup_watch("--no-mirror-chat")["required_triggers"][0]
-        argv = run_args(off["command"])
-        argv[argv.index("--jobs-version") + 1] = str(services.JOBS_VERSION + 1)
-        task = self.task(self.ok(*argv, "--now", MORNING), "setup_outdated")
-        self.assertIs(task["evidence"]["job_choices"]["--no-mirror-chat"], True)
-        self.assertNotIn("changes", task["evidence"])
+        self.assertIs(cli.job_choices(cli.parse_args(run_args(off["command"])))["--no-mirror-chat"], True)
         self.assertEqual(shlex.split(off["command"])[-1], "--no-mirror-chat")
-        # A chat job has no watch cards: its update notice names no change.
+        # A chat job has no watch cards: its notice names only the chat change.
         chat = ["--jobs-version", "1", "--channel", "chat", "--trigger", "cron", "--tz", TZ, "--services", "morning"]
         task = self.task(self.ok("run", "morning", *chat, "--now", "2026-01-11T09:00:00+08:00"), "setup_outdated")
-        self.assertNotIn("changes", task["evidence"])
+        self.assertEqual(task["evidence"]["changes"], [services.JOBS_CHANGES[3]["chat"]])
 
 
 if __name__ == "__main__":

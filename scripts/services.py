@@ -15,16 +15,18 @@ import errors
 import state
 
 SCHEMA_VERSION = 1
-# The shape of the host job commands that `setup` prints (run_command). A `run` whose command
+# The host jobs `setup` prints: their commands (run_command) and schedule (build_trigger_plan). A `run` whose command
 # carries another version, or lacks one of JOB_FLAGS, still runs with the defaults of what it lacks and
 # tells the user once what changed (orchestrator.update_notice).
-JOBS_VERSION = 2
+JOBS_VERSION = 3
 JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
 # What a user of each channel notices since an older job version, for the update notice
 # (orchestrator.update_notice).
 JOBS_CHANGES = {
     2: {"watch": "Each card a watch job puts on the watch now also goes to the user's chat; "
                  "`setup --no-mirror-chat` keeps the cards off chat."},
+    3: {"chat": "The morning summary checks again until last night's sleep reaches Garmin, up to 18:00, "
+                "instead of stopping after the first try; setting the jobs up again adds those checks."},
 }
 NAMES = ("morning", "bedtime", "activity", "journal")
 CHANNELS = ("chat", "watch")
@@ -236,7 +238,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                            host, lang, mirror_chat)
     triggers = []
     if "morning" in enabled:
-        if channel == "watch" and trigger_tier == "cron":
+        # Without a timer or a Bridge wake, fixed checks catch a late sleep upload; chat has no Bridge wake.
+        if trigger_tier == "cron" or (channel == "chat" and trigger_tier != "timer"):
             for idx, hhmm in enumerate(cron_morning_checkpoints(wake), start=1):
                 triggers.append({
                     "id": f"pacepal-morning-{idx}",
@@ -246,7 +249,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "time_local": hhmm,
                     "command": command("morning"),
                     "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
-                               "Garmin posts the card, the later ones that day find nothing to do",
+                               f"Garmin sends {'the summary' if channel == 'chat' else 'the card'}, the later ones "
+                               "that day find nothing to do",
                 })
         else:
             entry = {
@@ -258,9 +262,9 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "command": command("morning"),
                 "purpose": "the morning reading in chat" if channel == "chat" else "the morning card",
             }
-            if channel == "watch" and trigger_tier == "timer":
+            if trigger_tier == "timer":
                 entry["dynamic_retry"] = True
-                entry["purpose"] = "the morning card; schedules its own retry while last night's sleep is missing"
+                entry["purpose"] += "; schedules its own retry while last night's sleep is missing"
             triggers.append(entry)
     if "bedtime" in enabled or "activity" in enabled:
         triggers.append({
