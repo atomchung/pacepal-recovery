@@ -345,13 +345,13 @@ def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
     lang = coach.normalize_lang(lang)
     if lang == "zht":
         headline, sub = "連線成功", "Bridge 已連接"
-        detail = "助理已連上 Wrist Bridge，之後恢復卡片會自動同步到手錶。"
+        detail = "AI 助理已連上 Wrist Bridge，之後恢復卡片會自動同步到手錶。"
     elif lang == "zhs":
         headline, sub = "连接成功", "Bridge 已连接"
-        detail = "助理已连上 Wrist Bridge，之后恢复卡片会自动同步到手表。"
+        detail = "AI 助理已连上 Wrist Bridge，之后恢复卡片会自动同步到手表。"
     else:
         headline, sub = "SETUP OK", "Bridge connected"
-        detail = "Your agent reached Wrist Bridge. Watch cards will update automatically."
+        detail = "Your AI assistant reached Wrist Bridge. Watch cards will update automatically."
     return {
         "for_date": for_date,
         "kind": "setup",
