@@ -169,12 +169,15 @@ def overnight_deviation(sleep, hrv, rhr, resp, usual_sleep_minutes):
 def fetch_morning_activities(garmin, tz, now):
     """One read of yesterday and today: yesterday's activities, and today's finished before now.
 
-    Degrades gracefully on errors or missing mocks."""
+    A failed read returns no activities and complete False, so it never reads as a day without
+    workouts; a refused key is raised, so the run stops with the auth error."""
     today = now.date().isoformat()
     yesterday = (now.date() - dt.timedelta(days=1)).isoformat()
     try:
         items, complete = fetch_activities_range(garmin, yesterday, today)
-    except errors.BriefError:
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH:
+            raise
         return [], None, False, []
     matched = [normalize_activity(item) for item in items if activity_local_date(item) in (yesterday, None)]
     total_minutes = sum(a["minutes"] for a in matched if a["minutes"] is not None)
@@ -210,7 +213,9 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
         result["yesterday_load"] = sum(loads)
     try:
         items, complete = fetch_activities_range(garmin, result["start"], result["end"])
-    except errors.BriefError:
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH:
+            raise
         return result
     if not complete:
         return result
@@ -371,10 +376,13 @@ def today_load(daily):
 def read_today_load(garmin, today):
     """today_load from a fresh dailysummaries read, for runs that do not read it already.
 
-    Degrades to nulls when the read fails, so a review or refresh never fails on it."""
+    Degrades to nulls when the read fails, so a review or refresh never fails on it; a refused key
+    is raised, so the run stops with the auth error."""
     try:
         return today_load(daily_summary_row(garmin.summary(today.isoformat()), today))
-    except errors.BriefError:
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH:
+            raise
         return today_load({})
 
 def morning(garmin, tz, now, history=None, withhold=True):
