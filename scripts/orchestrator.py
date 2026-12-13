@@ -17,6 +17,7 @@ import errors
 import evidence as ev
 import face_update
 import services
+import private_context
 import state
 import limits
 from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
@@ -132,9 +133,17 @@ def visible_card(card):
 
 
 def journal_evidence(ctx, facts):
+    """Daily-question signals and the private notes: what the user told PacePal, for advice tasks."""
     signals = ev.optional_journal_signals(ctx.now.date())
     if signals is not None:
         facts["journal_signals"] = signals
+    return context_evidence(ctx, facts)
+
+
+def context_evidence(ctx, facts, chat=False):
+    """The facts from the user's private notes still in force (private_context). chat: a chat task,
+    whose message asks once about the undated facts due for review."""
+    facts["private_context"] = private_context.evidence(ctx.now, review=chat)
     return facts
 
 
@@ -163,7 +172,8 @@ def add_journal_question(ctx, step, facts):
     question = ctx.task("journal_chat", ctx.today, {
         "date": ctx.today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
         "yesterday_activities": facts["yesterday_activities"],
-        "personal_training_load": facts["personal_training_load"]})
+        "personal_training_load": facts["personal_training_load"],
+        "private_context": facts.get("private_context") or private_context.evidence(ctx.now)})
     step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
     step.tasks.append(question)
 
@@ -293,6 +303,7 @@ def morning_chat(ctx, *, force=False):
     if not any(v is not None for v in arrived) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
+    context_evidence(ctx, facts, chat=True)
     ask = journal_ask(ctx, facts)
     if ask is not None:
         facts["journal_ask"] = ask
@@ -399,6 +410,7 @@ def bedtime_chat(ctx, *, force=False):
     facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead)
     if isinstance(facts, errors.Stop):
         return Step.stopped("bedtime", facts)
+    context_evidence(ctx, facts, chat=True)
     task = ctx.task("bedtime_chat", facts["night_of"], facts)
     return Step([action("bedtime", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -472,6 +484,7 @@ def activity_context(ctx, status, facts, plan):
     night = tonight_bedtime_card(ctx, status) if status else None
     facts["bedtime_context"] = ({k: night[k] for k in ("ver", "headline", "sub", "detail") if k in night}
                                 if night else None)
+    context_evidence(ctx, facts)
     return morning, night
 
 
@@ -537,6 +550,7 @@ def activity_chat(ctx, *, activity_id=None):
         return Step.stopped("activity", facts)
     facts.pop("pending")
     activity_context(ctx, None, facts, ctx.plan())
+    context_evidence(ctx, facts, chat=True)
     task = ctx.task("activity_chat", today, facts)
     return Step([action("activity", "awaiting_agent", activity_id=str(facts["activity"]["id"]),
                         task_id=task["task_id"])], [task])
@@ -698,6 +712,7 @@ def setup_report(ctx, slot, reason, steps):
     evidence = {"kind": VERIFIED, "date": ctx.today, "job": slot, **({"wake": reason} if reason else {}),
                 "ran_at": ctx.local(ctx.now_ts), **({"retry_at": retry_at} if retry_at else {}),
                 "token": {"read_from": source, "kept": token_kept(ctx.options.host or agent_host(), source)},
+                "private_context_kept": private_context.path().exists(),
                 "outcome": [a for s in steps for a in s.actions],
                 "card_tasks": [t["task_id"] for s in steps for t in s.tasks]}
     task = ctx.task(VERIFIED, ctx.today, evidence)
@@ -775,6 +790,27 @@ def mirror_text(slot, card, ver, lang):
         lines.append(" · ".join(numbers))
     lines.append(f"{card_label} v{ver}")
     return "\n".join(line for line in lines if line)
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_REVIEW_QUESTION = {
+    "zht": "你 {said} 說「{words}」，現在還是這樣嗎？沒回覆的話，{ends} 起就不再參考。",
+    "zhs": "你 {said} 说“{words}”，现在还是这样吗？没回复的话，{ends} 起就不再参考。",
+    "en": 'On {said} you said "{words}". Is that still so? Without a reply it stops counting from {ends}.',
+}
+
+
+def review_questions(facts, lang):
+    """One line per undated fact due for review, asking once whether it still holds (the watch
+    path's daily chat is the morning card's chat copy)."""
+    lang = lang if lang in _REVIEW_QUESTION else "en"
+
+    def day(text):
+        d = dt.date.fromisoformat(text)
+        return f"{_MONTHS[d.month - 1]} {d.day}" if lang == "en" else f"{d.month}/{d.day}"
+
+    return "\n".join(_REVIEW_QUESTION[lang].format(said=day(f["said_on"]), words=f["words"], ends=day(f["expires_on"]))
+                     for f in facts)
 
 
 # (action step, result) of a card put on the watch -> the card's slot in the chat copy. A quiet

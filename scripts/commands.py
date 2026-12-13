@@ -14,6 +14,7 @@ import coach
 import errors
 import face_update
 import journal
+import private_context
 import limits
 import onboarding
 import orchestrator as orch
@@ -100,6 +101,21 @@ def run_coach(args, garmin_factory=None):
         "requests": garmin.requests,
         **reconciled,
     }
+
+def run_context(args):
+    """The user's private notes: list, add, replace, remove (private_context)."""
+    now = parse_now(args.now, timezone_or_utc(args.tz))
+    if args.context_command == "list":
+        return private_context.listing(now, include_past=args.include_past)
+    if args.context_command == "remove":
+        if bool(args.fact_ids) == args.remove_all:
+            raise config_error("name the facts to remove by id, or pass --all")
+        return private_context.remove(now, args.fact_ids, remove_all=args.remove_all)
+    fields = {"words": args.words, "said_on": args.said_on, "starts": args.starts, "until": args.until}
+    if args.context_command == "add":
+        return private_context.add(now, kind=args.kind, **fields)
+    return private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+
 
 def run_journal(args):
     """Daily journal bookkeeping: library, validate, today, record, review."""
@@ -644,6 +660,10 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         services.save_setup(config)
     except OSError:
         local_fs_ok = False
+    try:  # the first scheduled run reports whether it finds this file (private_context_kept)
+        private_context.ensure_file()
+    except OSError:
+        pass
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
                                            plan=plan_path, host=host, lang=lang, mirror_chat=mirror)

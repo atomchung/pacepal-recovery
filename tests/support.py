@@ -30,6 +30,8 @@ protocol.CHECK_SCHEMAS = True  # every run_result and task the tests produce is 
 
 LIMITS_PATH = ROOT / "bridge" / "contracts" / "limits.json"
 SAMPLE_FIXTURE = ROOT / "tests" / "fixture_sample.json"
+# No test reads or writes the notes file in this checkout (private_context.DEFAULT_PATH).
+os.environ.setdefault("GARMIN_BRIEF_CONTEXT", str(pathlib.Path(tempfile.mkdtemp(prefix="pacepal-test-")) / "context.json"))
 TZ = "Asia/Taipei"
 # The jobs version every command `setup` prints carries; a `run` without it gets the update notice.
 JOB = ("--jobs-version", str(services.JOBS_VERSION))
@@ -306,6 +308,11 @@ class CliCase(unittest.TestCase):
         self.addCleanup(os.environ.pop, "WRIST_BRIDGE_URL", None)
         os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(self.root / "no-token")
         os.environ["GARMIN_ACCESS_TOKEN_FILE"] = str(self.root / "no-garmin-token")
+        stack.enter_context(unset("GARMIN_BRIEF_CONTEXT"))
+        notes = tempfile.TemporaryDirectory()
+        self.addCleanup(notes.cleanup)
+        self.context_file = pathlib.Path(notes.name) / "context.json"
+        os.environ["GARMIN_BRIEF_CONTEXT"] = str(self.context_file)
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_STATE_DIR", None)
         self.addCleanup(os.environ.pop, "GARMIN_ACCESS_TOKEN_FILE", None)
         self.addCleanup(os.environ.pop, "WRIST_BRIDGE_TOKEN_FILE", None)

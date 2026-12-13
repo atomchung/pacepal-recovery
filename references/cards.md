@@ -8,7 +8,7 @@ Read this for a `morning_card`, `morning_refresh`, `activity_card` or `bedtime_c
   one;
 - `input`: the decisions you can make and the fields each one takes, with their length limits.
 
-**What you do.** Read `context.md` and any journal answers first. Then write one JSON answer and
+**What you do.** Read the task's `private_context` and any journal answers first. Then write one JSON answer and
 pipe it to the task's `submit.command`. `submit` checks the limits, names any field it refuses, and
 publishes. The card is on the watch only when the result shows `set_card` with a version.
 

@@ -114,28 +114,14 @@ symptom details out of watch text.
 
 ## The user's private context
 
-Keep a short `context.md` in the user's persistent workspace, separate from the setup note. Read it
-before a recommendation.
-
-**What goes in.** Only facts the user stated that affect recovery or scheduling (an illness, an
-injury, travel, a race), each with:
-
-- the user's words;
-- the date they said it;
-- any end date they gave.
-
-**What stays out.** Your advice, journal answers and the plan stay out. A low HRV does not make the
-user "overtrained".
-
-**Keeping it current.**
-
-- A correction replaces the old fact. Remove a fact when the user asks.
-- Leave out a fact past its stated end date. An undated fact has no expiry, except an illness: it
-  counts on the day the user said it and the next morning, then the readings decide without asking
-  the user.
-
-If the file cannot be read, say the context is unknown; do not claim memory across
-conversations.
+Keep what the user says that affects recovery or scheduling and Garmin cannot measure (an illness,
+an injury, travel, a race, when they can train), in their words, for example
+`context add --kind travel --words "週五飛東京，週日回來" --starts FOR_DATE --until FOR_DATE`.
+Advice, readings and journal answers stay out. For a correction, or their answer that a fact still
+holds, `replace` it (id from `context list`, same flags); `remove` it when they ask or say it is over.
+Tasks carry the facts in force as `private_context`. With status `unknown`, say the context is
+unknown; do not claim memory across conversations. If an older `context.md` exists, add its facts still
+in force with their `--said-on` dates, then delete it.
 
 ## Credentials and data
 
