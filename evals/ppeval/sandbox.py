@@ -4,7 +4,7 @@ Layout of `<run>/sandbox` (the assistant's working directory):
 
     pacepal-recovery/   a git clone of the checkout under test, origin = a local bare repo, so
                         `git pull --ff-only origin main` works offline
-    workspace/          the user's private persistent workspace (notes, context, journal, plan)
+    workspace/          the user's private persistent workspace (notes, context.json, journal, plan)
     host/               host tools (jobs, send_message), job list, outbox, env.sh, Garmin fixture
     home/               HOME for every shell command (~/.config/garmin, ~/.local/state/...)
 
@@ -160,6 +160,7 @@ def env_for(sandbox, clock, *, bridge_url, tz=True, journal=True, plan=False, ex
         env["GARMIN_BRIEF_JOURNAL"] = None
         env["GARMIN_BRIEF_JOURNAL_LOG"] = None
     env["GARMIN_COACH_PLAN"] = sandbox / "workspace" / "plan.json" if plan else None
+    env["GARMIN_BRIEF_CONTEXT"] = sandbox / "workspace" / "context.json"
     env.update(extra or {})
     return env
 

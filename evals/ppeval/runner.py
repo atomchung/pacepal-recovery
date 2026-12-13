@@ -503,7 +503,7 @@ def workspace_summary(ctx):
     if recent:
         out.append(f"Journal answers on file (folded per set date; feel_today in a set describes the next "
                    f"morning): {json.dumps(recent, ensure_ascii=False)}")
-    for name in ("context.md", "setup-note.md"):
+    for name in ("context.json", "setup-note.md"):
         f = base / name
         if f.is_file():
             out.append(f"{name}:\n{f.read_text(encoding='utf-8').strip()}")

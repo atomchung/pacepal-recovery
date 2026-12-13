@@ -14,3 +14,5 @@ token.json
 sent.json
 wrist-bridge-token
 connect-personal-api-key
+context.json
+.context.json.lock

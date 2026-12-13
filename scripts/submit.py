@@ -19,6 +19,7 @@ import coach
 import errors
 import jsonschema_lite
 import orchestrator as orch
+import private_context
 import state
 from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGGEST_MINUTES, activity_codes,
                    build_morning_card, check_sync_size, default_morning_headline,
@@ -27,7 +28,7 @@ from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGG
 from bridge_client import make_bridge
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
-from protocol import TASK_KINDS, Step, action, in_conversation, run_result
+from protocol import CHAT_KINDS, TASK_KINDS, Step, action, in_conversation, run_result
 
 
 def invalid(field, message):
@@ -364,6 +365,22 @@ def chat(ctx, task, decision):
 REPLY_WINDOW_SECONDS = 30 * 60
 
 
+def ask_about_notes(ctx, task, decision, primary):
+    """The daily chat asks once whether an undated fact in the user's notes still holds: a chat message
+    the agent sent (its task marked those facts review), or on the watch path the morning card's chat
+    copy, whose question this returns. Either way the facts are marked asked, so it is never repeated;
+    a question that never reaches the user only means the fact expires unasked. Best effort: the card
+    or message is already out, so nothing here may fail the submit."""
+    if task["kind"] in CHAT_KINDS and decision == "delivered":
+        facts = (task["evidence"].get("private_context") or {}).get("facts") or []
+        private_context.mark_asked([f for f in facts if f.get("review")], ctx.now)
+    elif task["kind"] == "morning_card" and primary.mirror and primary.stop is None:
+        due = private_context.claim_review(ctx.now)
+        if due:
+            return orch.review_questions(due, task["snapshot"].get("card_lang"))
+    return None
+
+
 def owed_replies(for_date):
     """The messages of this date's conversation chat tasks that no result has handed back yet, submitted
     within REPLY_WINDOW_SECONDS, oldest first, as one reply; they count as handed back from here on. None
@@ -433,6 +450,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     else:
         primary = chat(ctx, task, decision)
     primary.mirror = orch.chat_mirror(ctx, primary.actions, task["snapshot"].get("card_lang"))
+    question = ask_about_notes(ctx, task, decision, primary)
     record = dict(task, status="submitted", result=primary.actions)
     if "message" in data:
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
@@ -443,6 +461,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx)
     steps = [primary, *followups]
+    if question:
+        steps.append(Step([], mirror=question))  # last, after every card copy, for the user to answer
     # The reply waits for the last task, so the final reply carries every message of the conversation.
     reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
     result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))

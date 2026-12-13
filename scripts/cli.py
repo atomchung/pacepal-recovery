@@ -20,12 +20,13 @@ import journal
 import onboarding
 import orchestrator as orch
 import pairing
+import private_context
 import services
 import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_journal,
+from commands import (check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_context, run_journal,
                       run_onboarding, run_setup, run_teardown, watch_status)
 from protocol import run_result
 
@@ -133,7 +134,8 @@ def parse_args(argv):
 
     morning = sub.add_parser("morning", help="today's morning card or chat summary")
     mode = morning.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--preview", action="store_true", help="recovery readings for chat; marks nothing")
+    mode.add_argument("--preview", action="store_true",
+                      help="recovery readings for chat; marks nothing but a notes question it hands over")
     mode.add_argument("--channel", choices=services.CHANNELS, help="prepare today's card (watch) or summary (chat)")
     mode.add_argument("--refresh", action="store_true", help="prepare a rewrite of today's card for the face, or its first card when there is none")
     mode.add_argument("--withdraw", action="store_true", help="withdraw today's morning card")
@@ -244,6 +246,30 @@ def parse_args(argv):
     j_sub.choices["record"].add_argument("--note", help=f"free text, up to {journal.MAX_NOTE_CHARS} characters")
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")
+
+    context_cmd = sub.add_parser("context", help="the user's private notes: facts they said that affect recovery "
+                                                 "or scheduling")
+    k_sub = context_cmd.add_subparsers(dest="context_command", required=True, parser_class=Parser)
+    k_list = k_sub.add_parser("list", help="the facts in force (--all: also those past their dates)")
+    k_list.add_argument("--all", action="store_true", dest="include_past")
+    for name in ("add", "replace"):
+        kc = k_sub.add_parser(name, help="keep a fact in the user's own words" if name == "add"
+                              else "a correction: the fact keeps its id and takes these words and dates")
+        if name == "replace":
+            kc.add_argument("fact_id", metavar="ID", help="the fact's id from context list")
+        kc.add_argument("--kind", required=name == "add", choices=private_context.KINDS)
+        kc.add_argument("--words", required=True,
+                        help=f"what the user said, in their words, up to {private_context.MAX_WORDS} characters")
+        kc.add_argument("--said-on", help="YYYY-MM-DD the user said it (default today)")
+        kc.add_argument("--starts", help="YYYY-MM-DD it begins, for a trip or race still ahead")
+        kc.add_argument("--until", help="YYYY-MM-DD the last day it applies, when the user gave one; a race "
+                                        "ends on its day")
+    k_rm = k_sub.add_parser("remove", help="drop facts the user no longer wants kept")
+    k_rm.add_argument("fact_ids", metavar="ID", nargs="*")
+    k_rm.add_argument("--all", action="store_true", dest="remove_all")
+    for kc in k_sub.choices.values():
+        kc.add_argument("--tz", help=TZ_HELP)
+        kc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
     args, unknown = parser.parse_known_args(argv)
     # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
@@ -311,6 +337,7 @@ def run_morning(args, ctx):
             ev.mark_no_overnight_data(facts)
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
+        orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
         return facts
     if args.refresh:
@@ -416,6 +443,11 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             return run_journal(args)
         except (journal.JournalError, OSError, UnicodeError) as err:
             raise errors.BriefError(errors.CONFIG, f"invalid journal: {err}") from None
+    if command == "context":
+        try:
+            return run_context(args)
+        except (private_context.ContextError, OSError, UnicodeError) as err:
+            raise errors.BriefError(errors.CONFIG, f"context: {err}") from None
     ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     if command == "morning":
         return run_morning(args, ctx)

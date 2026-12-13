@@ -23,7 +23,7 @@ PRESSURE = re.compile(r"\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b")
 LINK = re.compile(r"\]\(([^)#]+)(#[^)]*)?\)")
 CODE = re.compile(r"`([^`\n]+)`")
 SUBCOMMANDS = {"setup", "run", "submit", "update", "morning", "bedtime", "activity", "teardown", "services",
-               "wake", "watch-status", "check", "onboarding", "pair", "coach", "journal"}
+               "wake", "watch-status", "check", "onboarding", "pair", "coach", "journal", "context"}
 PLACEHOLDERS = {"KIND": "grok", "TZ": "Asia/Taipei", "HH:MM": "07:00", "TIER": "cron", "NAME": "morning",
                 "FOR_DATE": "2026-01-01", "DIGEST": "abc", "FILE": "x.json", "DRAFT": "x.json", "ID": "1",
                 "id=value": "symptoms=none"}

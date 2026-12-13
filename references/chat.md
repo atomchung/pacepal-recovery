@@ -10,6 +10,11 @@ task's `input` describes: in a job run once the host confirms it sent the messag
 conversation, where your final reply is the only way to the user, with the message itself. Submit
 `skip` when nothing goes to the user. Either way the item is not offered again today.
 
+**A fact to check.** A fact in `private_context` marked `review: true` has had no end date for a
+week. End the message with its `question`, in the language of the conversation. Submitting
+`delivered` records the question (a `--preview` records it when it hands the fact over), so it is
+never asked again; with no answer a fact simply expires.
+
 ## Another assistant took over the watch
 
 A `pairing_replaced` task comes from a scheduled run: since `evidence.replaced_on` the watch is

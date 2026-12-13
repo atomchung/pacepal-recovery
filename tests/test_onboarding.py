@@ -48,6 +48,7 @@ class OnboardingTest(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
         env = patch.dict(os.environ, {"GARMIN_BRIEF_STATE_DIR": root.name, "GARMIN_BRIEF_TZ": TZ,
+                                      "GARMIN_BRIEF_CONTEXT": str(self.root / "context.json"),
                                       "PACEPAL_FAILURE_REPORT": "0"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
