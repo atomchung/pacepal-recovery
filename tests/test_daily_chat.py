@@ -12,6 +12,7 @@ import unittest
 import support
 from support import DAY, TZ, FakeBridge, FakeGarmin, night
 
+import journal
 import readings
 import recovery_score
 import state
@@ -109,6 +110,29 @@ class LateReplyTest(DailyChatCase):
         self.run_morning()
         out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--reply", "2026-01-08:alcohol=none")
         self.assertEqual((out["for_date"], out["set_digest"]), ("2026-01-08", asked["set_digest"]))
+
+
+class FirstCardHintTest(DailyChatCase):
+    def test_the_first_card_line_comes_until_a_question_card_went_out(self):
+        task = self.task(self.run_morning(YESTERDAY), "journal_chat")
+        self.assertTrue(task["evidence"]["journal_ask"]["first"])
+        self.ok("submit", "--task", task["task_id"], "--now", f"{YESTERDAY}T08:05", stdin={})
+        # Unanswered, the next card is still not the first one.
+        self.assertNotIn("first", self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"])
+
+
+class RobustMorningTest(DailyChatCase):
+    def test_a_malformed_change_history_leaves_the_card_and_skips_the_questions(self):
+        saved = pathlib.Path(state.state_dir()) / "journal.json"
+        saved.write_text(json.dumps(dict(journal.first_set("zht"), changes=[None])))
+        self.assertEqual(self.kinds(self.run_morning()), ["morning_card"])
+
+    def test_no_weekly_review_with_a_first_card_made_in_the_setup_chat(self):
+        result = self.ok("morning", "--refresh", "--tz", TZ, "--now", f"{MONDAY}T08:00",
+                         garmin=FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), bridge=FakeBridge())
+        ask = self.task(result, "journal_chat")["evidence"]
+        self.assertIn("journal_ask", ask)
+        self.assertNotIn("weekly_review", ask)
 
 
 class ConfiguredSetTest(DailyChatCase):

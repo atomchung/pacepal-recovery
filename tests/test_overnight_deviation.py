@@ -109,6 +109,14 @@ class WatchQuestionsTest(support.CliCase):
         code, out = self.submit(task, {})
         self.assertEqual(out["status"], "already_submitted")
 
+    def test_a_night_of_the_run_is_kept_when_nothing_is_left_to_ask(self):
+        answers = ["symptoms=none", "feel_today=4", "alcohol=none", "caffeine_last=none", "late_meal=normal"]
+        self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", YESTERDAY,
+                *[a for pair in answers for a in ("--answer", pair)])
+        result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
+        self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
+        self.assertTrue(state.chat_delivered(DAY, "deviation"))
+
     def test_an_ordinary_night_still_brings_the_questions_without_numbers(self):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR))
         task = self.task(result, "journal_chat")

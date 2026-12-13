@@ -14,6 +14,7 @@ import coach
 import errors
 import journal
 import journal_changes
+import onboarding
 import readings
 import recovery_score
 import services
@@ -895,8 +896,8 @@ def daily_questions(today, explicit=None):
     first, then the open questions come with the changes the card announces. None when every question
     is answered or the set cannot be read.
 
-    first: no answer was ever recorded, so the card adds that the user can say in chat when a question
-    does not fit."""
+    first: no answer was ever recorded and no question card went out yet, so the card adds that the
+    user can say in chat when a question does not fit."""
     for_date = today - dt.timedelta(days=1)
     try:
         path, personal, questions = load_journal_set(explicit)
@@ -909,6 +910,7 @@ def daily_questions(today, explicit=None):
             _save_set(path, personal)
             questions, _ = journal.validate_personal(personal, journal.load_library())
         pending = journal.open_questions(questions, by_date, for_date.isoformat())
+        changes = journal_changes.pending_changes(personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None
     if not pending:
@@ -919,20 +921,19 @@ def daily_questions(today, explicit=None):
         pass  # a late reply is then read against the set of its day of recording
     ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
-    changes = journal_changes.pending_changes(personal)
     if changes:
         ask["changes"] = changes
-    if not by_date:
+    if not by_date and not onboarding.load_marks(state.state_dir()).get("journal_first_card_at"):
         ask["first"] = True
     return ask
 
 
-def announce_journal_changes(explicit=None):
-    """The question card that announced the set's changes went out: they are not announced again."""
+def announce_journal_changes(changes, explicit=None):
+    """The question card that announced `changes` went out: they are not announced again. A change
+    made after the card was prepared stays for the next card."""
     try:
         path, personal, _ = load_journal_set(explicit)
-        if journal_changes.pending_changes(personal):
-            journal_changes.mark_announced(personal)
+        if journal_changes.mark_announced(personal, changes):
             _save_set(path, personal)
     except (errors.BriefError, journal.JournalError, OSError, ValueError):
         pass

@@ -209,13 +209,17 @@ def daily_chat(ctx, facts, *, first_card=False):
     if not (ctx.options.trigger or first_card):
         return {}
     out = {}
-    review = weekly_review(ctx, facts)
+    # A first card made in the setup chat brings the questions but not a review of a week before setup.
+    try:
+        review = weekly_review(ctx, facts) if ctx.options.trigger else None
+    except errors.BriefError:
+        review = None  # Garmin failed: the next run today offers it again; the card goes out now
     if review is not None:
         out["weekly_review"] = review
     if "journal" in ctx.options.services and not state.chat_delivered(ctx.today, "journal"):
+        deviation = deviation_opening(ctx, facts)  # tracked even when nothing is left to ask
         ask = ev.daily_questions(ctx.now.date())
         if ask is not None:
-            deviation = deviation_opening(ctx, facts)
             if deviation is not None:
                 ask["overnight_deviation"] = deviation
             out["journal_ask"] = ask

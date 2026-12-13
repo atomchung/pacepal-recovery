@@ -258,8 +258,10 @@ def _history_errors(personal):
             isinstance(r, dict) and isinstance(r.get("item"), dict) and isinstance(r["item"].get("id"), str)
             for r in retired):
         errors.append("retired must be a list of {item: {id: ...}}")
-    if not isinstance(personal.get("changes", []), list):
-        errors.append("changes must be a list")
+    changes = personal.get("changes", [])
+    if not isinstance(changes, list) or not all(isinstance(c, dict) and isinstance(c.get("kind"), str)
+                                                for c in changes):
+        errors.append("changes must be a list of {kind: ...}")
     mentioned = personal.get("mentioned", [])
     if not isinstance(mentioned, list) or not all(isinstance(m, str) for m in mentioned):
         errors.append("mentioned must be a list of question ids")

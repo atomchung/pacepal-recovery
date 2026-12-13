@@ -400,9 +400,6 @@ class MigrationTest(support.CliCase):
         self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def answered(questions, day, answers):
     """One answers-log day as read_answers returns it, matched to the questions' current wording."""
@@ -631,3 +628,7 @@ class ReplyCliTest(JournalCliCase):
         code, _ = self.run_cli(["journal", "record", "--now", "2026-12-08T11:30:00",
                                 "--answer", "nap=none"], env)
         self.assertEqual(code, errors.exit_code(errors.CONFIG))
+
+
+if __name__ == "__main__":
+    unittest.main()

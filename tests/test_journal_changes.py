@@ -123,8 +123,10 @@ class SwapTest(unittest.TestCase):
                           "announced": False})
         self.assertEqual(self.personal["retired"][-1]["item"], {"id": "alcohol"})
         self.assertEqual(jc.pending_changes(self.personal), [change])
-        jc.mark_announced(self.personal)
-        self.assertEqual(jc.pending_changes(self.personal), [])
+        delivered = [dict(change)]
+        later = jc.swap(self.personal, self.library, "late_meal", "same_answer", TODAY)  # after the card was made
+        self.assertTrue(jc.mark_announced(self.personal, delivered))
+        self.assertEqual(jc.pending_changes(self.personal), [later])
 
     def test_apply_due_swaps_and_an_empty_queue(self):
         due = [{"id": "alcohol", "reason": "same_answer"}, {"id": "late_meal", "reason": "no_link"}]

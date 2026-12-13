@@ -329,6 +329,12 @@ def pending_changes(personal):
     return [c for c in personal.get("changes") or [] if not c.get("announced")]
 
 
-def mark_announced(personal):
+def mark_announced(personal, delivered):
+    """Mark the changes a delivered card carried as announced; returns whether any was."""
+    keys = ("on", "kind", "out", "in", "question", "reason")
+    sent = [{k: c.get(k) for k in keys} for c in delivered or []]
+    marked = False
     for change in personal.get("changes") or []:
-        change["announced"] = True
+        if not change.get("announced") and {k: change.get(k) for k in keys} in sent:
+            change["announced"] = marked = True
+    return marked
