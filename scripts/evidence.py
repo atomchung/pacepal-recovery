@@ -491,8 +491,12 @@ def morning(garmin, tz, now, history=None, withhold=True, *, apple_health_path=N
     if withhold:
         withhold_partial_readings(facts)
     if apple_health_path or apple_health_status:
-        apple_health.enrich_morning(facts, raw_activities, tz, now, path=apple_health_path,
-                                    host_status=apple_health_status)
+        try:
+            apple_health.enrich_morning(facts, raw_activities, tz, now, path=apple_health_path,
+                                        host_status=apple_health_status)
+        except Exception:  # optional host input never blocks or changes the Garmin evidence
+            facts.pop("apple_health", None)
+            facts["apple_health_note"] = apple_health.NOTE_FAILED
     return facts
 
 def sleep_cutoff(today, tz):

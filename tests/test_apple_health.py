@@ -321,5 +321,56 @@ class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
         self.assertEqual(rev2["apple_health"]["body_composition"]["trend_7d"]["delta_kg"], -0.8)
 
 
+HOSTILE_PAYLOADS = (
+    {"workouts": [{"start": "2026-01-09T10:00:00", "duration_sec": 1e300}]},
+    {"workouts": [{"start": "2026-01-09T10:00:00", "timezone": "../x"}]},
+    {"workouts": [{"start": "0001-01-01T00:00:00+14:00", "duration_sec": 600}]},
+    {"workouts": [{"start": "9999-12-31T23:59-12:00", "duration_sec": 600}]},
+    {"workouts": [{"start": "9999-12-31T23:59:00", "duration_sec": 600000}]},
+)
+
+
+class HostileFileTests(unittest.TestCase):
+    def test_parsers_skip_overflowing_values_instead_of_raising(self):
+        for payload in HOSTILE_PAYLOADS:
+            with self.subTest(payload=payload):
+                _, ext_7d, _ = apple_health.dedupe_workouts(payload["workouts"], [], TZ, NOW)
+                self.assertTrue(all(w["minutes"] is None for w in ext_7d))
+        huge = [{"startTimeLocal": "2026-01-09 10:00:00", "elapsedDuration": 1e300},
+                {"startTimeLocal": "9999-12-31 23:59:00", "duration": 600000}]
+        self.assertEqual(len(apple_health.garmin_intervals(huge, TZ)), 1)
+
+    def test_enrichment_error_leaves_garmin_facts_and_adds_a_note(self):
+        base = ev.morning(_sample_garmin_fixture(), TZ, NOW)
+        original = apple_health.build_enrichment
+        apple_health.build_enrichment = lambda *a, **k: 1 / 0
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "ah.json"
+                path.write_text(json.dumps({"gait": []}), encoding="utf-8")
+                facts = ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=str(path))
+        finally:
+            apple_health.build_enrichment = original
+        self.assertNotIn("apple_health", facts)
+        self.assertEqual(facts["apple_health_note"], apple_health.NOTE_FAILED)
+        self.assertEqual(base["recovery_score"], facts["recovery_score"])
+        self.assertEqual(base["overnight_deviation"], facts["overnight_deviation"])
+
+
+class HostileFileRunTests(support.CliCase):
+    def test_run_morning_publishes_the_garmin_card_with_a_hostile_file(self):
+        for i, payload in enumerate(HOSTILE_PAYLOADS):
+            with self.subTest(payload=payload):
+                path = self.root / f"ah{i}.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                code, out = self.call("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
+                                      "--tz", support.TZ, "--now", f"{support.DAY}T08:00",
+                                      "--apple-health", str(path),
+                                      garmin=support.FakeGarmin(), bridge=support.FakeBridge())
+                self.assertEqual(code, 0, out)
+                self.assertNotEqual(out.get("kind"), "error", out)
+                self.assertIn("morning_card", [t["kind"] for t in out.get("tasks", [])])
+
+
 if __name__ == "__main__":
     unittest.main()

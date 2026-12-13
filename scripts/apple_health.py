@@ -35,6 +35,9 @@ CARD_BODY_MAX_STALE_DAYS = 7       # body composition fresher than 7d is current
 CARD_GAIT_MAX_STALE_DAYS = 3       # gait readings fresher than 3d may inform today's card
 PROMPT_COOLDOWN_DAYS = 14
 MAX_PROMPTS = 2
+MAX_WORKOUT_SECONDS = 7 * 24 * 3600  # longer durations are treated as missing
+NOTE_UNREADABLE = "apple_health_file_unreadable"  # host notes: no health values, no paths
+NOTE_FAILED = "apple_health_skipped_after_error"
 
 HOST_STATUSES = ("connected", "available", "unavailable")
 USER_STATUSES = ("connected", "declined", "deferred")
@@ -50,7 +53,7 @@ def _zone(name, default_tz):
     if isinstance(name, str) and name.strip():
         try:
             return ZoneInfo(name.strip())
-        except ZoneInfoNotFoundError:
+        except (ZoneInfoNotFoundError, ValueError, OSError):
             pass
     return default_tz
 
@@ -68,7 +71,23 @@ def _parse_datetime(raw, tz):
         return None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=tz)
-    return parsed.astimezone(tz)
+    try:
+        return parsed.astimezone(tz)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _duration(value):
+    """Seconds as a float when positive and plausible for one workout, else None."""
+    seconds = _number(value)
+    return seconds if seconds is not None and 0 < seconds <= MAX_WORKOUT_SECONDS else None
+
+
+def _add_seconds(start, seconds):
+    try:
+        return start + dt.timedelta(seconds=seconds) if seconds else start
+    except OverflowError:
+        return None
 
 
 def _parse_date(raw):
@@ -101,11 +120,10 @@ def garmin_intervals(raw_items, tz):
             start = _parse_datetime(item.get("startTimeGMT"), tz)
         if start is None:
             continue
-        dur = _number(item.get("elapsedDuration"))
-        if dur is None or dur <= 0:
-            dur = _number(item.get("duration"))
-        end = start + dt.timedelta(seconds=dur) if dur and dur > 0 else start
-        intervals.append((start, end))
+        dur = _duration(item.get("elapsedDuration")) or _duration(item.get("duration"))
+        end = _add_seconds(start, dur)
+        if end is not None:
+            intervals.append((start, end))
     return intervals
 
 
@@ -134,6 +152,31 @@ def load_payload(path):
     return data if isinstance(data, dict) else None
 
 
+def _workout_span(item, tz):
+    """(start, end, seconds) of an Apple Health workout in tz, or None when it cannot be placed."""
+    item_tz = _zone(item.get("timezone"), tz)
+    start = _parse_datetime(item.get("start_datetime") or item.get("start"), item_tz)
+    end = _parse_datetime(item.get("end_datetime") or item.get("end"), item_tz)
+    try:
+        start = start.astimezone(tz) if start is not None else None
+        end = end.astimezone(tz) if end is not None else None
+    except (OverflowError, ValueError):
+        return None
+    if start is None:
+        return None
+    dur = _duration(item.get("active_duration_sec")) or _duration(item.get("duration_sec"))
+    if end is not None:
+        if end < start or (end - start).total_seconds() > MAX_WORKOUT_SECONDS:
+            return None
+        if dur is None:
+            dur = (end - start).total_seconds()
+    else:
+        end = _add_seconds(start, dur)
+        if end is None:
+            return None
+    return start, end, dur
+
+
 def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
     """Deduplicate Apple Health workouts against Garmin activities.
 
@@ -156,23 +199,10 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
         if _is_garmin_source(item):
             deduped_count += 1
             continue
-        item_tz = _zone(item.get("timezone"), tz)
-        start = _parse_datetime(item.get("start_datetime") or item.get("start"), item_tz)
-        if start is None:
+        span = _workout_span(item, tz)
+        if span is None:
             continue
-        start = start.astimezone(tz)
-        dur = _number(item.get("active_duration_sec"))
-        if dur is None:
-            dur = _number(item.get("duration_sec"))
-        end = _parse_datetime(item.get("end_datetime") or item.get("end"), item_tz)
-        if end is not None:
-            end = end.astimezone(tz)
-            if dur is None or dur <= 0:
-                dur = max(0.0, (end - start).total_seconds())
-        elif dur is not None and dur > 0:
-            end = start + dt.timedelta(seconds=dur)
-        else:
-            end = start
+        start, end, dur = span
 
         if end > now or start < cutoff_7d:
             continue
@@ -460,10 +490,13 @@ def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=N
 
     - Never modifies `overnight_deviation`, `recovery_score`, `sleep`, `hrv`, `resting_hr`, or
       Garmin `yesterday_activities`.
-    - Missing or corrupt files degrade silently (no error, no wait).
+    - Missing or corrupt files leave the Garmin facts as they are, with only a short
+      `apple_health_note` for the host. The caller treats any exception the same way.
     - Valid host data automatically marks `apple_health: connected` in `onboarding.json`.
     """
     payload = load_payload(path)
+    if path and payload is None:
+        facts["apple_health_note"] = NOTE_UNREADABLE
     if payload is not None:
         enrichment = build_enrichment(payload, garmin_raw_items, tz, now)
         if enrichment is not None:
