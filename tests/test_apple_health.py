@@ -502,6 +502,53 @@ class HostileFileTests(unittest.TestCase):
         self.assertEqual(base["overnight_deviation"], facts["overnight_deviation"])
 
 
+class InputLimitTests(unittest.TestCase):
+    def test_refuses_devices_pipes_and_oversized_files_without_reading_them(self):
+        import os
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = pathlib.Path(tmp) / "pipe"
+            os.mkfifo(fifo)
+            big = pathlib.Path(tmp) / "big.json"
+            big.write_text('{"gait": [], "pad": "' + "x" * apple_health.MAX_FILE_BYTES + '"}', encoding="utf-8")
+            results = {}
+
+            def load_all():
+                for name in ("/dev/zero", str(fifo), str(big)):
+                    results[name] = apple_health.load_payload(name)
+            worker = threading.Thread(target=load_all, daemon=True)
+            worker.start()
+            worker.join(10)
+            self.assertFalse(worker.is_alive(), "load_payload kept reading")
+            self.assertEqual(list(results.values()), [None, None, None])
+
+    def test_drops_implausible_values_and_caps_workout_type(self):
+        ext_card, _, _, _ = apple_health.dedupe_workouts([{
+            "workout_type": "x" * 5000, "start_datetime": "2026-01-09 12:00:00",
+            "end_datetime": "2026-01-09 13:00:00", "hr_average_bpm": -80, "avg_hr": 120, "hr_max_bpm": 999,
+            "energy_burned_kcal": -5, "distance_meters": -100}], [], TZ, NOW)
+        workout = ext_card[0]
+        self.assertEqual(len(workout["type"]), apple_health.MAX_TYPE_CHARS)
+        self.assertEqual((workout["avg_hr"], workout["max_hr"], workout["energy_kcal"], workout["distance_m"]),
+                         (120.0, None, None, None))
+        payload = {
+            "body_composition": [{"date": "2026-01-09", "body_mass_kg": -84.0, "body_fat_pct": 150.0, "bmi": 0.5}],
+            "gait": [{"date": "2026-01-09", "walking_asymmetry_pct": -3.0, "walking_steadiness_pct": 400.0}],
+        }
+        self.assertIsNone(apple_health.summarize_body_composition(payload, NOW.date()))
+        self.assertIsNone(apple_health.summarize_gait(payload, NOW.date()))
+        payload["body_composition"][0]["lean_body_mass_kg"] = 62.0
+        latest = apple_health.summarize_body_composition(payload, NOW.date())["latest"]
+        self.assertEqual((latest["body_mass_kg"], latest["body_fat_pct"], latest["lean_body_mass_kg"]), (None, None, 62.0))
+
+    def test_garmin_gmt_start_is_read_as_utc(self):
+        garmin = [{"activityId": 9, "startTimeGMT": "2026-01-09 09:30:00", "duration": 2700}]
+        workout = {"workout_type": "running", "start_datetime": "2026-01-09 17:31:00",
+                   "end_datetime": "2026-01-09 18:16:00", "timezone": "Asia/Taipei"}
+        ext_card, _, deduped, _ = apple_health.dedupe_workouts([workout], garmin, TZ, NOW)
+        self.assertEqual((ext_card, deduped), ([], 1))
+
+
 class HostileFileRunTests(support.CliCase):
     def test_run_morning_publishes_the_garmin_card_with_a_hostile_file(self):
         for i, payload in enumerate(HOSTILE_PAYLOADS):
