@@ -242,6 +242,53 @@ class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
         apple_health.record_user_choice("deferred", today=today)
         self.assertEqual(apple_health.load_state()["prompted_count"], 1)
 
+    def test_automatic_detection_keeps_declined_and_needs_a_usable_reading(self):
+        valid = self._write_json("valid.json", {"gait": [{"date": "2026-01-09", "walking_asymmetry_pct": 2.0}]})
+        empty = self._write_json("empty.json", {})
+        ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=empty)
+        ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_status="connected")
+        self.assertNotEqual(apple_health.load_state().get("status"), "connected")
+        facts = ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=empty)
+        self.assertNotIn("apple_health", facts)
+        self.assertEqual(facts["apple_health_note"], apple_health.NOTE_EMPTY)
+
+        apple_health.record_user_choice("declined")
+        facts = ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=valid)
+        self.assertIn("apple_health", facts)
+        self.assertEqual(apple_health.load_state()["status"], "declined")
+        # The user's own choice still changes it.
+        apple_health.record_user_choice("connected")
+        self.assertEqual(apple_health.load_state()["status"], "connected")
+
+    def test_record_changes_are_written_under_the_onboarding_lock(self):
+        import fcntl
+        path = pathlib.Path(self._tmp.name) / ".onboarding.json.lock"
+        held = []
+        original = state.write_private_json
+
+        def checking_write(target, data):
+            with open(path, "a", encoding="utf-8") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(other, fcntl.LOCK_UN)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+            return original(target, data)
+
+        state.mark_onboarding(garmin_key_saved=1)
+        state.write_private_json = checking_write
+        try:
+            apple_health.record_prompt_shown(dt.date(2026, 1, 12))
+            apple_health.record_user_choice("deferred", today=dt.date(2026, 1, 12))
+            apple_health.record_connected(dt.date(2026, 1, 12))
+        finally:
+            state.write_private_json = original
+        self.assertEqual(held, [True, True, True])
+        marks = json.loads((pathlib.Path(self._tmp.name) / "onboarding.json").read_text(encoding="utf-8"))
+        self.assertEqual(marks["garmin_key_saved"], 1)
+        self.assertEqual(marks["apple_health"]["prompted_count"], 1)
+
     def test_cli_morning_preview_and_apple_health_subcommands(self):
         ah_file = self._write_json("ah_cli.json", {
             "workouts": [{

@@ -38,6 +38,7 @@ MAX_PROMPTS = 2
 MAX_WORKOUT_SECONDS = 7 * 24 * 3600  # longer durations are treated as missing
 NOTE_UNREADABLE = "apple_health_file_unreadable"  # host notes: no health values, no paths
 NOTE_FAILED = "apple_health_skipped_after_error"
+NOTE_EMPTY = "apple_health_file_has_no_usable_data"
 WHOLE_WINDOW = object()  # the Garmin activities passed in cover the whole 7-day window
 
 HOST_STATUSES = ("connected", "available", "unavailable")
@@ -414,45 +415,67 @@ def load_state():
     return dict(raw) if isinstance(raw, dict) else {}
 
 
-def save_state(record):
-    state.mark_onboarding(reset=("apple_health",), apple_health=record)
+def _update(change):
+    """Apply change(record) -> record to the saved record as one read-change-write under the
+    onboarding.json lock, so a concurrent run cannot lose it. Returns the changed record; a state
+    directory that cannot be written leaves it unsaved, as state.mark_onboarding does."""
+    try:
+        directory = state.state_dir()
+        path = directory / onboarding.MARKS_FILE
+        with state.locked(path):
+            marks = onboarding.load_marks(directory)
+            raw = marks.get("apple_health")
+            record = change(dict(raw) if isinstance(raw, dict) else {})
+            marks["apple_health"] = record
+            state.write_private_json(path, marks)
+            return record
+    except OSError:
+        return change(load_state())
+
+
+def _stamp(record, now_ts):
+    record["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
     return record
 
 
 def record_connected(today, *, now_ts=None):
-    """Mark Apple Health as connected (called automatically whenever valid host data arrives)."""
-    cur = load_state()
-    cur.update(status="connected", last_synced_date=today.isoformat(),
-               updated_at=int(time.time()) if now_ts is None else int(now_ts))
-    return save_state(cur)
+    """Note that host data with at least one usable reading arrived. Marks Apple Health connected
+    unless the user declined it; only the user's own `apple-health set` changes that."""
+    def change(cur):
+        if cur.get("status") != "declined":
+            cur["status"] = "connected"
+        cur["last_synced_date"] = today.isoformat()
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def record_user_choice(choice, *, today=None, now_ts=None):
     """Persist an explicit user decision: connected, declined, or deferred."""
     if choice not in USER_STATUSES:
         raise ValueError(f"unsupported apple_health status: {choice}")
-    cur = load_state()
-    cur["status"] = choice
-    cur["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
-    if choice == "deferred" and today is not None:
-        # Deferring answers an invitation. One already recorded within the cooldown is that
-        # invitation; otherwise the offer was made in chat and counts now.
-        last = _parse_date(cur.get("last_prompted_date"))
-        if last is None or not 0 <= (today - last).days < PROMPT_COOLDOWN_DAYS:
-            cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
-        cur["last_prompted_date"] = today.isoformat()
-    return save_state(cur)
+
+    def change(cur):
+        cur["status"] = choice
+        if choice == "deferred" and today is not None:
+            # Deferring answers an invitation. One already recorded within the cooldown is that
+            # invitation; otherwise the offer was made in chat and counts now.
+            last = _parse_date(cur.get("last_prompted_date"))
+            if last is None or not 0 <= (today - last).days < PROMPT_COOLDOWN_DAYS:
+                cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
+            cur["last_prompted_date"] = today.isoformat()
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def record_prompt_shown(today, *, now_ts=None):
     """Record that the weekly-review Apple Health prompt was shown to the user."""
-    cur = load_state()
-    cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
-    cur["last_prompted_date"] = today.isoformat()
-    if cur.get("status") not in USER_STATUSES:
-        cur["status"] = "deferred"
-    cur["updated_at"] = int(time.time()) if now_ts is None else int(now_ts)
-    return save_state(cur)
+    def change(cur):
+        cur["prompted_count"] = int(cur.get("prompted_count") or 0) + 1
+        cur["last_prompted_date"] = today.isoformat()
+        if cur.get("status") not in USER_STATUSES:
+            cur["status"] = "deferred"
+        return _stamp(cur, now_ts)
+    return _update(change)
 
 
 def should_prompt(host_status, today, *, is_weekly_review=False, record=None):
@@ -505,6 +528,14 @@ def status_summary(host_status, today, *, is_weekly_review=False, lang="zht"):
     return out
 
 
+def has_data(enrichment):
+    """True when the enrichment holds at least one usable workout, body or gait reading."""
+    if not enrichment:
+        return False
+    return bool(enrichment["external_workouts_7d"] or enrichment["deduped_workouts"]
+                or enrichment["workouts_not_compared"] or enrichment["body_composition"] or enrichment["gait"])
+
+
 def _day_start(day, tz):
     return dt.datetime.combine(day, dt.time(), tzinfo=tz)
 
@@ -531,7 +562,8 @@ def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=N
       Garmin `yesterday_activities`.
     - Missing or corrupt files leave the Garmin facts as they are, with only a short
       `apple_health_note` for the host. The caller treats any exception the same way.
-    - Valid host data automatically marks `apple_health: connected` in `onboarding.json`.
+    - A file with at least one usable reading marks `apple_health: connected` in
+      `onboarding.json` (see record_connected); a host status alone never does.
     """
     payload = load_payload(path)
     if path and payload is None:
@@ -539,10 +571,9 @@ def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=N
     if payload is not None:
         items, since = compared_activities(garmin_raw_items, garmin_complete, tz, now, history)
         enrichment = build_enrichment(payload, items, tz, now, compared_since=since)
-        if enrichment is not None:
+        if has_data(enrichment):
             record_connected(now.date())
             facts["apple_health"] = enrichment
-            return facts
-    if host_status == "connected":
-        record_connected(now.date())
+        else:
+            facts["apple_health_note"] = NOTE_EMPTY
     return facts
