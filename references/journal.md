@@ -1,62 +1,81 @@
-# Daily journal
+# Daily questions and weekly review
 
 The journal records what the watch cannot measure, such as symptoms, how the user feels, caffeine
-or late meals. It never appears on the watch. A scheduled run asks only after a night outside the
-user's range (below); otherwise the questions come up in a conversation the user is already
-having.
+or late meals. It never appears on the watch. Each scheduled morning, after the advice, the chat
+brings the day's questions; on Mondays the weekly review comes first. With the `journal` service
+off nothing is asked, and the review still comes.
 
 **Files.**
 
 - The question bank is `journal/library.json`.
 - The user's own set is `journal.json` in their persistent workspace (`GARMIN_BRIEF_JOURNAL`).
-- Answers go to a persistent private log (`GARMIN_BRIEF_JOURNAL_LOG`). Check that the next run can
-  read it.
+  Without one the first set applies, and a change saves it to the state directory.
+- Answers go to a persistent private log (`GARMIN_BRIEF_JOURNAL_LOG`), with the morning readings
+  next to it. Check that the next run can read them.
 
-Without a set file, the two defaults apply: `symptoms` and `feel_today`.
+## The morning's questions
 
-## Adding questions
+They come in a `journal_chat` task, or as `journal_ask` in a `morning_chat` task, after the
+reading and any fact's `question`. Write them in this order:
 
-Do this when the user wants more questions.
+1. `weekly_review`, when present (below).
+2. With `journal_ask.overnight_deviation`, open with what moved, each number against the user's
+   range, for example「昨晚靜止心率 58，比平常高 6 下；HRV 41，低於你的 45–60」. Leave the numbers out
+   when yesterday's training explains the night, such as a race, or the user has just told you how
+   they feel.
+3. One sentence per entry of `journal_ask.changes`: what changed and why, for example「「昨晚喝酒」兩週都是
+   沒有，換成「睡前滑手機」」. The user asking for it back is enough to undo it.
+4. The questions, `symptoms` first, in the user's language, in the host's tappable form
+   ([hosts.md](hosts.md)). Each option's `tap` is what a tap sends back.
+5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
+   day, say so in chat.
 
-1. Run `journal library`.
-2. Pick up to `max_questions`: 5 by default, up to 10 if the user asks. `symptoms` always stays.
-3. Prefer what varies for this user and what Garmin does not record. Steps and training load are
-   already recorded.
-4. Reword the prompts and options to the user's habits, and set `usual` to the options that match an
-   ordinary day. Start from `journal/example-personal.json`. When you reword `symptoms`, keep the
-   meaning of `none`.
+Submit `delivered` once it is sent. Nobody is reminded: an unanswered day stays blank, and the next
+morning asks only its own questions. Today's advice never waits for answers.
 
-Every option must be something the user can answer, such as a clock-time band. A question like
-"coffee more or later than usual?" has no answer the user can give.
+## Recording answers
 
-The set is ready when `journal validate` exits 0.
+1. Run `journal record --reply TEXT` with the user's reply as sent. Taps carry the day they
+   describe. A line of numbers or an option's words needs the questions' day and set:
+   `journal record --date FOR_DATE --set-digest DIGEST --reply TEXT`, with `--question ID` when it
+   answers one question (Muse).
+2. When it cannot read a sentence, run `journal record --date FOR_DATE --set-digest DIGEST --answer id=value ...`
+   with only the answers the user gave. A missing answer is unknown, not "normal".
+3. Late answers and corrections keep the date the questions were asked for: a `previous_day`
+   question describes that date, and a `morning` question the next morning.
+4. When `symptom_reported` is true, follow the Safety section of SKILL.md.
 
-## Asking and recording
+## When the user talks about the questions
 
-1. **Find the open questions.** Run `journal today`. For a past day, add `--date FOR_DATE`.
-2. **Ask.** Ask only the questions useful now, and skip what this conversation already answered.
-   Exit 11 means every question is answered.
-3. **Record the answers.** Run
-   `journal record --date FOR_DATE --set-digest DIGEST --answer id=value ...` with only the answers
-   the user gave. A missing answer is unknown, not "normal".
-4. **Late answers and corrections** keep the original `for_date`: a `previous_day` question
-   describes that date, and a `morning` question describes the next morning.
-5. **Check `symptom_reported`.** When it is true, follow the Safety section of SKILL.md.
+Change the set yourself, without asking the user to confirm, and say in that reply what changes:
 
-Today's advice never waits for answers.
+| The user says | Run |
+| --- | --- |
+| A question does not apply:「每天都這樣」「我沒有這習慣」 | `journal change --kind not_applicable --question ID`; it is swapped the next morning |
+| The options do not match their day:「昨天沒吃晚餐」 | `journal change --kind misfit --question ID` |
+| Something that may affect recovery:「最近常加班」 | `journal change --kind add --question ID`, or `--custom` with a question of your own |
+| They want a question or its old options back | `journal change --kind revert --question ID` |
 
-## After a night outside the range
+When a misfit result says `rewrite_due`, write new options and run
+`journal change --kind rewrite --question ID --options JSON --usual VALUES`. Its comparisons start
+over; the old answers stay.
 
-A `journal_chat` task, or `journal_ask` in a `morning_chat` task, comes when at least two of last
-night's readings left the user's range (`overnight_deviation`). It carries yesterday's open
-questions, and comes once for a run of such nights.
+Every option must be something the user can answer, such as a clock-time band: "coffee more or later
+than usual?" has no answer the user can give. Word prompts and options to the user's habits, and
+set `usual` to the options of an ordinary day. Keep the meaning of `none` in `symptoms`.
 
-1. Open with what moved, each number against the user's range, for example「昨晚靜止心率 58，比平常
-   高 6 下；HRV 41，低於你的 45–60」.
-2. Ask `symptoms` first, then the questions that could explain the night, such as alcohol or a late
-   meal.
-3. Submit `skip` instead when yesterday's training explains the readings, for example a race, or
-   when the user has just told you how they feel.
+During setup, record the onboarding answer with `journal change --kind add --question ID` (or
+`--custom`) before the first scheduled morning: it becomes the third question of the first set.
 
-Submit as [chat.md](chat.md) describes. When the user replies, record the answers as above with the
-`for_date` and `set_digest` in `journal_ask`.
+## Weekly review
+
+`weekly_review` comes on Monday only when last week had enough sleep data. Write its `sections` in
+order, one or two sentences each, and leave out what the evidence leaves out:
+
+1. `conclusion`: the week in one sentence.
+2. `body`: sleep, HRV and resting HR against the user's range and the week before; from
+   `recovery`, the low-recovery days the user still trained hard on. With `calibrating`, say the
+   score was still calibrating.
+3. `journal`: days with symptoms, and one sentence per comparison. A comparison shows an
+   association, never a cause.
+4. `next_week`: one focus; with `plan`, the sessions completed and missed.

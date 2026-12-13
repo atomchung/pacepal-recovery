@@ -1,0 +1,160 @@
+import datetime as dt
+import os
+import unittest
+
+import support  # noqa: F401  (puts scripts/ on sys.path)
+import journal
+import weekly_review as wr
+
+MONDAY = dt.date(2026, 12, 14)
+LAST_WEEK = [(MONDAY - dt.timedelta(days=7 - i)).isoformat() for i in range(7)]  # 12-07 .. 12-13
+
+
+def nights(days_back, sleep=420, hrv=60, rhr=50, skip=()):
+    """Synthetic nights for the `days_back` calendar dates before MONDAY; `skip` leaves dates out."""
+    out = {}
+    for back in range(1, days_back + 1):
+        day = (MONDAY - dt.timedelta(days=back)).isoformat()
+        if day in skip:
+            continue
+        wobble = back % 3 - 1
+        out[day] = {"sleep_minutes": sleep + 10 * wobble, "hrv": hrv + wobble, "resting_hr": rhr + wobble}
+    return out
+
+
+def questions():
+    found, problems = journal.validate_personal(journal.first_set("zht"), journal.load_library())
+    assert not problems, problems
+    return found
+
+
+def log(qs, answers_by_day):
+    return {day: {"for_date": day, "answers": dict(a),
+                  "question_digests": {q["id"]: journal.question_digest(q) for q in qs if q["id"] in a}}
+            for day, a in answers_by_day.items()}
+
+
+class WeekTest(unittest.TestCase):
+    def test_last_week_is_monday_to_sunday(self):
+        self.assertTrue(wr.is_review_day(MONDAY))
+        self.assertFalse(wr.is_review_day(MONDAY + dt.timedelta(days=1)))
+        self.assertEqual(wr.last_week(MONDAY), LAST_WEEK)
+        self.assertEqual(wr.last_week(MONDAY + dt.timedelta(days=3)), LAST_WEEK)
+
+    def test_the_eval_harness_can_move_the_review_day(self):
+        thursday = MONDAY + dt.timedelta(days=3)
+        os.environ["GARMIN_BRIEF_REVIEW_WEEKDAY"] = "3"
+        self.addCleanup(os.environ.pop, "GARMIN_BRIEF_REVIEW_WEEKDAY", None)
+        self.assertTrue(wr.is_review_day(thursday))
+        self.assertFalse(wr.is_review_day(MONDAY))
+        self.assertEqual(wr.last_week(thursday), [(thursday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)])
+
+
+class SendOnlyWithFourNightsTest(unittest.TestCase):
+    def test_three_nights_send_nothing(self):
+        data = nights(35, skip=LAST_WEEK[:4])
+        self.assertIsNone(wr.review(MONDAY, data))
+
+    def test_four_nights_send_it(self):
+        data = nights(35, skip=LAST_WEEK[:3])
+        result = wr.review(MONDAY, data)
+        self.assertEqual(result["sleep_nights"], 4)
+        self.assertEqual(result["week"], {"from": "2026-12-07", "to": "2026-12-13"})
+
+    def test_this_mornings_night_is_not_last_week(self):
+        data = nights(35, skip=LAST_WEEK[:4])
+        data[MONDAY.isoformat()] = {"sleep_minutes": 400}
+        self.assertIsNone(wr.review(MONDAY, data))
+
+
+class SectionsTest(unittest.TestCase):
+    def test_order_and_sections_without_data_are_left_out(self):
+        result = wr.review(MONDAY, nights(14))
+        self.assertEqual([s["name"] for s in result["sections"]], ["conclusion", "body", "next_week"])
+        body = result["sections"][1]
+        self.assertNotIn("recovery", body)
+        self.assertNotIn("plan", result["sections"][-1])
+
+    def test_all_four_sections(self):
+        qs = questions()
+        answers = {day: {"symptoms": "none", "alcohol": "none"} for day in LAST_WEEK}
+        result = wr.review(MONDAY, nights(35), qs, log(qs, answers),
+                           plan_sessions=[{"date": LAST_WEEK[1], "sport": "run", "title": "Easy run", "status": "completed"}])
+        self.assertEqual([s["name"] for s in result["sections"]], ["conclusion", "body", "journal", "next_week"])
+
+    def test_body_against_range_and_the_week_before(self):
+        data = nights(35)
+        for day in LAST_WEEK:
+            data[day].update(sleep_minutes=360, hrv=50, resting_hr=50)
+        body = wr.review(MONDAY, data)["sections"][1]
+        sleep = body["sleep_minutes"]
+        self.assertEqual((sleep["week_avg"], sleep["nights"]), (360, 7))
+        self.assertAlmostEqual(sleep["previous_week_avg"], 420, delta=2)
+        self.assertAlmostEqual(sleep["change"], -60, delta=2)
+        self.assertEqual(sleep["position"], "below")
+        low, high = sleep["range"]
+        self.assertLess(low, 420)
+        self.assertGreater(high, 420)
+        self.assertEqual(body["hrv"]["position"], "below")
+        self.assertEqual(body["resting_hr"]["position"], "within")
+
+    def test_garmins_hrv_range_wins_and_a_short_history_has_no_range(self):
+        body = wr.review(MONDAY, nights(35), hrv_range=(40, 55))["sections"][1]
+        self.assertEqual(body["hrv"]["range"], [40, 55])
+        self.assertEqual(body["hrv"]["position"], "above")
+        body = wr.review(MONDAY, nights(14))["sections"][1]
+        self.assertIsNone(body["sleep_minutes"]["range"])
+        self.assertIsNone(body["sleep_minutes"]["position"])
+        self.assertIsNotNone(body["sleep_minutes"]["previous_week_avg"])
+
+    def test_hard_training_on_low_recovery_days(self):
+        data = nights(14)
+        for day, score in zip(LAST_WEEK, (25, 30, 70, 33, None)):
+            data[day].update(recovery_score=score, score_version=1, calibrating=False)
+        data[LAST_WEEK[1]]["calibrating"] = True
+        loads = {LAST_WEEK[0]: 120, LAST_WEEK[1]: 20, LAST_WEEK[2]: 150, LAST_WEEK[3]: 80, LAST_WEEK[4]: 200}
+        body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
+        # The day without a score (LAST_WEEK[4]) is not a low day, whatever its load.
+        self.assertEqual(body["recovery"], {"scored_days": 4, "low_recovery_days": [LAST_WEEK[0], LAST_WEEK[1], LAST_WEEK[3]],
+                                            "trained_hard_on": [LAST_WEEK[0], LAST_WEEK[3]],
+                                            "calibrating": True, "score_versions": [1]})
+        data[LAST_WEEK[2]]["score_version"] = 2
+        body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
+        self.assertEqual(body["recovery"]["score_versions"], [1, 2])
+
+    def test_journal_symptom_days_and_comparisons(self):
+        qs = questions()
+        # symptoms describes the morning after its day: 12-06 answers describe the 12-07 morning.
+        answers = {"2026-12-06": {"symptoms": "ill"}, "2026-12-07": {"symptoms": "ill"},
+                   "2026-12-08": {"symptoms": "none"}, "2026-12-13": {"symptoms": "sore"}}
+        link = {"id": "alcohol", "comparable": True, "visible": True,
+                "measures": {"hrv": {"usual_mornings": 9, "unusual_mornings": 6, "usual_mean": 61.0,
+                                     "unusual_mean": 54.5, "difference": -6.5, "effect": -1.4, "visible": True},
+                             "resting_hr": {"usual_mornings": 3, "unusual_mornings": 2}}}
+        not_comparable = {"id": "late_meal", "comparable": False, "visible": False, "measures": {}}
+        result = wr.review(MONDAY, nights(14), qs, log(qs, answers), link_entries=[link, not_comparable])
+        part = result["sections"][2]
+        self.assertEqual(part["symptom_days"], ["2026-12-07", "2026-12-08"])
+        self.assertEqual(part["answered_days"], 3)
+        self.assertEqual([c["id"] for c in part["comparisons"]], ["alcohol"])
+        self.assertEqual(part["comparisons"][0]["unusual"], ["1–2 杯", "3 杯以上"])
+        self.assertEqual(list(part["comparisons"][0]["measures"]), ["hrv"])
+
+    def test_plan_completed_and_missed(self):
+        sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Easy", "status": "completed"},
+                    {"date": LAST_WEEK[2], "sport": "run", "title": "Tempo", "status": "missed"},
+                    {"date": LAST_WEEK[3], "sport": "rest", "status": "rest_honored"},
+                    {"date": MONDAY.isoformat(), "sport": "run", "title": "Next", "status": "pending_today"}]
+        plan = wr.review(MONDAY, nights(14), plan_sessions=sessions)["sections"][-1]["plan"]
+        self.assertEqual(plan, {"completed": [{"date": LAST_WEEK[0], "title": "Easy"}],
+                                "missed": [{"date": LAST_WEEK[2], "title": "Tempo"}]})
+
+    def test_nothing_is_stored(self):
+        data = nights(14)
+        snapshot = repr(data)
+        wr.review(MONDAY, data)
+        self.assertEqual(repr(data), snapshot)
+
+
+if __name__ == "__main__":
+    unittest.main()

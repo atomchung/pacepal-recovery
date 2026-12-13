@@ -61,9 +61,11 @@ Missing, stale or unreadable Apple Health files degrade silently; Garmin cards p
 
 Do not mention Apple Health during initial setup.
 
-- **First weekly review:** run `apple-health status --host-status available --weekly-review` before
-  writing the review. When `should_prompt` is true, append `prompt` once at the end and record it
-  with `apple-health prompted`.
+- **First weekly review:** when a scheduled Monday run carries `--apple-health-status available` and
+  the user has not connected or declined, `weekly_review.apple_health_prompt` holds the invitation
+  text; append it once at the end of the review (`submit` records it on delivery). Outside a
+  scheduled review, check with `apple-health status --host-status available --weekly-review` and
+  record with `apple-health prompted`.
 - **User brings it up in chat:** if the user mentions a smart scale or an unrecorded gym workout,
   use Apple Health directly if connected, or offer to connect it once.
 - **Record the user's answer:** run `apple-health set --status connected`,

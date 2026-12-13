@@ -12,6 +12,7 @@ import support
 import bridge_client
 import cli
 import errors
+import journal
 import onboarding
 import pairing
 import state
@@ -151,7 +152,8 @@ class OnboardingTest(unittest.TestCase):
     def test_every_reply_option_is_short_and_leads_somewhere_valid(self):
         tables = [onboarding.PATH_OPTIONS, *onboarding.REPLY_OPTIONS.values()]
         for options in tables:
-            self.assertLessEqual(len(options), 3)
+            # The daily-question choice lists the five common answers, one of the user's own and none.
+            self.assertLessEqual(len(options), 7 if options is onboarding.JOURNAL_OPTIONS else 3)
             self.assertEqual(len({o["id"] for o in options}), len(options))
             for option in options:
                 with self.subTest(option=option["id"]):
@@ -334,6 +336,32 @@ class OnboardingTest(unittest.TestCase):
         done = self.progress(bridge=bridge, jobs=jobs)
         self.assertTrue(done["complete"])
         self.assertEqual(done["stages"][-1]["next_run"], "2026-12-10T07:15+08:00")
+
+    def test_the_daily_question_choice_comes_once_the_schedule_is_set(self):
+        self.watch_setup()
+        self.mark(test_card_seen_at=NOW_TS, first_summary_at=NOW_TS)
+        bridge = StatusBridge(last_sync_at=NOW_TS - 60,
+                              cards={"morning": card("今天輕鬆跑", NOW_TS - 600), "day": None, "bedtime": None})
+        jobs = [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
+                 "enabled": True, "next_run": "2026-12-10T07:15:00+08:00"}]
+        asked = self.progress(bridge=bridge, jobs=jobs)
+        self.assertEqual((asked["next_step"], asked["next_by"]), ("journal_choice", "user"))
+        self.assertEqual([o["id"] for o in asked["reply_options"] if "command" in o], list(journal.ONBOARDING_CHOICES))
+        out = self.run_cmd(["journal", "change", "--kind", "add", "--question", "stress", "--now", "2026-12-09T21:00"])
+        self.assertEqual(out["questions"][2], "stress")
+        answered = self.progress(bridge=bridge, jobs=jobs)
+        self.assertEqual((self.steps(answered)["journal_choice"]["state"], answered["next_step"]),
+                         ("done", "first_auto_run"))
+
+    def test_skipping_the_daily_question_choice_or_turning_the_journal_off(self):
+        self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00",
+                      "--services", "morning", "journal", "--now", "2026-12-08T21:00"])
+        self.mark(first_summary_at=NOW_TS)
+        self.assertEqual(self.progress(jobs=[])["next_step"], "journal_choice")
+        self.assertEqual(self.progress("--user-reports", "journal_skipped", jobs=[])["next_step"], "first_auto_run")
+        self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00",
+                      "--services", "morning", "--now", "2026-12-08T21:00"])
+        self.assertNotIn("journal_choice", self.steps(self.progress(jobs=[])))
 
     def test_scheduled_run_marks_daily_delivery_done(self):
         self.run_cmd(["setup", "--channel", "chat", "--trigger", "cron", "--wake", "07:00",
