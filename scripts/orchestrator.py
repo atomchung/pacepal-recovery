@@ -652,8 +652,29 @@ def morning_flow(ctx, host_jobs=None):
     if "activity" in ctx.options.services:
         # Reuse the run's Bridge status when morning_watch read it and bedtime_watch did not write.
         cached = ctx.status if watch and len(steps) == 1 else None
-        steps.append(activity_watch(ctx, catch_up=True, status=cached) if watch else activity_chat(ctx, catch_up=True))
+        sweep(steps, "activity", lambda: [activity_watch(ctx, catch_up=True, status=cached) if watch
+                                          else activity_chat(ctx, catch_up=True)])
     return steps
+
+
+# A sweep that fails on one of these is dropped and the job's own step still goes out; any other
+# failure (a refused Garmin key or Bridge token, a bug) ends the run as before.
+SWEEP_DROPPED_KINDS = (errors.TRANSIENT, errors.RATE_LIMIT)
+
+
+def sweep(steps, slot, run):
+    """Append the steps of an extra check (run: () -> [Step]) after the job's own steps.
+
+    A transient failure in it is recorded as an error action, like a failed bedtime in evening_flow,
+    and the run still succeeds: the job's own steps (a task, a check-in, a timer's retry_at) go out,
+    and the next run sweeps again."""
+    try:
+        steps.extend(run())
+    except errors.BriefError as err:
+        if (err.kind not in SWEEP_DROPPED_KINDS or err.report in BLOCKED_REASONS
+                or err.details.get("replaced") is not None):
+            raise
+        steps.append(Step([action(slot, "error", kind=err.kind, reason=err.message)]))
 
 
 def _ready_morning_catchup(ctx):
@@ -872,10 +893,10 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
         steps = [refresh(ctx) if ctx.options.channel == "watch"
                  else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
         if ctx.options.channel == "watch" and "activity" in ctx.options.services:
-            steps.append(activity_watch(ctx, catch_up=True, status=ctx.status))
+            sweep(steps, "activity", lambda: [activity_watch(ctx, catch_up=True, status=ctx.status)])
     elif reason == "activity_completed":
         steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
-        steps += _ready_morning_catchup(ctx)
+        sweep(steps, "morning", lambda: _ready_morning_catchup(ctx))
     elif slot == "evening":
         steps = evening_flow(ctx)
     else:
