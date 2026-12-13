@@ -859,11 +859,17 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
     else:
         found = services.job_check(expected, jobs)
         gaps = services.service_gaps(selected, jobs)
-        ok = not (found["missing"] or found["disabled"] or gaps)
+        ok = not (found["missing"] or found["disabled"] or found["unexpected"] or found["outdated"] or gaps)
         checks.append({"check": "jobs", "ok": ok, **found, "gaps": gaps})
-        if not ok:
+        if found["missing"] or found["disabled"] or gaps:
             steps.append("Create each job in `missing` and enable each in `disabled` with the entry of the same id "
                          "that `setup` prints for the saved choices (references/setup.md, Change or stop).")
+        if found["unexpected"]:
+            steps.append("Delete each job in `unexpected`: the saved setup has no job with that id, so it is a "
+                         "leftover of an earlier setup.")
+        if found["outdated"]:
+            steps.append("The jobs in `outdated` run commands from an older setup: set them up again "
+                         "(references/setup.md, Set up again after an update).")
     ctx = orch.Context(options, args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     try:
         ctx.garmin.heart_rate(ctx.today)
@@ -876,11 +882,19 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         try:
             status = orch.watch_status(ctx)
             synced = status.get("last_sync_at")
-            checks.append({"check": "bridge", "ok": True, "watch_linked": onboarding.watch_linked(status),
-                           "last_sync_local": ctx.local(synced) if synced is not None else None})
+            linked = onboarding.watch_linked(status)
+            # Cards reach the watch only once it syncs after this pairing; None: Bridge cannot tell.
+            checks.append({"check": "bridge", "ok": linked is not False, "watch_linked": linked,
+                           "last_sync_local": ctx.local(synced) if type(synced) is int else None})
+            if linked is False:
+                steps.append("The watch has not synced with Wrist Bridge since it was paired. It reaches the "
+                             "internet through the phone: ask the user to open the Garmin Connect app with "
+                             "Bluetooth on and keep PacePal as the current face; if it still does not sync, pair "
+                             "the watch again with `pair`.")
         except errors.BriefError as err:
             checks.append({"check": "bridge", "ok": False, "error": err.kind, "message": str(err)})
-            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH
+            # A lost token is fixed by pairing again; a CONFIG error otherwise is an old checkout.
+            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH or err.report == "token_missing"
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
     steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
