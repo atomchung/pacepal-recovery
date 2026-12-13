@@ -385,8 +385,12 @@ def followed_morning(task, decision):
             apple_health.record_prompt_shown(dt.date.fromisoformat(task["for_date"]))
     if facts.get("journal_ask"):
         state.record_chat(task["for_date"], "journal")
+        if decision == "delivered":
+            ev.mark_questions_delivered(facts["journal_ask"])
         if decision == "delivered" and facts["journal_ask"].get("changes"):
-            ev.announce_journal_changes()
+            ev.announce_journal_changes(facts["journal_ask"]["changes"])
+        if decision == "delivered" and facts["journal_ask"].get("first"):
+            state.mark_onboarding(journal_first_card_at=int(time.time()))
 
 
 def chat(ctx, task, decision):
@@ -510,7 +514,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
     followups = []
     if kind == "morning_card":
-        followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))
+        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None)
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx)
     steps = [primary, *followups]

@@ -15,23 +15,27 @@ off nothing is asked, and the review still comes.
 
 ## The morning's questions
 
-They come in a `journal_chat` task, or as `journal_ask` in a `morning_chat` task, after the
-reading and any fact's `question`. Write them in this order:
+They come as `journal_ask` in a `morning_chat` task, after the reading and any fact's `question`,
+or in a `journal_chat` task that the morning card's submit hands out: send that result's
+`chat_mirror` first, then the questions in their own message. Write them in this order:
 
 1. `weekly_review`, when present (below).
 2. With `journal_ask.overnight_deviation`, open with what moved, each number against the user's
    range, for example「昨晚靜止心率 58，比平常高 6 下；HRV 41，低於你的 45–60」. Leave the numbers out
    when yesterday's training explains the night, such as a race, or the user has just told you how
    they feel.
-3. One sentence per entry of `journal_ask.changes`: what changed and why, for example「「昨晚喝酒」兩週都是
-   沒有，換成「睡前滑手機」」. The user asking for it back is enough to undo it.
+3. One sentence per entry of `journal_ask.changes`: what changed, in the words of its `out_prompt`,
+   `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
+   The user asking for it back is enough to undo it.
 4. The questions, `symptoms` first, in the user's language, in the host's tappable form
    ([hosts.md](hosts.md)). Each option's `tap` is what a tap sends back.
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
    day, say so in chat.
 
 Submit `delivered` once it is sent. Nobody is reminded: an unanswered day stays blank, and the next
-morning asks only its own questions. Today's advice never waits for answers.
+morning asks only its own questions. Today's advice never waits for answers. When a conversation
+returns to questions left open, `journal today` lists the ones still open with their words; ask
+those as written.
 
 ## Recording answers
 
@@ -64,6 +68,10 @@ Every option must be something the user can answer, such as a clock-time band: "
 than usual?" has no answer the user can give. Word prompts and options to the user's habits, and
 set `usual` to the options of an ordinary day. Keep the meaning of `none` in `symptoms`.
 
+When the user asks how the score matched how they felt, run `journal scores` (the last 14 days;
+`journal scores --days 30` for more) and list each day's date, score, `score_version`, whether it
+was `calibrating`, and their feel. It holds their answers, so it stays in the chat and goes on no card.
+
 During setup, record the onboarding answer with `journal change --kind add --question ID` (or
 `--custom`) before the first scheduled morning: it becomes the third question of the first set.
 
@@ -73,9 +81,12 @@ During setup, record the onboarding answer with `journal change --kind add --que
 order, one or two sentences each, and leave out what the evidence leaves out:
 
 1. `conclusion`: the week in one sentence.
-2. `body`: sleep, HRV and resting HR against the user's range and the week before; from
+2. `body`: sleep, HRV and resting HR against the user's range (`nights_below`/`nights_above` of
+   its `nights`) and the week before; from
    `recovery`, the low-recovery days the user still trained hard on. With `calibrating`, say the
    score was still calibrating.
-3. `journal`: days with symptoms, and one sentence per comparison. A comparison shows an
-   association, never a cause.
+3. `journal`: the days with symptoms, naming each `label`. With `score_vs_feel`, one sentence on how many of its `days`
+   the score agreed with how the user felt, naming each `opposite` day, for example「7 天裡分數和你的
+   體感 5 天一致；週三分數 82，你說 1 很差」; say a `calibrating` score was still calibrating. Then one
+   sentence per comparison. A comparison shows an association, never a cause.
 4. `next_week`: one focus; with `plan`, the sessions completed and missed.

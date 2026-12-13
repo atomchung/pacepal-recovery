@@ -59,13 +59,23 @@ class ReadingsTest(unittest.TestCase):
         self.assertIsNone(readings.from_morning({**facts, "no_overnight_data": True}))
         self.assertIsNone(readings.from_morning({"hrv": {}, "resting_hr": {}, "sleep": {}}))
 
-    def test_a_broken_file_is_an_error(self):
-        self.path.write_text('{"schema_version": 1}\nnot json\n')
-        with self.assertRaises(readings.ReadingsError):
-            readings.read(self.path)
+    def test_a_broken_line_costs_only_that_morning(self):
+        self.path.write_text('{"schema_version": 1}\n{"date": "2026-01-01", "hrv": 60}\nnot json\n'
+                             '["no date"]\n{"date": "2026-01-03", "hrv": 62}\n')
+        self.assertEqual(readings.read(self.path), {"2026-01-01": {"hrv": 60}, "2026-01-03": {"hrv": 62}})
+        self.assertTrue(readings.record(self.path, "2026-01-04", {"hrv": 64}))
+        self.assertEqual(list(readings.read(self.path)), ["2026-01-01", "2026-01-03", "2026-01-04"])
+
+    def test_another_version_is_an_error(self):
         self.path.write_text('{"schema_version": 2}\n')
         with self.assertRaisesRegex(readings.ReadingsError, "version"):
             readings.read(self.path)
+        # A blank line first changes nothing, and a record leaves the file as it was.
+        content = '\n{"schema_version": 2}\n{"date": "2026-01-01", "hrv": 60, "new_field": 1}\n'
+        self.path.write_text(content)
+        with self.assertRaisesRegex(readings.ReadingsError, "version"):
+            readings.record(self.path, "2026-01-02", {"hrv": 61})
+        self.assertEqual(self.path.read_text(), content)
 
 
 if __name__ == "__main__":

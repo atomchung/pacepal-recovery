@@ -86,8 +86,10 @@ class WatchQuestionsTest(support.CliCase):
     def morning(self, garmin, bridge=None, *extra):
         """The scheduled morning run."""
         services = extra or ("--services", "morning", "bedtime", "activity", "journal")
-        return self.ok("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron", *AT_8, *services,
-                       garmin=garmin, bridge=bridge or FakeBridge())
+        bridge = bridge or FakeBridge()
+        result = self.ok("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron", *AT_8, *services,
+                         garmin=garmin, bridge=bridge)
+        return self.after_card(result, f"{DAY}T08:01", garmin=garmin, bridge=bridge)
 
     def test_two_readings_outside_the_range_open_the_daily_questions_with_the_numbers(self):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
@@ -108,6 +110,14 @@ class WatchQuestionsTest(support.CliCase):
         self.assertTrue(state.chat_delivered(DAY, "journal"))
         code, out = self.submit(task, {})
         self.assertEqual(out["status"], "already_submitted")
+
+    def test_a_night_of_the_run_is_kept_when_nothing_is_left_to_ask(self):
+        answers = ["symptoms=none", "feel_today=4", "alcohol=none", "caffeine_last=none", "late_meal=normal"]
+        self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T07:00", "--date", YESTERDAY,
+                *[a for pair in answers for a in ("--answer", pair)])
+        result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
+        self.assertEqual([t["kind"] for t in result["tasks"]], ["morning_card"])
+        self.assertTrue(state.chat_delivered(DAY, "deviation"))
 
     def test_an_ordinary_night_still_brings_the_questions_without_numbers(self):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR))
@@ -140,7 +150,7 @@ class WatchQuestionsTest(support.CliCase):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         ask = self.task(result, "journal_chat")["evidence"]["journal_ask"]
         self.assertEqual([q["id"] for q in ask["questions"]], ["feel_today", "alcohol", "caffeine_last", "late_meal"])
-        self.assertNotIn("first", ask)
+        self.assertTrue(ask["first"])  # an answer from the chat is not a question card
 
     def test_questions_asked_today_are_not_asked_again(self):
         state.record_chat(DAY, "journal")
@@ -157,7 +167,9 @@ class FirstCardFromChatTest(support.CliCase):
     """A card made from the chat before the morning run brings the daily questions as that run would."""
 
     def refresh(self, garmin):
-        return self.ok("morning", "--refresh", *AT_8, garmin=garmin, bridge=FakeBridge())
+        bridge = FakeBridge()
+        result = self.ok("morning", "--refresh", *AT_8, garmin=garmin, bridge=bridge)
+        return self.after_card(result, f"{DAY}T08:01", garmin=garmin, bridge=bridge)
 
     def test_the_first_card_brings_the_questions(self):
         result = self.refresh(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))

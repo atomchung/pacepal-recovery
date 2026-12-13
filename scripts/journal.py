@@ -230,7 +230,7 @@ def validate_personal(personal, library):
         qid = q["id"]
         if len(q["prompt"]) > MAX_PROMPT_CHARS:
             errors.append(f"{qid}: prompt longer than {MAX_PROMPT_CHARS} characters")
-        if q["period"] not in ("previous_day", "morning"):
+        if q["period"] not in PERIODS:
             errors.append(f"{qid}: period must be previous_day or morning")
         values = [o["value"] for o in q["options"]]
         if qid == "symptoms" and "none" not in values:
@@ -258,8 +258,10 @@ def _history_errors(personal):
             isinstance(r, dict) and isinstance(r.get("item"), dict) and isinstance(r["item"].get("id"), str)
             for r in retired):
         errors.append("retired must be a list of {item: {id: ...}}")
-    if not isinstance(personal.get("changes", []), list):
-        errors.append("changes must be a list")
+    changes = personal.get("changes", [])
+    if not isinstance(changes, list) or not all(isinstance(c, dict) and isinstance(c.get("kind"), str)
+                                                for c in changes):
+        errors.append("changes must be a list of {kind: ...}")
     mentioned = personal.get("mentioned", [])
     if not isinstance(mentioned, list) or not all(isinstance(m, str) for m in mentioned):
         errors.append("mentioned must be a list of question ids")
@@ -474,15 +476,19 @@ def _number_tokens(text):
     return [t for t in _SEPARATORS.split(text) if t] if _SEPARATORS.search(text) else list(text)
 
 
-def reply_questions(questions, by_date, for_date, text):
+def reply_questions(questions, by_date, for_date, text, shown=None):
     """The questions a reply answers, in order: those still open for `for_date` (the whole set when
-    none is), or the whole set when a line of numbers has one number per question of the set."""
+    none is), or, for a line of numbers with one number per question the card showed (shown: ids in
+    the card's order) or per question of the set, those."""
     answered = matching_answers(by_date.get(for_date, {}), questions)
     still_open = [q for q in questions if q["id"] not in answered] or list(questions)
     tokens = _number_tokens(text) if isinstance(text, str) else None
-    if tokens is not None and len(tokens) != len(still_open) and len(tokens) == len(questions):
-        return list(questions)
-    return still_open
+    if tokens is None or len(tokens) == len(still_open):
+        return still_open
+    by_id = {q["id"]: q for q in questions}
+    if shown and len(tokens) == len(shown) and all(s in by_id for s in shown):
+        return [by_id[s] for s in shown]
+    return list(questions) if len(tokens) == len(questions) else still_open
 
 
 def _number_line(text, asked):
@@ -569,6 +575,131 @@ def check_answers(answers, questions):
         if value not in [o["value"] for o in q["options"]]:
             raise JournalError(f"{qid}: {value} is not one of its options")
     return [qid for qid in by_id if qid not in answers]
+
+
+# ---------- what each card asked ----------
+
+PERIODS = ("previous_day", "morning")
+ASKED_KEEP_DAYS = 30  # days a reply about a past card is read against that card's set
+_ASKED_FIELDS = ("id", "prompt", "options", "usual", "period", "required")
+
+
+def asked_path(answers_log):
+    """Where the sets the question cards asked are kept: next to the answers log, named after it."""
+    p = pathlib.Path(answers_log)
+    return p.with_name(f"{p.stem}-asked.json")
+
+
+def _asked_question(q):
+    return (isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("prompt"), str)
+            and isinstance(q.get("options"), list) and all(
+                isinstance(o, dict) and isinstance(o.get("value"), str) and isinstance(o.get("label"), str)
+                for o in q["options"])
+            and isinstance(q.get("usual", []), list) and q.get("period", "previous_day") in PERIODS)
+
+
+def _asked_day(value):
+    """One day's kept sets, or None when its shape is wrong."""
+    if not isinstance(value, dict) or not isinstance(value.get("sets"), dict):
+        return None
+    sets = {}
+    for digest, kept in value["sets"].items():
+        if not (isinstance(kept, dict) and isinstance(kept.get("questions"), list)
+                and all(_asked_question(q) for q in kept["questions"])):
+            return None
+        ids = [q["id"] for q in kept["questions"]]
+        shown = kept.get("shown", ids)
+        if not isinstance(shown, list) or not all(s in ids for s in shown):
+            return None
+        sets[digest] = {"questions": kept["questions"], "shown": shown}
+    latest, delivered = value.get("latest"), value.get("delivered")
+    if not isinstance(latest, str) or latest not in sets:
+        return None
+    if delivered is not None and (not isinstance(delivered, str) or delivered not in sets):
+        return None
+    return {"sets": sets, "latest": latest, "delivered": delivered}
+
+
+def _read_asked(path, strict=False):
+    """{date: day} from the file; a day of the wrong shape is left out, a broken file reads as empty.
+    strict: a file that exists but cannot be read raises OSError, so a write does not erase it."""
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if strict:
+            raise
+        return {}
+    except ValueError:
+        return {}
+    days = data.get("days") if isinstance(data, dict) else None
+    if not isinstance(days, dict):
+        return {}
+    out = {}
+    for day, value in days.items():
+        kept = _asked_day(value) if _parse_date(day) else None
+        if kept is not None:
+            out[day] = kept
+    return out
+
+
+def _write_asked(path, days):
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=p.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"days": days}, fh, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def record_asked(path, for_date, questions, shown=None, keep_days=ASKED_KEEP_DAYS):
+    """Keep the set a question card prepared for `for_date` asks, in its order, with the ids the card
+    shows (shown, the open ones). A day keeps every set a card was prepared with, by digest, so a reply
+    is read against the card it answers. Days older than keep_days (today included) are dropped."""
+    first = (dt.date.fromisoformat(for_date) - dt.timedelta(days=keep_days - 1)).isoformat()
+    days = {d: v for d, v in _read_asked(path, strict=True).items() if d >= first}
+    digest = set_digest(questions, include_period=True)
+    day = days.get(for_date) or {"sets": {}, "latest": None, "delivered": None}
+    if not (digest == day["delivered"] and digest in day["sets"]):  # the card that went out keeps its own
+        day["sets"][digest] = {"questions": [{k: q[k] for k in _ASKED_FIELDS if k in q} for q in questions],
+                               "shown": list(shown) if shown is not None else [q["id"] for q in questions]}
+    day["latest"] = digest
+    days[for_date] = day
+    _write_asked(path, days)
+
+
+def mark_asked_delivered(path, for_date, digest, shown=None):
+    """The card with `digest` for `for_date` went out, showing `shown` (ids in order): replies without
+    a digest are read against it, and a card prepared later with the same set leaves it as it was."""
+    days = _read_asked(path, strict=True)
+    day = days.get(for_date)
+    if day is None or digest not in day["sets"]:
+        return False
+    kept = day["sets"][digest]
+    shown = [s for s in shown or kept["shown"] if s in {q["id"] for q in kept["questions"]}] or kept["shown"]
+    if day["delivered"] == digest and kept["shown"] == shown:
+        return True
+    day["delivered"], kept["shown"] = digest, shown
+    _write_asked(path, days)
+    return True
+
+
+def asked_set(path, for_date, digest=None):
+    """{"set_digest", "questions", "shown"} of a card for `for_date`: the one with `digest`, else the
+    one that went out, else the latest prepared. None when no card was kept for that day."""
+    day = _read_asked(path).get(for_date) if path else None
+    if day is None:
+        return None
+    pick = digest if digest in day["sets"] else day["delivered"] or day["latest"]
+    return {"set_digest": pick, **day["sets"][pick]}
+
+
+def tap_date(text):
+    """The day the first tap value in a reply names, or None."""
+    match = _TAP_DATE.search(text) if isinstance(text, str) else None
+    return match.group(1) if match else None
 
 
 def append_answer(path, entry):

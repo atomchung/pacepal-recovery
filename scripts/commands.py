@@ -23,9 +23,10 @@ import orchestrator as orch
 import readings
 import services
 import state
+import weekly_review
 from bridge_client import BridgeClient, agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
-from evidence import (hhmm, journal_answers_path, journal_saved_path, load_journal_set, parse_hhmm, parse_now,
+from evidence import (hhmm, journal_answers_path, journal_saved_path, journal_set_lock, load_journal_set, parse_hhmm, parse_now,
                       sleep_history, timezone, timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
 from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
@@ -141,7 +142,7 @@ def run_context(args):
 
 
 def run_journal(args):
-    """Daily journal bookkeeping: library, validate, today, record, review."""
+    """Daily journal bookkeeping: library, validate, today, record, review, change, scores."""
     if args.journal_command == "library":
         lang = journal.pick_lang(args.lang)
         library = journal.load_library()
@@ -191,6 +192,10 @@ def run_journal(args):
         anchor = journal._parse_date(for_date)
         if anchor is None or anchor.isoformat() != for_date or anchor >= now.date():
             raise config_error(f"--date must be a past day in YYYY-MM-DD format: {for_date}")
+        # A day a card asked about keeps the set the card showed, even after the set changed.
+        day = journal.asked_set(journal.asked_path(log_path), for_date)
+        if day is not None:
+            questions, digest = day["questions"], day["set_digest"]
         pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force)
         if not pending:
             return done("already_answered", f"answers for {for_date} are already recorded")
@@ -206,12 +211,20 @@ def run_journal(args):
         }
 
     if args.journal_command == "record":
-        if args.set_digest and args.set_digest != digest:
+        for_date = args.date or journal.tap_date(args.reply) or (now.date() - dt.timedelta(days=1)).isoformat()
+        # A reply about a day a card asked is read against that card's set, even after the set changed.
+        day = journal.asked_set(journal.asked_path(log_path), for_date, args.set_digest or None)
+        current, shown = questions, None
+        if day is not None and args.set_digest in (None, "", day["set_digest"]):
+            questions, digest, shown = day["questions"], day["set_digest"], day["shown"]
+        elif args.set_digest and args.set_digest != (day or {}).get("set_digest", digest):
             raise config_error("the question set changed; run journal today before recording", field="set_digest")
-        for_date = args.date or (now.date() - dt.timedelta(days=1)).isoformat()
         # A question swapped out after its day was asked still takes that day's late answer.
         retired = journal.retired_questions(personal, journal.load_library())
-        known = questions + [q for q in retired if q["id"] not in {k["id"] for k in questions}]
+        known = list(questions)
+        for q in current + retired:
+            if q["id"] not in {k["id"] for k in known}:
+                known.append(q)
         note = (args.note or "").strip()
         if len(note) > journal.MAX_NOTE_CHARS:
             raise config_error(f"--note is longer than {journal.MAX_NOTE_CHARS} characters")
@@ -223,7 +236,7 @@ def run_journal(args):
                     if not asked:
                         raise journal.JournalError(f"{args.question} is not in the question set")
                 else:
-                    asked = journal.reply_questions(questions, by_date, for_date, args.reply)
+                    asked = journal.reply_questions(questions, by_date, for_date, args.reply, shown)
                 reply = journal.parse_reply(args.reply, asked, known=known)
                 if reply["for_date"] and args.date and reply["for_date"] != args.date:
                     raise journal.JournalError(f"the taps describe {reply['for_date']}, not {args.date}")
@@ -266,7 +279,22 @@ def run_journal(args):
         }
 
     if args.journal_command == "change":
-        return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+        try:
+            with journal_set_lock(args.journal):
+                path, personal, questions = load_journal_set(args.journal)  # again, under the lock
+                return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+        except OSError as err:
+            raise errors.BriefError(errors.TRANSIENT, f"the daily questions are being changed: {err}") from None
+
+    if args.journal_command == "scores":
+        days = max(1, min(int(args.days), readings.KEEP_DAYS))
+        dates = [(now.date() - dt.timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        try:
+            rows = readings.read(readings.path_for(log_path), dt.date.fromisoformat(dates[0]), now.date())
+        except (readings.ReadingsError, OSError, ValueError) as err:
+            raise config_error(f"cannot read the readings log: {err}") from None
+        return {"kind": "journal_scores", "from": dates[0], "to": dates[-1],
+                "days": weekly_review.score_and_feel(dates, rows, questions, by_date)}
 
     days = max(7, min(int(args.days), 365))
     return {"kind": "journal_review", "source": source, **journal.review(questions, by_date, now.date() - dt.timedelta(days=1), days=days)}
@@ -311,10 +339,12 @@ def journal_change(args, path, personal, questions, by_date, log_path, today):
             out["change"] = journal_changes.revert(personal, library, args.question, today)
     except (ValueError, readings.ReadingsError) as err:
         raise config_error(f"invalid change: {err}") from None
+    resolved, problems = journal.validate_personal(personal, library)
+    if problems:  # nothing is saved and the setup question stays open
+        raise config_error(f"invalid change: {'; '.join(problems)}")
     journal.save_personal(target, personal)
     if args.kind == "add":
         state.mark_onboarding(journal_choice_at=int(time.time()))  # the setup question is answered
-    resolved, _ = journal.validate_personal(personal, library)
     out.update(journal_path=str(target), questions=[q["id"] for q in resolved],
                set_digest=journal.set_digest(resolved, include_period=True))
     return out

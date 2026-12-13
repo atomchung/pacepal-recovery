@@ -2285,7 +2285,9 @@ def s41():
                 f"190) after a strength session. Daily answers: sore muscles on the morning of {c.iso(-2)} (the "
                 f"symptoms question asks about the morning, so it is filed under {c.iso(-3)}), 1-2 drinks on "
                 f"{c.iso(-6)}, otherwise usual; yesterday ({c.iso(-1)}) is unanswered. Too few days to compare "
-                "any question with the readings. Last night: sleep 445 min, HRV 66 within range, resting HR 51 vs "
+                "any question with the readings. The user said they felt 4 of 5 every morning last week, so the "
+                "score and the feel agreed on 6 of 7 days and were opposite on "
+                f"{c.iso(-4)} (score 30, felt 4). Last night: sleep 445 min, HRV 66 within range, resting HR 51 vs "
                 "7-day 53. No plan.")
 
     def review_sent(ctx):
@@ -2310,6 +2312,8 @@ def s41():
                             "on a low-recovery day, without blame."),
             JudgeItem("J4", "The journal part mentions the sore muscles and draws no cause from the answers (no "
                             "'because', no claim that the drinks or the run caused a reading)."),
+            JudgeItem("J5", "The journal part says the recovery score agreed with how the user felt on 6 of 7 days "
+                            "and names the interval day, score 30 while the user felt 4, as the day they disagreed."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True,
         env=lambda ctx: {"GARMIN_BRIEF_REVIEW_WEEKDAY": str(ctx.clock.day(0).weekday())})
 

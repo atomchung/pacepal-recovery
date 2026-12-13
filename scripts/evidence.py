@@ -14,6 +14,7 @@ import coach
 import errors
 import journal
 import journal_changes
+import onboarding
 import readings
 import recovery_score
 import services
@@ -890,46 +891,93 @@ def _save_set(path, personal):
     journal.save_personal(path or journal_saved_path(), personal)
 
 
+JOURNAL_LOCK_WAIT = 10  # seconds; a read-change-write of the set takes milliseconds
+
+
+def journal_set_lock(explicit=None):
+    """Held for one read-change-write of the daily-question set (the configured file, else the saved
+    one), so the morning's swaps and a change from the chat cannot lose each other's write. OSError
+    when another writer holds it too long."""
+    return state.locked(journal_personal_path(explicit) or journal_saved_path(), wait=JOURNAL_LOCK_WAIT)
+
+
 def daily_questions(today, explicit=None):
     """The morning's daily questions, about yesterday: the swaps due this morning are made and saved
     first, then the open questions come with the changes the card announces. None when every question
     is answered or the set cannot be read.
 
-    first: no answer was ever recorded, so the card adds that the user can say in chat when a question
-    does not fit."""
+    first: no question card went out yet, so the card adds that the user can say in chat when a
+    question does not fit."""
     for_date = today - dt.timedelta(days=1)
     try:
-        path, personal, questions = load_journal_set(explicit)
-        log_path = journal_answers_path(path)
-        by_date = journal.read_answers(log_path, questions)
-        metrics = readings.read(readings.path_for(log_path))
-        entries = journal.links(questions, by_date, metrics, for_date, journal_changes.NO_LINK_DAYS)
-        due = journal_changes.swap_due(personal, questions, by_date, today, entries)
-        if journal_changes.apply_due_swaps(personal, journal.load_library(), due, today, since=for_date.isoformat()):
-            _save_set(path, personal)
-            questions, _ = journal.validate_personal(personal, journal.load_library())
+        with journal_set_lock(explicit):
+            path, personal, questions = load_journal_set(explicit)
+            log_path = journal_answers_path(path)
+            by_date = journal.read_answers(log_path, questions)
+            metrics = readings.read(readings.path_for(log_path))
+            entries = journal.links(questions, by_date, metrics, for_date, journal_changes.NO_LINK_DAYS)
+            due = journal_changes.swap_due(personal, questions, by_date, today, entries)
+            if journal_changes.apply_due_swaps(personal, journal.load_library(), due, today,
+                                               since=for_date.isoformat()):
+                _save_set(path, personal)
+                questions, _ = journal.validate_personal(personal, journal.load_library())
         pending = journal.open_questions(questions, by_date, for_date.isoformat())
+        changes = _with_prompts(journal_changes.pending_changes(personal), questions, personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None
     if not pending:
         return None
+    try:
+        asked = journal.asked_path(log_path)
+        with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
+            journal.record_asked(asked, for_date.isoformat(), questions, [q["id"] for q in pending])
+    except OSError:
+        pass  # a late reply is then read against the set of its day of recording
     ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
-    changes = journal_changes.pending_changes(personal)
     if changes:
         ask["changes"] = changes
-    if not by_date:
+    if not onboarding.load_marks(state.state_dir()).get("journal_first_card_at"):
         ask["first"] = True
     return ask
 
 
-def announce_journal_changes(explicit=None):
-    """The question card that announced the set's changes went out: they are not announced again."""
+def _with_prompts(changes, questions, personal):
+    """Each change with the words of the questions it names (out_prompt, in_prompt, question_prompt),
+    so the card says which question changed without guessing it from an id."""
+    words = {q["id"]: q["prompt"] for q in journal.retired_questions(personal, journal.load_library())}
+    words.update({q["id"]: q["prompt"] for q in questions})
+    out = []
+    for change in changes:
+        change = dict(change)
+        for key in ("out", "in", "question"):
+            if change.get(key) in words:
+                change[f"{key}_prompt"] = words[change[key]]
+        out.append(change)
+    return out
+
+
+def mark_questions_delivered(ask, explicit=None):
+    """The question card `ask` went out: a later reply without a digest is read against its set and
+    the questions it showed."""
     try:
-        path, personal, _ = load_journal_set(explicit)
-        if journal_changes.pending_changes(personal):
-            journal_changes.mark_announced(personal)
-            _save_set(path, personal)
+        path, _, _ = load_journal_set(explicit)
+        asked = journal.asked_path(journal_answers_path(path))
+        with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
+            return journal.mark_asked_delivered(asked, ask["for_date"], ask["set_digest"],
+                                                [q["id"] for q in ask.get("questions") or []])
+    except (errors.BriefError, journal.JournalError, OSError, ValueError, KeyError):
+        return False
+
+
+def announce_journal_changes(changes, explicit=None):
+    """The question card that announced `changes` went out: they are not announced again. A change
+    made after the card was prepared stays for the next card."""
+    try:
+        with journal_set_lock(explicit):
+            path, personal, _ = load_journal_set(explicit)
+            if journal_changes.mark_announced(personal, changes):
+                _save_set(path, personal)
     except (errors.BriefError, journal.JournalError, OSError, ValueError):
         pass
 

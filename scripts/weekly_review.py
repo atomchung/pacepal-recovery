@@ -26,6 +26,9 @@ MIN_SLEEP_NIGHTS = 4
 RANGE_NIGHTS = 28
 RANGE_MIN_NIGHTS = 10
 REVIEW_WEEKDAY = 0  # Monday
+FEEL_ID = "feel_today"
+FEEL_POSE = {"1": "rest", "2": "rest", "3": "easy", "4": "push", "5": "push"}  # the library's 1 poor to 5 great
+FEEL_MIN_DAYS = 4  # fewer days with both a score and a feel leave the comparison out
 
 
 def review_weekday():
@@ -72,13 +75,16 @@ def metric_summary(nights, measure, week, given_range=None):
     computed = personal_range(_values(nights, _days_before(week[0], RANGE_NIGHTS), measure))
     low_high = tuple(given_range) if given_range and None not in given_range else computed
     average = statistics.fmean(values)
-    position = None
+    position, outside = None, {}
     if low_high:
         position = "below" if average < low_high[0] else "above" if average > low_high[1] else "within"
+        # Night by night, so "below on most nights" is told from "one bad night pulled the average".
+        outside = {"nights_below": sum(v < low_high[0] for v in values),
+                   "nights_above": sum(v > low_high[1] for v in values)}
     return {"week_avg": round(average, 1), "nights": len(values),
             "previous_week_avg": round(statistics.fmean(previous), 1) if previous else None,
             "change": round(average - statistics.fmean(previous), 1) if previous else None,
-            "range": list(low_high) if low_high else None, "position": position}
+            "range": list(low_high) if low_high else None, "position": position, **outside}
 
 
 def hard_on_low_recovery(week, nights, loads, typical_load):
@@ -97,12 +103,56 @@ def hard_on_low_recovery(week, nights, loads, typical_load):
             "score_versions": sorted({r["score_version"] for r in rows.values() if type(r.get("score_version")) is int})}
 
 
-def journal_section(week, questions, by_date, link_entries=None):
-    """Days with symptoms last week and one result per comparable question; None when the week has
-    no answers and nothing can be compared."""
+def score_and_feel(dates, nights, questions, by_date):
+    """Each of `dates` with a recovery score or a feel_today answer: date, recovery_score,
+    score_version, calibrating and feel (None when missing). A feel_today answer filed under a day
+    describes the next morning, the morning its score belongs to. With feel_today out of the set,
+    earlier answers count by the library's values."""
+    feel_q = next((q for q in questions if q["id"] == FEEL_ID), None)
+    feels = {}
+    for day, entry in by_date.items():
+        if feel_q is not None:
+            value = journal.matching_answers(entry, [feel_q]).get(FEEL_ID)
+        else:
+            value = (entry.get("answers") or {}).get(FEEL_ID)
+        observed = journal._parse_date(day)
+        if value in FEEL_POSE and observed is not None:
+            feels[(observed + dt.timedelta(days=1)).isoformat()] = value
+    labels = {o["value"]: o["label"] for o in feel_q["options"]} if feel_q else {}
+    out = []
+    for day in dates:
+        row = nights.get(day) or {}
+        score = journal.finite_number(row.get("recovery_score"))
+        if score is None and day not in feels:
+            continue
+        feel = feels.get(day)
+        out.append({"date": day, "recovery_score": score, "score_version": row.get("score_version"),
+                    "calibrating": bool(row.get("calibrating")) if score is not None else None,
+                    "feel": feel, "feel_label": labels.get(feel, feel)})
+    return out
+
+
+def score_vs_feel(week, nights, questions, by_date):
+    """Last week's days with both a recovery score and a feel: the days where they were opposite (a push
+    score with a feel of 1-2, a rest score with 4-5), and how many agreed, the score's pose (push, easy,
+    rest) at most one step from the feel's (4-5, 3, 1-2). None with fewer than FEEL_MIN_DAYS such days."""
+    days = [d for d in score_and_feel(week, nights, questions, by_date)
+            if d["recovery_score"] is not None and d["feel"] is not None]
+    if len(days) < FEEL_MIN_DAYS:
+        return None
+    poses = [(recovery_score.band(d["recovery_score"]), FEEL_POSE[d["feel"]]) for d in days]
+    opposite = [{k: d[k] for k in ("date", "recovery_score", "feel", "feel_label", "calibrating")}
+                for d, (score, feel) in zip(days, poses) if {score, feel} == {"push", "rest"}]
+    return {"days": len(days), "agreed": len(days) - len(opposite), "opposite": opposite,
+            "calibrating_days": sum(d["calibrating"] for d in days)}
+
+
+def journal_section(week, questions, by_date, link_entries=None, nights=None):
+    """Days with symptoms last week (with the symptom the user chose), how the recovery score matched the user's feel, and one result
+    per comparable question; None when the week has no answers and nothing can be compared."""
     by_id = {q["id"]: q for q in questions}
     symptoms = by_id.get("symptoms")
-    answered, unwell = [], []
+    answered, unwell = [], {}
     if symptoms is not None:
         shift = 1 if symptoms["period"] == "morning" else 0
         for day, entry in by_date.items():
@@ -113,8 +163,8 @@ def journal_section(week, questions, by_date, link_entries=None):
             observed = (observed + dt.timedelta(days=shift)).isoformat()
             if observed in week:
                 answered.append(observed)
-                if value not in symptoms["usual"]:
-                    unwell.append(observed)
+                if value != "none":  # as journal record reports a symptom
+                    unwell[observed] = next((o["label"] for o in symptoms["options"] if o["value"] == value), value)
     results = []
     for entry in link_entries or []:
         q = by_id.get(entry["id"])
@@ -128,10 +178,12 @@ def journal_section(week, questions, by_date, link_entries=None):
                                                 "usual_mornings", "unusual_mornings")}
                          for m, v in entry["measures"].items() if "difference" in v},
         })
-    if not answered and not results:
+    feel = score_vs_feel(week, nights or {}, questions, by_date)
+    if not answered and not results and feel is None:
         return None
-    return {"name": "journal", "symptom_days": sorted(unwell), "answered_days": len(answered),
-            "comparisons": results}
+    return {"name": "journal", "symptom_days": [{"date": d, "label": unwell[d]} for d in sorted(unwell)],
+            "answered_days": len(answered),
+            **({"score_vs_feel": feel} if feel else {}), "comparisons": results}
 
 
 def plan_week(week, sessions):
@@ -167,7 +219,7 @@ def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_
     if effort is not None:
         body["recovery"] = effort
     sections = [{"name": "conclusion"}, body]
-    journal_part = journal_section(week, list(questions), by_date or {}, link_entries)
+    journal_part = journal_section(week, list(questions), by_date or {}, link_entries, nights)
     if journal_part is not None:
         sections.append(journal_part)
     next_week = {"name": "next_week"}

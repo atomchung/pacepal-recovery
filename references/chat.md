@@ -49,5 +49,6 @@ the recommended in-bed time. If the user's sleep need or wake time changed, say 
 
 ## Journal answers
 
-When the user's message is journal answers, confirm what was recorded and what is still unknown.
+When the user's message is journal answers, confirm what was recorded, for which day (yesterday, or
+the date a late reply was for), and what is still unknown.
 Add a reading only if they ask. The journal itself is in [journal.md](journal.md).

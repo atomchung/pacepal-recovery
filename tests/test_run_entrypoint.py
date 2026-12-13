@@ -321,7 +321,7 @@ class RunEntrypointTest(support.CliCase):
             self.assertIsNone(services.job_mismatch(cli.parse_args(argv)))
         res = self.ok(*job_argv(jobs[0], "2026-01-10T09:00:00+08:00"))
         # setup cleared the first-run report on Bridge, so the first job also hands out setup_verified.
-        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card", "journal_chat", "setup_verified"])
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card", "setup_verified"])
 
     def test_a_fresh_host_runs_the_chat_command_without_saved_setup(self):
         cmd = self.job(self.setup_jobs("chat", "cron")["required_triggers"], "pacepal-morning-1")
@@ -360,8 +360,8 @@ class RunEntrypointTest(support.CliCase):
         task = self.task(self.ok(*job_argv(timer[0], "2026-01-10T09:00:00+08:00")), "morning_card")
         code, result = self.submit(task, {"recovery_score": 80, "detail": "Go for it.", "sub": "Tempo 40min"},
                                    now="2026-01-10T09:01:00+08:00")
-        # Bedtime stays off as chosen: no bedtime card follows the morning card.
-        self.assertEqual([a["step"] for a in result["actions_taken"]], ["morning"])
+        # Bedtime stays off as chosen: no bedtime card follows the morning card, only the daily questions.
+        self.assertEqual([a["step"] for a in result["actions_taken"]], ["morning", "journal"])
         self.assertIsNone(self.sent("bedtime"))
 
         chat = self.setup_jobs("chat", "cron", "--services", "morning", "activity", "journal")["required_triggers"]
@@ -665,7 +665,7 @@ class RunEntrypointTest(support.CliCase):
 
     def test_run_webhook_morning_reasons(self):
         code, res = self.run_watch("webhook", "2026-01-10T09:00:00+08:00", event={"reason": "morning_awaiting_sleep"})
-        self.assertEqual((code, [t["kind"] for t in res["tasks"]]), (0, ["morning_card", "journal_chat"]))
+        self.assertEqual((code, [t["kind"] for t in res["tasks"]]), (0, ["morning_card"]))
         # step_goal asks for a quiet rewrite of today's card: nothing to rewrite yet.
         code, res = self.run_watch("webhook", "2026-01-10T15:00:00+08:00", event={"reason": "step_goal"})
         self.assertEqual((code, res["actions_taken"][0]["result"]), (0, "no_morning_card"))

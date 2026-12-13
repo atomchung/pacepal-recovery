@@ -96,6 +96,7 @@ class SectionsTest(unittest.TestCase):
         self.assertLess(low, 420)
         self.assertGreater(high, 420)
         self.assertEqual(body["hrv"]["position"], "below")
+        self.assertEqual((body["hrv"]["nights_below"], body["hrv"]["nights_above"]), (7, 0))
         self.assertEqual(body["resting_hr"]["position"], "within")
 
     def test_garmins_hrv_range_wins_and_a_short_history_has_no_range(self):
@@ -105,6 +106,7 @@ class SectionsTest(unittest.TestCase):
         body = wr.review(MONDAY, nights(14))["sections"][1]
         self.assertIsNone(body["sleep_minutes"]["range"])
         self.assertIsNone(body["sleep_minutes"]["position"])
+        self.assertNotIn("nights_below", body["sleep_minutes"])
         self.assertIsNotNone(body["sleep_minutes"]["previous_week_avg"])
 
     def test_hard_training_on_low_recovery_days(self):
@@ -122,6 +124,15 @@ class SectionsTest(unittest.TestCase):
         body = wr.review(MONDAY, data, loads=loads, typical_load=80)["sections"][1]
         self.assertEqual(body["recovery"]["score_versions"], [1, 2])
 
+    def test_a_symptom_set_as_usual_is_still_listed(self):
+        personal = journal.first_set("zht")
+        personal["questions"][0] = {"id": "symptoms", "usual": ["none", "sore"]}
+        qs, problems = journal.validate_personal(personal, journal.load_library())
+        self.assertFalse(problems)
+        part = wr.review(MONDAY, nights(14), qs, log(qs, {"2026-12-08": {"symptoms": "sore"}}))["sections"][2]
+        sore = next(o["label"] for o in qs[0]["options"] if o["value"] == "sore")
+        self.assertEqual(part["symptom_days"], [{"date": "2026-12-09", "label": sore}])
+
     def test_journal_symptom_days_and_comparisons(self):
         qs = questions()
         # symptoms describes the morning after its day: 12-06 answers describe the 12-07 morning.
@@ -134,11 +145,51 @@ class SectionsTest(unittest.TestCase):
         not_comparable = {"id": "late_meal", "comparable": False, "visible": False, "measures": {}}
         result = wr.review(MONDAY, nights(14), qs, log(qs, answers), link_entries=[link, not_comparable])
         part = result["sections"][2]
-        self.assertEqual(part["symptom_days"], ["2026-12-07", "2026-12-08"])
+        ill = next(o["label"] for o in qs[0]["options"] if o["value"] == "ill")
+        self.assertEqual(part["symptom_days"], [{"date": "2026-12-07", "label": ill},
+                                                {"date": "2026-12-08", "label": ill}])
         self.assertEqual(part["answered_days"], 3)
         self.assertEqual([c["id"] for c in part["comparisons"]], ["alcohol"])
         self.assertEqual(part["comparisons"][0]["unusual"], ["1–2 杯", "3 杯以上"])
         self.assertEqual(list(part["comparisons"][0]["measures"]), ["hrv"])
+
+    def scored(self, scores, calibrating=()):
+        data = nights(14)
+        for day, score in scores.items():
+            data[day].update(recovery_score=score, score_version=2, calibrating=day in calibrating)
+        return data
+
+    def test_score_against_the_users_feel(self):
+        qs = questions()
+        # feel_today describes the morning after its day: the 12-06 answer is the 12-07 morning.
+        scores = {"2026-12-07": 82, "2026-12-08": 80, "2026-12-09": 50, "2026-12-10": 20, "2026-12-11": 75,
+                  "2026-12-12": 30}
+        feels = {"2026-12-06": "1", "2026-12-07": "5", "2026-12-08": "3", "2026-12-09": "2", "2026-12-10": "3",
+                 "2026-12-11": "5", "2026-12-13": "4"}  # 12-13's answer is this morning, not last week
+        answers = {day: {"feel_today": value} for day, value in feels.items()}
+        result = wr.review(MONDAY, self.scored(scores, calibrating={"2026-12-07"}), qs, log(qs, answers))
+        feel = result["sections"][2]["score_vs_feel"]
+        # Pairs: 12-07 push/1, 12-08 push/5, 12-09 easy/3, 12-10 rest/2, 12-11 push/3, 12-12 rest/5.
+        self.assertEqual((feel["days"], feel["agreed"], feel["calibrating_days"]), (6, 4, 1))
+        self.assertEqual([(d["date"], d["recovery_score"], d["feel"], d["calibrating"]) for d in feel["opposite"]],
+                         [("2026-12-07", 82, "1", True), ("2026-12-12", 30, "5", False)])
+        self.assertEqual(feel["opposite"][0]["feel_label"], "1 很差")
+
+    def test_too_few_days_leave_the_comparison_out(self):
+        qs = questions()
+        answers = {"2026-12-06": {"feel_today": "4"}, "2026-12-07": {"feel_today": "4"},
+                   "2026-12-08": {"feel_today": "4"}}
+        data = self.scored({"2026-12-07": 80, "2026-12-08": 80, "2026-12-09": 80, "2026-12-10": 80})
+        result = wr.review(MONDAY, data, qs, log(qs, answers))
+        self.assertNotIn("score_vs_feel", result["sections"][2])
+
+    def test_feel_out_of_the_set_still_counts_its_earlier_answers(self):
+        qs = [q for q in questions() if q["id"] != "feel_today"]
+        answers = {day: {"feel_today": "4"} for day in ("2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09")}
+        data = self.scored({d: 80 for d in LAST_WEEK})
+        days = wr.score_and_feel(LAST_WEEK, data, qs, log(questions(), answers))
+        self.assertEqual([(d["date"], d["feel"]) for d in days if d["feel"]],
+                         [("2026-12-07", "4"), ("2026-12-08", "4"), ("2026-12-09", "4"), ("2026-12-10", "4")])
 
     def test_plan_completed_and_missed(self):
         sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Easy", "status": "completed"},

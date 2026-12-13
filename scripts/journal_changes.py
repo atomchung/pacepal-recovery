@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import secrets
 
 import journal
 
@@ -77,7 +78,9 @@ def _unretire(personal, qid):
 
 
 def _record(personal, today, kind, **fields):
-    change = {"on": _iso(today), "kind": kind, **fields, "announced": False}
+    # The id tells two changes of one day apart, so a card announces exactly the ones it carried.
+    change = {"id": f"{_iso(today)}-{secrets.token_hex(3)}", "on": _iso(today), "kind": kind, **fields,
+              "announced": False}
     changes = personal.setdefault("changes", [])
     changes.append(change)
     del changes[:-KEEP_CHANGES]
@@ -280,7 +283,9 @@ def revert(personal, library, qid, today):
     """Undo the latest change that touched `qid`, because the user asked for it back. The question it
     brought in leaves the set and does not come back on its own. Returns the change, announced already
     since the assistant tells the user in that reply."""
-    for change in reversed(personal.get("changes") or []):
+    changes = personal.get("changes") or []
+    for at in range(len(changes) - 1, -1, -1):
+        change = changes[at]
         if change.get("reverted") or change["kind"] not in ("swap", "add", "rewrite"):
             continue
         if qid in (change.get("out"), change.get("in"), change.get("question")):
@@ -296,7 +301,17 @@ def revert(personal, library, qid, today):
     else:
         back = next((r["item"] for r in reversed(personal.get("retired") or [])
                      if r["item"].get("id") == change.get("out")), None) if change.get("out") else None
-        index = _index(personal, change["in"])
+        if change.get("out") and back is None:
+            raise ChangeError(f"{change['out']} is no longer kept; nothing was changed")
+        # The question now in the slot: the one brought in, or what later swaps and adds put in its place.
+        holder = change.get("in")
+        for later in changes[at + 1:]:
+            if (later["kind"] in ("swap", "add") and not later.get("reverted") and holder
+                    and later.get("out") == holder):
+                holder = later.get("in")
+        index = _index(personal, holder) if holder else None
+        if index is None and back is not None and len(_items(personal)) >= journal.MAX_QUESTIONS:
+            raise ChangeError(f"no question holds the place {change.get('out')} had; nothing was changed")
         if index is not None:
             _retire(personal, _items(personal)[index], "reverted", today)
             del _items(personal)[index]
@@ -319,6 +334,15 @@ def pending_changes(personal):
     return [c for c in personal.get("changes") or [] if not c.get("announced")]
 
 
-def mark_announced(personal):
+def mark_announced(personal, delivered):
+    """Mark the changes a delivered card carried as announced; returns whether any was."""
+    keys = ("on", "kind", "out", "in", "question", "reason")  # for changes kept before they had an id
+    ids = {c["id"] for c in delivered or [] if c.get("id")}
+    sent = [{k: c.get(k) for k in keys} for c in delivered or [] if not c.get("id")]
+    marked = False
     for change in personal.get("changes") or []:
-        change["announced"] = True
+        if change.get("announced"):
+            continue
+        if change.get("id") in ids or (not change.get("id") and {k: change.get(k) for k in keys} in sent):
+            change["announced"] = marked = True
+    return marked
