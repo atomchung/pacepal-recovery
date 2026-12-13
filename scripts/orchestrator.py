@@ -687,7 +687,8 @@ def sweep(steps, slot, run):
 def _ready_morning_catchup(ctx):
     """During an activity wake, also hand out today's morning card when last night's sleep is ready
     and no morning card or closed check-in exists yet (#102). Never sends an awaiting_sleep check-in
-    or forces a card before sleep arrives."""
+    or forces a card before sleep arrives: someone whose sleep is not in Garmin, usual wearer or not,
+    gets the card from their own morning job, and a wake just after midnight is not a morning."""
     if ctx.options.channel != "watch" or "morning" not in ctx.options.services:
         return []
     status = ctx.status if ctx.status is not None else watch_status(ctx)
@@ -697,7 +698,7 @@ def _ready_morning_catchup(ctx):
     if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
         return []
     history = ev.sleep_history(ctx.garmin, ctx.now.date())
-    if ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"]):
+    if not ev.sleep_arrived(history["last"]):
         return []
     step, _ = morning_card_task(ctx, status, history)
     return [step]
