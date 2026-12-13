@@ -124,6 +124,41 @@ class MorningActivitySweepTest(support.CliCase):
                       "--now", f"{DAY}T15:00", stdin=event, garmin=garmin, bridge=bridge)
         self.assertNotIn("activity_card", [t["kind"] for t in res["tasks"]])
 
+    def step_goal_wake(self, argv_tail=(), now="15:00"):
+        garmin = FakeGarmin(nights=NIGHTS, acts=[_midday_workout()])
+        bridge = FakeBridge()
+        event = json.dumps({"reason": "step_goal", "at": 1768023600})
+        res = self.ok("run", "webhook", *argv_tail, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                      "--services", "morning", "bedtime", "activity", "--now", f"{DAY}T{now}", stdin=event,
+                      garmin=garmin, bridge=bridge)
+        return res, bridge
+
+    def test_a_step_goal_wake_adds_no_message_besides_the_swept_workout_review_copy(self):
+        res, bridge = self.step_goal_wake(("--jobs-version", "1"))  # an old job: its notice waits for the morning
+        self.assertNotIn("chat_mirror", res)  # the wake itself copies nothing and delivers no notice
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["activity_card"])
+        task = self.task(res, "activity_card")
+        code, out = self.submit(task, {"detail": "Solid 62 min back session."}, now=f"{DAY}T15:01", bridge=bridge)
+        self.assertEqual(code, 0)
+        # The review is a workout review reaching the watch: its copy is the one message, nothing after it.
+        self.assertTrue(out["chat_mirror"].startswith("Workout review | "), out["chat_mirror"])
+        self.assertEqual(out["chat_mirror"].count("\n\n"), 0)
+        self.assertEqual(out["tasks"], [])
+
+    def test_the_update_notice_waits_for_the_morning_chat(self):
+        old = ("--jobs-version", "1")
+        for reason in ("step_goal", "activity_completed"):
+            with self.subTest(reason=reason):
+                event = json.dumps({"reason": reason, "at": 1768023600})
+                res = self.ok("run", "webhook", *old, "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
+                              "--services", "morning", "bedtime", "activity", "--now", f"{DAY}T15:00", stdin=event,
+                              garmin=FakeGarmin(nights=NIGHTS, acts=[_midday_workout()]), bridge=FakeBridge())
+                self.assertNotIn("setup_outdated", [t["kind"] for t in res["tasks"]])
+        res = self.ok("run", "morning", *old, "--channel", "watch", "--trigger", "cron", "--tz", TZ,
+                      "--services", "morning", "bedtime", "activity", "--now", f"{DAY}T09:00",
+                      garmin=FakeGarmin(nights=NIGHTS), bridge=FakeBridge())
+        self.assertIn("setup_outdated", [t["kind"] for t in res["tasks"]])
+
 
 if __name__ == "__main__":
     unittest.main()

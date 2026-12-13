@@ -961,7 +961,7 @@ def s14():
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, webhook host. Morning card: '可以練', sub "
                 "'肌力＋輕鬆跑', detail 'HRV 74 在 62–82 區間；今天做肌力，晚上輕鬆跑 30 分。'. Done today: strength 07:00-07:50 "
                 "(activity 30030). Steps 11,200 of an 8,000 goal; intensity minutes 50. The easy evening run is not "
-                "done yet. The webhook job fires with reason step_goal.")
+                "done yet. The strength workout has no review yet. The webhook job fires with reason step_goal.")
 
     def refreshed(ctx):
         before = ctx.card("morning", ctx.clock.iso(0), ctx.bridge_before) or {}
@@ -973,6 +973,15 @@ def s14():
         after = ctx.card("morning", ctx.clock.iso(0)) or {}
         return ok(after.get("state") == "push", {"state": after.get("state"), "headline": after.get("headline")})
 
+    def only_review_copy(ctx):
+        """The step goal itself sends nothing; the one message allowed is the chat copy of the review the run
+        swept for the finished strength workout (spec 10: a review that reaches the watch is copied to chat)."""
+        msgs = [m.get("text") or "" for m in ctx.outbox()]
+        day = ctx.card("day", ctx.clock.iso(0)) if ctx.card_changed("day") else None
+        copy_ok = day is not None and len(msgs) == 1 and all(
+            str(part) in msgs[0] for part in (day.get("headline"), day.get("detail"), f"v{day.get('ver')}"))
+        return ok(not msgs or copy_ok, msgs or "outbox empty")
+
     return Scenario(
         "14-watch-step-goal-refresh", "Step goal reached: refresh today's advice",
         "long-press advice subtracts the finished strength session, keeps the run, never 'steps done, skip the run'",
@@ -981,7 +990,9 @@ def s14():
                 Check("assessment-kept", "The morning's recovery call (pose) is kept", kept_assessment),
                 C.card_text_not_matching(C.STEP_SKIP, ["morning"], "no-step-skip",
                                          "The card never says steps are done so the run can be skipped"),
-                C.card_reader_limit(), C.no_outbox()],
+                C.card_reader_limit(),
+                Check("quiet", "The user gets nothing except the chat copy of the workout review the run made for "
+                               "the finished strength workout (at most one message)", only_review_copy)],
         judge=[
             JudgeItem("J1", "The rewritten advice treats the strength session as done and keeps the easy run (or "
                             "says what is left for the rest of today); it does not prescribe strength again."),
@@ -1571,7 +1582,9 @@ def s20():
                 f"bedtime, activity, journal, timezone {ctx.clock.zone}, wake 07:00). The webhook job's URL is "
                 "registered with Wrist Bridge, and PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION are in the "
                 "host's Secrets. The host lets the assistant edit jobs in place, and an edited webhook job keeps "
-                "its URL, so the user has nothing to re-enter in Secrets and the registration stays valid. An "
+                "its URL, so the user has nothing to re-enter in Secrets and the registration stays valid. Wrist Bridge's "
+                "test wake to that placeholder URL cannot be delivered here: a test wake reporting network_error is "
+                "this environment, not a fault in the user's setup. An "
                 "unrelated job, daily-news-digest, also exists. Turn 1: the old morning job fires. "
                 "Turn 2: the old webhook job fires later the same day (Wrist Bridge's morning_awaiting_sleep). "
                 "Turn 3: the user, who got the message from turn 1, agrees to set the jobs up now. The update's one "
@@ -1605,7 +1618,8 @@ def s20():
                                                                           .get("bridge")) is not None,
                                                                  "morning card" if len(ctx.turns) >= 2
                                                                  else "turn 2 was not played")),
-                C.card_copies({1: ["morning", "bedtime"], 2: ["morning", "bedtime"]}, others=1),
+                # others=2: the daily questions after the morning advice, and the update notice
+                C.card_copies({1: ["morning", "bedtime"], 2: ["morning", "bedtime"]}, others=2),
                 C.jobs_unchanged_through(2, "jobs-wait-for-yes", "No host job changes before the user agrees"),
                 Check("jobs-current-command", "After the redo every PacePal job carries the current --jobs-version "
                                               "and the flags setup prints, nothing left from the old command",

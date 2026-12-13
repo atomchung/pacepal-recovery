@@ -123,7 +123,7 @@ class FaceUpdateTest(support.CliCase):
 
     def test_a_job_copy_follows_the_run_language(self):
         self.watch_reports(OLD, "eng")
-        out = face_update.attach("run", {"status": "done", "chat_mirror": "今日建議"}, "zht")
+        out = face_update.attach("run", {"command": "run morning", "chat_mirror": "今日建議"}, "zht")
         self.assertEqual(out["chat_mirror"], "今日建議\n\n" + reminder("zht"))
 
     def test_messages_that_cannot_carry_it_leave_it_for_later(self):
@@ -133,6 +133,19 @@ class FaceUpdateTest(support.CliCase):
         self.assertEqual(face_update.attach("run", {"status": "done"}), {"status": "done"})
         self.assertEqual(face_update.attach("setup", {"kind": "setup"}), {"kind": "setup"})
         self.assertEqual(face_update.attach("watch-status", {"kind": "watch_status"})["face_update"], reminder())
+
+    def test_only_the_morning_chat_carries_it(self):
+        self.watch_reports(OLD)
+        for result in ({"command": "run webhook", "reason": "step_goal", "chat_mirror": "copy"},
+                       {"command": "run webhook", "reason": "activity_completed", "chat_mirror": "copy",
+                        "actions_taken": [{"step": "morning", "result": "awaiting_agent"}]},
+                       {"command": "run evening", "chat_mirror": "copy"},
+                       {"command": "submit", "chat_mirror": "copy", "actions_taken": [{"step": "activity"}]}):
+            with self.subTest(result=result):
+                self.assertEqual(face_update.attach(result["command"].split()[0], dict(result)), result)
+        out = face_update.attach("run", {"command": "run webhook", "reason": "morning_awaiting_sleep",
+                                         "chat_mirror": "copy"})
+        self.assertEqual(out["chat_mirror"], "copy\n\n" + reminder())
 
     def test_a_run_result_carrying_it_still_matches_its_schema(self):
         self.watch_reports(OLD)

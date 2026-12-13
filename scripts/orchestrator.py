@@ -925,7 +925,9 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     report = setup_report(ctx, slot, reason, steps)
-    notice = update_notice(ctx, slot, *outdated) if outdated else None
+    # The notice is a chat message, so it belongs to the morning chat, never to a step-goal or workout wake.
+    morning_chat = slot == "morning" or reason in face_update.MORNING_WAKES
+    notice = update_notice(ctx, slot, *outdated) if outdated and morning_chat else None
     return run_result(f"run {slot}", steps + [s for s in (report, notice) if s], reason=reason)
 
 
