@@ -238,6 +238,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                            host, lang, mirror_chat)
     triggers = []
     if "morning" in enabled:
+        also_workouts = "; also catches up on completed workouts" if "activity" in enabled else ""
         # Without a timer or a Bridge wake, fixed checks catch a late sleep upload; chat has no Bridge wake.
         if trigger_tier == "cron" or (channel == "chat" and trigger_tier != "timer"):
             for idx, hhmm in enumerate(cron_morning_checkpoints(wake), start=1):
@@ -250,7 +251,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "command": command("morning"),
                     "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
                                f"Garmin sends {'the summary' if channel == 'chat' else 'the card'}, the later ones "
-                               "that day find nothing to do",
+                               f"that day find nothing to do{also_workouts}",
                 })
         else:
             entry = {
@@ -260,7 +261,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "trigger": "schedule",
                 "time_local": wake,
                 "command": command("morning"),
-                "purpose": "the morning reading in chat" if channel == "chat" else "the morning card",
+                "purpose": ("the morning reading in chat" if channel == "chat" else "the morning card") + also_workouts,
             }
             if trigger_tier == "timer":
                 entry["dynamic_retry"] = True
@@ -282,7 +283,8 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
         events = [r for r, svc in (("morning_awaiting_sleep", "morning"), ("step_goal", "morning"),
                                    ("activity_completed", "activity"))
                   if svc in enabled] + ["ping"]
-        purpose = "runs when Wrist Bridge wakes the assistant: sleep arrived, a workout ended, the step goal"
+        purpose = ("runs when Wrist Bridge wakes the assistant (sleep arrived, a workout ended, the step goal) "
+                   "and checks every enabled service")
         if trigger_tier == "webhook":
             triggers.append({
                 "id": WAKE_JOB_IDS["webhook"],

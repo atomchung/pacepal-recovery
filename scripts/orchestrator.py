@@ -823,6 +823,8 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
     elif reason == "step_goal":
         steps = [refresh(ctx) if ctx.options.channel == "watch"
                  else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
+        if ctx.options.channel == "watch" and "activity" in ctx.options.services:
+            steps.append(activity_watch(ctx, catch_up=True, status=ctx.status))
     elif reason == "activity_completed":
         steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
         steps += _ready_morning_catchup(ctx)

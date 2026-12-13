@@ -72,6 +72,24 @@ class MorningActivitySweepTest(support.CliCase):
         self.assertEqual([t["kind"] for t in res["tasks"]], ["activity_card"])
         self.assertIsNone(bridge.checkins["morning"])
 
+    def test_step_goal_webhook_wake_also_picks_up_unreviewed_workout(self):
+        garmin = FakeGarmin(nights=NIGHTS, acts=[_midday_workout()])
+        bridge = FakeBridge()
+        event = json.dumps({"reason": "step_goal", "at": 1768023600})
+        res = self.ok("run", "webhook", "--jobs-version", str(services.JOBS_VERSION), "--channel", "watch",
+                      "--trigger", "webhook", "--tz", TZ, "--services", "morning", "bedtime", "activity",
+                      "--now", f"{DAY}T15:00", stdin=event, garmin=garmin, bridge=bridge)
+        self.assertIn("activity_card", [t["kind"] for t in res["tasks"]])
+
+    def test_step_goal_webhook_wake_with_no_workout_returns_no_activity_card(self):
+        garmin = FakeGarmin(nights=NIGHTS, acts=[])
+        bridge = FakeBridge()
+        event = json.dumps({"reason": "step_goal", "at": 1768023600})
+        res = self.ok("run", "webhook", "--jobs-version", str(services.JOBS_VERSION), "--channel", "watch",
+                      "--trigger", "webhook", "--tz", TZ, "--services", "morning", "bedtime", "activity",
+                      "--now", f"{DAY}T15:00", stdin=event, garmin=garmin, bridge=bridge)
+        self.assertNotIn("activity_card", [t["kind"] for t in res["tasks"]])
+
 
 if __name__ == "__main__":
     unittest.main()
