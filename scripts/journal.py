@@ -571,6 +571,54 @@ def check_answers(answers, questions):
     return [qid for qid in by_id if qid not in answers]
 
 
+# ---------- what each card asked ----------
+
+ASKED_KEEP_DAYS = 30
+_ASKED_FIELDS = ("id", "prompt", "options", "usual", "period", "required")
+
+
+def asked_path(answers_log):
+    """Where the sets the question cards asked are kept: next to the answers log."""
+    return pathlib.Path(answers_log).with_name("journal-asked.json")
+
+
+def _read_asked(path):
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    days = data.get("days") if isinstance(data, dict) else None
+    return {d: v for d, v in (days or {}).items()
+            if isinstance(v, dict) and isinstance(v.get("questions"), list) and isinstance(v.get("set_digest"), str)}
+
+
+def record_asked(path, for_date, questions, keep_days=ASKED_KEEP_DAYS):
+    """Keep the set a question card asked about `for_date`, in its order, so a reply that comes after
+    the set changed is read against what the user saw. Days more than keep_days older are dropped."""
+    first = (dt.date.fromisoformat(for_date) - dt.timedelta(days=keep_days)).isoformat()
+    days = {d: v for d, v in _read_asked(path).items() if d >= first}
+    days[for_date] = {"set_digest": set_digest(questions, include_period=True),
+                      "questions": [{k: q[k] for k in _ASKED_FIELDS if k in q} for q in questions]}
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=p.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"days": days}, fh, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def asked_set(path, for_date):
+    """{"set_digest", "questions"} the card for `for_date` asked, or None when none was kept."""
+    return _read_asked(path).get(for_date) if path else None
+
+
+def tap_date(text):
+    """The day the first tap value in a reply names, or None."""
+    match = _TAP_DATE.search(text) if isinstance(text, str) else None
+    return match.group(1) if match else None
+
+
 def append_answer(path, entry):
     """Append one update row; a new log starts with its schema version line."""
     p = pathlib.Path(path)

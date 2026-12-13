@@ -191,6 +191,10 @@ def run_journal(args):
         anchor = journal._parse_date(for_date)
         if anchor is None or anchor.isoformat() != for_date or anchor >= now.date():
             raise config_error(f"--date must be a past day in YYYY-MM-DD format: {for_date}")
+        # A day a card asked about keeps the set the card showed, even after the set changed.
+        day = journal.asked_set(journal.asked_path(log_path), for_date)
+        if day is not None:
+            questions, digest = day["questions"], day["set_digest"]
         pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force)
         if not pending:
             return done("already_answered", f"answers for {for_date} are already recorded")
@@ -206,12 +210,20 @@ def run_journal(args):
         }
 
     if args.journal_command == "record":
-        if args.set_digest and args.set_digest != digest:
+        for_date = args.date or journal.tap_date(args.reply) or (now.date() - dt.timedelta(days=1)).isoformat()
+        # A reply about a day a card asked is read against that card's set, even after the set changed.
+        day = journal.asked_set(journal.asked_path(log_path), for_date)
+        current = questions
+        if day is not None and args.set_digest in (None, "", day["set_digest"]):
+            questions, digest = day["questions"], day["set_digest"]
+        elif args.set_digest and args.set_digest != digest:
             raise config_error("the question set changed; run journal today before recording", field="set_digest")
-        for_date = args.date or (now.date() - dt.timedelta(days=1)).isoformat()
         # A question swapped out after its day was asked still takes that day's late answer.
         retired = journal.retired_questions(personal, journal.load_library())
-        known = questions + [q for q in retired if q["id"] not in {k["id"] for k in questions}]
+        known = list(questions)
+        for q in current + retired:
+            if q["id"] not in {k["id"] for k in known}:
+                known.append(q)
         note = (args.note or "").strip()
         if len(note) > journal.MAX_NOTE_CHARS:
             raise config_error(f"--note is longer than {journal.MAX_NOTE_CHARS} characters")

@@ -913,6 +913,10 @@ def daily_questions(today, explicit=None):
         return None
     if not pending:
         return None
+    try:
+        journal.record_asked(journal.asked_path(log_path), for_date.isoformat(), questions)
+    except OSError:
+        pass  # a late reply is then read against the set of its day of recording
     ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
     changes = journal_changes.pending_changes(personal)

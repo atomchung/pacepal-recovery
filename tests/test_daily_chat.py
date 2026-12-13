@@ -78,6 +78,39 @@ class SwapTest(DailyChatCase):
         self.assertEqual([c["in"] for c in tomorrow["evidence"]["journal_ask"]["changes"]], ["screen_before_bed"])
 
 
+class LateReplyTest(DailyChatCase):
+    def test_a_late_reply_after_a_swap_is_read_against_the_card_the_user_saw(self):
+        asked = self.task(self.run_morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        self.assertEqual(asked["for_date"], "2026-01-08")
+        card_ids = [q["id"] for q in asked["questions"]]
+        self.assertEqual(card_ids[2], "alcohol")
+        self.ok("journal", "change", "--tz", TZ, "--now", f"{YESTERDAY}T20:00", "--kind", "not_applicable",
+                "--question", "alcohol")
+        swapped = self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"]
+        self.assertNotIn("alcohol", [q["id"] for q in swapped["questions"]])
+
+        # Muse asks the rest of that day one by one: the day keeps the card's set and digest.
+        today = self.ok("journal", "today", "--tz", TZ, "--now", f"{DAY}T21:00", "--date", "2026-01-08")
+        self.assertEqual([q["id"] for q in today["questions"]], card_ids)
+        self.assertEqual(today["set_digest"], asked["set_digest"])
+        # The numbers follow the card's order, so the third one is the drinks the card asked about.
+        out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--date", "2026-01-08",
+                      "--set-digest", asked["set_digest"], "--reply", "1 4 2 1 1")
+        self.assertEqual(out["set_digest"], asked["set_digest"])
+        row = [json.loads(line) for line in (pathlib.Path(state.state_dir()) / "journal-answers.jsonl")
+               .read_text().splitlines()][-1]
+        self.assertEqual(row["answers"]["alcohol"], "1_2")
+        self.assertEqual(row["set_digest"], asked["set_digest"])
+
+    def test_a_tap_from_the_old_card_lands_on_its_day_with_that_cards_digest(self):
+        asked = self.task(self.run_morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        self.ok("journal", "change", "--tz", TZ, "--now", f"{YESTERDAY}T20:00", "--kind", "not_applicable",
+                "--question", "alcohol")
+        self.run_morning()
+        out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--reply", "2026-01-08:alcohol=none")
+        self.assertEqual((out["for_date"], out["set_digest"]), ("2026-01-08", asked["set_digest"]))
+
+
 class ConfiguredSetTest(DailyChatCase):
     def test_a_configured_set_not_written_yet_asks_the_first_set_and_takes_the_first_change(self):
         path = pathlib.Path(self.tmp.name) / "workspace-journal.json"
