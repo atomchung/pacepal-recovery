@@ -220,6 +220,20 @@ def morning_card(ctx, task, decision, data):
     return Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
 
 
+def published_score(task, step):
+    """The recovery score the morning card put on the watch, with the score's version and calibrating
+    flag, for the readings log; None when no card went out or it carried no score."""
+    computed = task["evidence"].get("recovery_score") or {}
+    for act in step.actions:
+        if act.get("step") != "morning" or act.get("result") != "published":
+            continue
+        score = ((act.get("card") or {}).get("recovery_data") or {}).get("score")
+        if score is not None and computed.get("version") is not None:
+            return {"recovery_score": score, "score_version": computed["version"],
+                    "calibrating": bool(computed.get("calibrating"))}
+    return None
+
+
 def morning_refresh(ctx, task, decision, data):
     snap = task["snapshot"]
     if decision == "skip":
@@ -483,7 +497,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
     state.save_task(record)
     if kind in ("morning_card", "morning_chat"):
-        ev.record_morning_readings(task["for_date"], task["evidence"])
+        ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
     followups = []
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))

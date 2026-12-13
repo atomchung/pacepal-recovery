@@ -13,6 +13,7 @@ import support
 from support import DAY, TZ, FakeBridge, FakeGarmin, night
 
 import readings
+import recovery_score
 import state
 
 YESTERDAY = "2026-01-09"
@@ -93,6 +94,14 @@ class ReadingsTest(DailyChatCase):
         task = self.task(self.run_morning(), "morning_card")
         self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05",
                 stdin={"detail": "Easy run today.", "recovery_score": 60, "sub": "Easy 30min"})
+        kept = readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl")
+        # The score is the one the card carried (the program's, not the agent's 60), with its version.
+        self.assertEqual(kept[DAY], {"hrv": 70, "resting_hr": 50, "sleep_minutes": 360, "recovery_score": 67,
+                                     "score_version": recovery_score.VERSION, "calibrating": False})
+
+    def test_a_skipped_card_keeps_the_readings_without_a_score(self):
+        task = self.task(self.run_morning(), "morning_card")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={"decision": "skip"})
         kept = readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl")
         self.assertEqual(kept[DAY], {"hrv": 70, "resting_hr": 50, "sleep_minutes": 360})
 
