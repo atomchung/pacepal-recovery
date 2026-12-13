@@ -16,11 +16,12 @@ import state
 
 SCHEMA_VERSION = 1
 # The shape of the host job commands that `setup` prints (run_command). A `run` whose command
-# carries another version, or lacks one of JOB_FLAGS, only asks the user to set the jobs up again.
+# carries another version, or lacks one of JOB_FLAGS, still runs with the defaults of what it lacks and
+# tells the user once what changed (orchestrator.update_notice).
 JOBS_VERSION = 2
 JOB_FLAGS = ("jobs_version", "channel", "trigger", "tz", "services")
 # What a user of each channel notices since an older job version, for the update notice
-# (orchestrator.setup_outdated).
+# (orchestrator.update_notice).
 JOBS_CHANGES = {
     2: {"watch": "Each card a watch job puts on the watch now also goes to the user's chat; "
                  "`setup --no-mirror-chat` keeps the cards off chat."},

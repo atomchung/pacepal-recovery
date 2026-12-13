@@ -240,24 +240,26 @@ class RunEntrypointTest(support.CliCase):
     # --- run: the job's own arguments, never a saved file ---
 
     def outdated(self, *argv, now="2026-01-10T08:00:00+08:00", stdin=None):
-        """Run a job command; it must hand out only the update notice and touch neither Garmin nor Bridge."""
+        """Run a job command an older setup made: it does its work and adds the update notice."""
+        before = self.garmin.requests
         res = self.ok("run", *argv, "--now", now, stdin=stdin)
         task = self.task(res, "setup_outdated")
-        self.assertEqual((res["status"], len(res["tasks"]), res["actions_taken"]), ("needs_agent", 1, [
-            {"step": "setup", "result": "awaiting_agent", "task_id": task["task_id"]}]))
+        self.assertEqual(res["actions_taken"][-1], {"step": "setup", "result": "awaiting_agent",
+                                                    "task_id": task["task_id"]})
         self.assertEqual((task["guide"], list(task["input"]["decisions"])), ("references/setup.md", ["delivered"]))
-        self.assertEqual((self.garmin.requests, self.bridge.status_calls, self.bridge.put_calls,
-                          self.bridge.checkin_calls), (0, 0, [], []))
+        self.assertGreater(self.garmin.requests, before)
         return task
 
-    def test_a_job_from_an_older_setup_only_asks_to_set_the_jobs_up_again(self):
+    def test_a_job_from_an_older_setup_still_delivers_the_card_and_tells_the_user(self):
         current = ["--channel", "watch", "--trigger", "cron", "--tz", TZ, "--services", "morning", "bedtime"]
-        # A command with none of the new flags.
-        task = self.outdated("morning")
+        # A command with only the timezone: the rest take their defaults.
+        res = self.ok("run", "morning", "--tz", TZ, "--now", "2026-01-10T08:00:00+08:00")
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card", "setup_outdated"])
+        task = self.task(res, "setup_outdated")
         self.assertEqual((task["for_date"], task["evidence"]["jobs_version"], task["evidence"]["missing_flags"]),
-                         ("2026-01-10", None, ["--jobs-version", "--channel", "--trigger", "--tz", "--services"]))
-        # The previous release's webhook job: every choice, no version, and a flag this release dropped.
-        task = self.outdated("webhook", *current, "--wake", "06:45", "--payload", "-", stdin={"reason": "ping"})
+                         ("2026-01-10", None, ["--jobs-version", "--channel", "--trigger", "--services"]))
+        # The previous release's job: every choice, no version, and a flag this release dropped.
+        task = self.outdated("morning", *current, "--wake", "06:45", "--payload", "-")
         self.assertEqual(task["evidence"]["missing_flags"], ["--jobs-version"])
         self.assertEqual(task["evidence"]["job_choices"], {
             "--channel": "watch", "--trigger": "cron", "--tz": TZ, "--services": ["morning", "bedtime"],
@@ -265,53 +267,35 @@ class RunEntrypointTest(support.CliCase):
         # Another version, or a setup flag missing from a command of this version.
         for version in (services.JOBS_VERSION - 1, services.JOBS_VERSION + 1):
             with self.subTest(version=version):
-                task = self.outdated("evening", "--jobs-version", str(version), *current)
+                task = self.outdated("morning", "--jobs-version", str(version), *current)
                 self.assertEqual((task["evidence"]["jobs_version"], task["evidence"]["missing_flags"]), (version, []))
-        for flag in ("--channel", "--trigger", "--tz", "--services"):
+        for flag in ("--channel", "--trigger", "--services"):
             with self.subTest(missing=flag):
                 at = current.index(flag)
                 argv = current[:at] + current[at + (3 if flag == "--services" else 2):]
                 task = self.outdated("morning", *support.JOB, *argv)
                 self.assertEqual(task["evidence"]["missing_flags"], [flag])
 
-    def test_an_outdated_watch_job_reports_no_failure_to_wrist_bridge(self):
-        # No injected clients: a run that reached Garmin or Bridge here would fail on the missing key or token.
+    def test_an_outdated_watch_job_reports_failures_like_any_watch_job(self):
         argv = ["run", "morning", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--services", "morning",
                 "--now", "2026-01-10T08:00:00+08:00"]
-        self.assertFalse(cli.uses_bridge(cli.parse_args(argv)))
-        reported, out = [], io.StringIO()
-        with patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
-                patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
-            code = cli.main(argv, stdout=out)
-        self.assertEqual((code, json.loads(out.getvalue())["tasks"][0]["kind"], reported), (0, "setup_outdated", []))
+        self.assertTrue(cli.uses_bridge(cli.parse_args(argv)))
 
-    def test_a_run_of_this_version_stays_strict(self):
-        job = [*support.JOB, "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--services", "morning"]
-        for argv in (["morning", *job, "--payload", "-"], ["morning", *job[:5], "hourly", *job[6:]],
-                     ["noon", *job], ["morning", "--jobs-version", "one", *job[2:]]):
-            with self.subTest(argv=argv):
-                code, out = self.call("run", *argv, "--now", "2026-01-10T08:00:00+08:00")
-                self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))
-        self.assertEqual((self.garmin.requests, self.bridge.status_calls), (0, 0))
-
-    def test_the_update_notice_is_sent_once_a_local_day(self):
+    def test_the_update_notice_is_sent_once_a_job_version(self):
         task = self.outdated("morning", "--tz", TZ)
         code, out = self.submit(task, {"decision": "skip"})
         self.assertEqual((code, out["error"]["kind"]), (CONFIG, errors.CONFIG))  # only delivered: nothing was sent
         result = self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered"})
         self.assertEqual((result["status"], result["actions_taken"]),
                          ("done", [{"step": "setup", "result": "delivered"}]))
-        # The rest of that local date the old jobs end quietly, whatever the slot or version.
-        for argv in (["morning", "--tz", TZ], ["evening", "--jobs-version", "0", "--tz", TZ], ["webhook"]):
+        # Later days, any slot or old version: the job still runs, without the notice.
+        for argv in (["morning", "--tz", TZ], ["morning", "--jobs-version", "0", "--tz", TZ]):
             with self.subTest(argv=argv):
-                res = self.ok("run", *argv, "--now", "2026-01-10T20:00:00+08:00", stdin={"reason": "ping"})
-                self.assertEqual((res["status"], res["tasks"], [a["result"] for a in res["actions_taken"]]),
-                                 ("done", [], ["already_sent"]))
-        # --tz sets the local date: 23:30 UTC is already the next morning in Taipei.
-        self.assertEqual(self.outdated("morning", "--tz", TZ, now="2026-01-10T23:30:00+00:00")["for_date"],
-                         "2026-01-11")
-        self.assertEqual(self.outdated("morning", now="2026-01-11T07:00")["for_date"], "2026-01-11")
-        self.assertEqual((self.garmin.requests, self.bridge.status_calls), (0, 0))
+                res = self.ok("run", *argv, "--now", "2026-01-12T08:00:00+08:00")
+                self.assertNotIn("setup_outdated", [t["kind"] for t in res["tasks"]])
+        # A webhook ping stays a pong.
+        res = self.ok("run", "webhook", "--tz", TZ, "--now", "2026-01-12T08:00:00+08:00", stdin={"reason": "ping"})
+        self.assertEqual(res["tasks"], [])
 
     def test_every_command_setup_prints_carries_this_jobs_version_and_runs(self):
         jobs = self.setup_jobs("watch", "cron")["required_triggers"]

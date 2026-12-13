@@ -107,10 +107,10 @@ morning.
 
 ## Set up again after an update
 
-For a `setup_outdated` task: if the conversation already shows today's message about it, submit
-`delivered` without repeating it. Otherwise tell the user, in their language, that PacePal was
-updated and its jobs have to be set up again; until then no card reaches their watch (chat path: no
-scheduled message). Ask whether to do it now. When they agree:
+A `setup_outdated` task comes with a run of a job an older setup made. If the chat shows
+this notice, submit `delivered` without repeating it. Otherwise tell the user, in their language,
+that PacePal was updated and cards keep coming: what each of the evidence's `changes` does, how
+to turn it off. Offer to set the jobs up again. When they agree:
 
 1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
    rest.

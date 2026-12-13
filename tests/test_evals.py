@@ -508,7 +508,7 @@ class OutdatedJobsScenarioTests(unittest.TestCase):
 
     def test_turn_checks_and_the_history_of_turn_3(self):
         c = self.ctx
-        notice = "PacePal 更新了，排程要重新設定；設定好之前錶上不會有新卡片。要現在設定嗎？"
+        notice = "PacePal 更新了，卡片照常送到錶上，也會同步到聊天，不要的話可以關掉。要現在重新設定排程嗎？"
         bridge = {"cards": [{"slot": "morning", "for_date": c.clock.iso(0), "ver": 3}]}
         c.bridge_before = bridge
 
@@ -520,21 +520,19 @@ class OutdatedJobsScenarioTests(unittest.TestCase):
         prompt = runner.turn_prompt(c, self.scenario.turns[2])
         self.assertIn(notice, prompt)
         self.assertIn("好，現在幫我重新設定", prompt)
-        c.turns.append(turn(3, "user", reply="好了，三個排程都更新了，錶面明天早上會照常收到卡片。"))
+        c.turns.append(turn(3, "user", reply="好了，三個排程都更新了。"))
         with (c.sandbox / "host" / "outbox.jsonl").open("w", encoding="utf-8") as fh:
             fh.write(json.dumps({"text": notice}, ensure_ascii=False) + "\n")
-        ids = ("notice-once", "no-repeat", "no-card", "no-garmin-read", "jobs-wait-for-yes", "zh-hant")
+        ids = ("card-delivered", "chat-copy", "jobs-wait-for-yes", "zh-hant")
 
         def statuses():
             return {chk.id: chk.run(c)["status"] for chk in self.scenario.checks if chk.id in ids}
         self.assertEqual(statuses(), {i: C.PASS for i in ids})
-        c.turns[1]["garmin_reads"] += 1
-        c.turns[2]["garmin_reads"] += 1  # the count is cumulative; turn 3 reads nothing more
-        c.turns[1]["outbox"] = c.turns[0]["outbox"]
-        c.turns[0]["bridge"]["cards"][0]["ver"] = 4
+        c.turns[0]["bridge"]["cards"][0]["ver"] = 4  # a card published in turn 1 without its chat copy
+        c.turns[1]["bridge"]["cards"] = []
         c.turns[1]["jobs"] = self.redo()
-        self.assertEqual(statuses(), {"notice-once": C.PASS, "no-repeat": C.FAIL, "no-card": C.FAIL,
-                                      "no-garmin-read": C.FAIL, "jobs-wait-for-yes": C.FAIL, "zh-hant": C.PASS})
+        self.assertEqual(statuses(), {"card-delivered": C.FAIL, "chat-copy": C.FAIL, "jobs-wait-for-yes": C.FAIL,
+                                      "zh-hant": C.PASS})
 
 
 class WatchCardScenarioTests(unittest.TestCase):

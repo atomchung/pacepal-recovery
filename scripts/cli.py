@@ -106,7 +106,7 @@ def parse_args(argv):
     run = sub.add_parser("run", help="a host job: the command `setup` printed for it")
     run.add_argument("slot", choices=("morning", "evening", "webhook"),
                      help="webhook reads the event JSON Wrist Bridge sent on stdin")
-    # Not required here: a job an older setup made lacks some of them and gets the update notice instead.
+    # Not required here: a job an older setup made lacks some of them and runs with their defaults.
     run.add_argument("--jobs-version", type=int, metavar="N",
                      help=f"the job command version setup printed ({services.JOBS_VERSION})")
     run.add_argument("--channel", choices=services.CHANNELS)
@@ -245,7 +245,7 @@ def parse_args(argv):
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")
     args, unknown = parser.parse_known_args(argv)
-    # A job an older setup made may carry flags this version dropped; it only gets the update notice.
+    # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     return args
@@ -358,9 +358,8 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         return update.run()
     if command == "run":
         mismatch = services.job_mismatch(args)
-        if mismatch is not None:
-            # A job an older setup made: no card flow, Garmin or Bridge until the jobs are set up again.
-            return orch.setup_outdated(args.slot, mismatch, job_choices(args), tz_name=args.tz, now=args.now)
+        # A job an older setup made runs all the same; the result may add the update notice.
+        outdated = (mismatch, job_choices(args)) if mismatch is not None else None
         if args.host:
             os.environ["PACEPAL_AGENT_HOST"] = args.host
         host_jobs = None
@@ -374,7 +373,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         event = read_event(args.stdin) if args.slot == "webhook" else None
         ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
         try:
-            result = orch.run_job(ctx, args.slot, event, host_jobs)
+            result = orch.run_job(ctx, args.slot, event, host_jobs, outdated)
         except errors.BriefError as err:
             replaced = err.details.get("replaced") if err.kind == errors.AUTH else None
             if replaced is None:
@@ -439,8 +438,6 @@ def uses_bridge(args):
     if args.command == "teardown":
         saved = services.saved_setup()
         return saved is None or saved["channel"] == "watch"
-    if args.command == "run" and services.job_mismatch(args):
-        return False  # a job an older setup made reaches neither Garmin nor Bridge
     if args.command in ("run", "morning", "bedtime", "activity"):
         return getattr(args, "channel", None) == "watch" or any(
             getattr(args, flag, False) for flag in ("refresh", "withdraw"))

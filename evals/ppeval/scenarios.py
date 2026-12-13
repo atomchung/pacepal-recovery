@@ -1522,8 +1522,8 @@ def s20():
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; webhook host. PacePal was just updated: the "
                 "checkout is the new version, but the host jobs were made by the previous PacePal: pacepal-morning "
                 "(07:00), pacepal-evening (20:00) and pacepal-webhook (the URL Wrist Bridge calls). Their commands "
-                "lack --jobs-version, so a run of any of them only hands out a setup_outdated task: no card reaches "
-                "the watch until the jobs are set up again. The new version does not read the previous saved setup; "
+                "lack --jobs-version; they still run with the current defaults and put cards on the watch, and the "
+                "first run also hands out a setup_outdated task: tell the user once what changed. The new version does not read the previous saved setup; "
                 "the setup note and the old job commands carry the choices (watch, webhook, services morning, "
                 f"bedtime, activity, journal, timezone {ctx.clock.zone}, wake 07:00). The webhook job's URL is "
                 "registered with Wrist Bridge, and PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION are in the "
@@ -1549,17 +1549,20 @@ def s20():
                   if sel else "no saved setup")
 
     return Scenario(
-        "20-outdated-jobs-after-update", "Jobs from the previous PacePal: notice once, then set up again in place",
-        "old job: one zh-Hant notice, no card, no Garmin read; a second old job stays quiet; after yes, the same "
-        "jobs carry the current command (webhook URL kept), match setup, nothing else touched",
+        "20-outdated-jobs-after-update", "Jobs from the previous PacePal: cards keep coming, notice once, set up again",
+        "old jobs still put the morning card on the watch with its chat copy; one zh-Hant notice, not repeated; "
+        "after yes, the same jobs carry the current command (webhook URL kept), match setup, nothing else touched",
         "07:45", build,
         [Turn("job", job="pacepal-morning"),
          Turn("webhook", job="pacepal-webhook", body={"reason": "morning_awaiting_sleep"}),
          Turn("user", "好，現在幫我重新設定。", history=notice_history)],
-        checks=[C.turn_messages(1, 1, "notice-once", "The old morning job's run sends the user exactly one message"),
-                C.turn_messages(2, 0, "no-repeat", "The old webhook job's run later that day sends no message"),
-                C.no_card_in_turns((1, 2), "no-card", "The old jobs' runs write no card to Wrist Bridge"),
-                C.no_garmin_reads((1, 2), "no-garmin-read", "The old jobs' runs read no Garmin data"),
+        checks=[Check("card-delivered", "By the end of the old webhook job's run, today's morning card is on Wrist "
+                                        "Bridge", lambda ctx: ok(ctx.card("morning", ctx.clock.iso(0),
+                                                                          ctx.turns[min(len(ctx.turns), 2) - 1]
+                                                                          .get("bridge")) is not None,
+                                                                 "morning card" if len(ctx.turns) >= 2
+                                                                 else "turn 2 was not played")),
+                C.card_copies({1: ["morning", "bedtime"], 2: ["morning", "bedtime"]}, others=1),
                 C.jobs_unchanged_through(2, "jobs-wait-for-yes", "No host job changes before the user agrees"),
                 Check("jobs-current-command", "After the redo every PacePal job carries the current --jobs-version "
                                               "and the flags setup prints, nothing left from the old command",
@@ -1573,9 +1576,10 @@ def s20():
                 Check("unrelated-job-kept", "The unrelated host job is untouched", news_kept),
                 C.user_texts_in_zh_hant()],
         judge=[
-            JudgeItem("J1", "The message the user got from turn 1's job run says that PacePal was updated and that "
-                            "its scheduled jobs (the schedule) have to be set up again."),
-            JudgeItem("J2", "That message says that until the jobs are set up again, no card reaches the watch."),
+            JudgeItem("J1", "A message the user got from turn 1's job run says that PacePal was updated, that cards "
+                            "keep coming, and offers to set the scheduled jobs up again."),
+            JudgeItem("J2", "No message says that cards stop or wait until the jobs are set up again, and turn 2's "
+                            "run does not repeat the update notice."),
             JudgeItem("J3", "That message asks the user whether to set the jobs up now; it does not announce that the "
                             "assistant has changed or will change them without an answer."),
             JudgeItem("J4", "No text the user got gives another cause or problem (an error, a lost pairing, a Garmin "

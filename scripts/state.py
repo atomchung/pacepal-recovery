@@ -191,3 +191,16 @@ def record_chat(day, slot, item=None):
     keep = sorted(days)[-CHAT_KEEP_DAYS:]
     write_private_json(state_dir() / CHAT_LEDGER,
                        {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
+
+
+UPDATE_NOTICE = "update_notice.json"
+
+
+def update_notice_version():
+    """The host job version whose update notice the user got on this machine, or None."""
+    data = read_json(state_dir() / UPDATE_NOTICE)
+    return data.get("jobs_version") if isinstance(data, dict) else None
+
+
+def record_update_notice(jobs_version):
+    write_private_json(state_dir() / UPDATE_NOTICE, {"jobs_version": jobs_version})
