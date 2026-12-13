@@ -124,7 +124,7 @@ to turn it off. Offer to set the jobs up again. When they agree:
 ## Status
 
 For "what is enabled", read the host's PacePal jobs (Grok: Routines; Dot: Scheduled and Activity).
-Pass them to `services status --jobs FILE` as a JSON array. Each row carries the job's real values:
+Pass them to `services status --jobs FILE` as a JSON array. Each row has the job's real values:
 
 ```json
 [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
@@ -134,8 +134,9 @@ Pass them to `services status --jobs FILE` as a JSON array. Each row carries the
 - The evening job gives one row for each enabled service among `bedtime` and `activity`.
 - The webhook job or hook gives one row for each enabled service among `morning` and `activity`,
   with its `trigger` (`webhook` or `hook`) and no `next_run`.
+- `jobs_version`: the number after `--jobs-version` in its command, else 0.
 - A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
 
-`job_check` names the jobs missing, disabled or unexpected. Report the enabled services, the next
-deliveries in local time and every entry in `gaps` and `job_check`; offer to fix them. For the
-watch, `watch-status --receipts` adds card versions, views and the last sync.
+Report the enabled services, the next deliveries in local time and every entry in `gaps` and
+`job_check`; offer to fix them. For the watch, `watch-status --receipts` adds card versions,
+views and the last sync.

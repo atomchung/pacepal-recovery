@@ -14,7 +14,24 @@ class RejectedKeyGarmin(support.FakeGarmin):
         raise errors.BriefError(errors.AUTH, "Garmin rejected the key")
 
 
+class StatusFails(support.FakeBridge):
+    def __init__(self, error):
+        super().__init__(paired_at=1767000000)
+        self.error = error
+
+    def status(self):
+        raise self.error
+
+
+def no_token():
+    raise errors.BriefError(errors.CONFIG, "no Wrist Bridge token", report="token_missing")
+
+
 class RestartTest(support.CliCase):
+    def setUp(self):
+        super().setUp()
+        self.bridge = support.FakeBridge(paired_at=1767000000)  # the watch synced after this pairing
+
     def setup_jobs(self, channel, trigger="cron"):
         return self.ok("setup", "--channel", channel, "--tz", TZ, "--trigger", trigger, "--wake", "07:00",
                        "--now", NOW)["required_triggers"]
@@ -61,6 +78,59 @@ class RestartTest(support.CliCase):
         self.assertEqual((garmin["ok"], garmin["error"]), (False, errors.AUTH))
         self.assertTrue(self.check(out, "bridge")["ok"])
         self.assertEqual(out["problems"], ["garmin"])
+
+    def test_a_watch_that_never_synced_since_pairing_is_a_problem(self):
+        jobs = self.setup_jobs("watch", "webhook")
+        for bridge in (support.FakeBridge(paired_at=1767000000, last_sync_at=None),
+                       support.FakeBridge(paired_at=1767000000, last_sync_at=1766000000)):
+            with self.subTest(last_sync_at=bridge.last_sync_at):
+                out = self.restart(self.rows(jobs, "watch"), bridge=bridge)
+                bridge_check = self.check(out, "bridge")
+                self.assertEqual((bridge_check["ok"], bridge_check["watch_linked"]), (False, False))
+                self.assertEqual(out["problems"], ["bridge"])
+                self.assertTrue(any("Garmin Connect app" in step and "`pair`" in step for step in out["next_steps"]))
+
+    def test_each_bridge_failure_names_its_own_fix(self):
+        jobs = self.setup_jobs("watch", "webhook")
+        cases = {
+            "token_missing": (no_token, "Pair the watch again"),
+            "auth": (StatusFails(errors.BriefError(errors.AUTH, "token refused")), "Pair the watch again"),
+            "old_contract": (StatusFails(errors.BriefError(errors.CONFIG, "contract version 1")), "Run `update`"),
+            "transient": (StatusFails(errors.BriefError(errors.TRANSIENT, "HTTP 503")), "could not be reached"),
+        }
+        for name, (bridge, fix) in cases.items():
+            with self.subTest(name):
+                out = self.restart(self.rows(jobs, "watch"), bridge=bridge)
+                self.assertEqual(out["problems"], ["bridge"])
+                self.assertFalse(self.check(out, "bridge")["ok"])
+                self.assertIn(fix, out["next_steps"][0])
+
+    def test_a_leftover_job_is_a_problem_with_its_fix(self):
+        jobs = self.setup_jobs("watch", "webhook")
+        rows = self.rows(jobs, "watch") + [{"id": "old-pacepal-morning", "service": "morning", "channel": "watch",
+                                            "trigger": "schedule", "enabled": True,
+                                            "next_run": "2026-01-11T07:15:00+08:00"}]
+        out = self.restart(rows)
+        jobs_check = self.check(out, "jobs")
+        self.assertEqual((jobs_check["ok"], jobs_check["unexpected"]), (False, ["old-pacepal-morning"]))
+        self.assertEqual(out["problems"], ["jobs"])
+        self.assertTrue(any("`unexpected`" in step and "Delete" in step for step in out["next_steps"]))
+
+    def test_a_job_on_an_older_jobs_version_is_a_problem_with_its_fix(self):
+        jobs = self.setup_jobs("watch", "webhook")
+        rows = self.rows(jobs, "watch")
+        rows = [dict(r, jobs_version=services.JOBS_VERSION - 1 if r["id"] == jobs[0]["id"] else services.JOBS_VERSION)
+                for r in rows]
+        out = self.restart(rows)
+        jobs_check = self.check(out, "jobs")
+        self.assertEqual((jobs_check["ok"], jobs_check["outdated"]), (False, [jobs[0]["id"]]))
+        self.assertTrue(any("`outdated`" in step and "Set up again after an update" in step
+                            for step in out["next_steps"]))
+        # A listing that leaves the version out is not judged; a version that is not a count is refused.
+        self.assertEqual(self.check(self.restart(self.rows(jobs, "watch")), "jobs")["outdated"], [])
+        code, refused = self.call("restart", "--jobs", "-", "--tz", TZ, "--now", NOW,
+                                  stdin=[dict(rows[0], jobs_version="3")])
+        self.assertEqual((code, refused["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
 
     def test_without_a_job_listing_or_saved_setup_the_jobs_are_unknown(self):
         out = self.ok("restart", "--tz", TZ, "--now", NOW)

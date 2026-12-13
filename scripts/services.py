@@ -381,7 +381,12 @@ def host_job(row):
             raise ValueError("an enabled schedule needs next_run with a UTC offset") from None
     else:
         next_run = None
-    return {key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
+    # Optional: the number after --jobs-version in the job's command, 0 for a command without it.
+    version = row.get("jobs_version")
+    if version is not None and (type(version) is not int or version < 0):
+        raise ValueError("jobs_version must be the job command's --jobs-version number, or 0 without one")
+    return ({key: row[key] for key in ("id", "service", "channel", "trigger", "enabled")} | {"next_run": next_run}
+            | ({"jobs_version": version} if version is not None else {}))
 
 
 def plan_for(selected):
@@ -397,12 +402,15 @@ def plan_for(selected):
 
 
 def job_check(expected, jobs):
-    """Compare the host's job rows with the jobs the saved setup expects, by id."""
+    """Compare the host's job rows with the jobs the saved setup expects, by id. outdated: the jobs
+    whose rows name a jobs_version older than JOBS_VERSION (a row without one is not judged)."""
     rows = {job["id"]: job for job in jobs}
     wanted = [t["id"] for t in expected]
+    outdated = {job["id"] for job in jobs if job.get("jobs_version") is not None and job["jobs_version"] < JOBS_VERSION}
     return {"missing": [i for i in wanted if i not in rows],
             "disabled": [i for i in wanted if i in rows and not rows[i]["enabled"]],
-            "unexpected": [i for i in rows if i not in wanted]}
+            "unexpected": [i for i in rows if i not in wanted],
+            "outdated": [i for i in rows if i in outdated]}
 
 
 def service_gaps(selected, jobs):

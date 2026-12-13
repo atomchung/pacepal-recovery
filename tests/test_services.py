@@ -124,7 +124,8 @@ class ServiceTest(support.CliCase):
         rows = [dict(row, id=i) for i in ids[:-1]]
         rows += [dict(row, id="pacepal-evening", service="bedtime", enabled=False), dict(row, id="old-job")]
         self.assertEqual(self.services("status", jobs=rows)["job_check"],
-                         {"missing": [], "disabled": ["pacepal-evening"], "unexpected": ["old-job"]})
+                         {"missing": [], "disabled": ["pacepal-evening"], "unexpected": ["old-job"],
+                          "outdated": []})
         self.assertEqual(self.services("status", jobs=rows[1:2])["job_check"]["missing"],
                          [i for i in ids if i != ids[1]])
         self.assertNotIn("job_check", self.services("status"))
