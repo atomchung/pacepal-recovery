@@ -49,7 +49,7 @@ HOW = {
     "save_secret": "Save the key in the assistant's Secrets as GARMIN_PERSONAL_API_KEY. Never paste it in chat.",
     "verify_key": "The assistant runs `brief.py check` to confirm Garmin accepts the key.",
     "get_code": "The assistant runs `brief.py pair` and shows the 8-character code.",
-    "enter_code": "In the Connect IQ app open the watch, My Watch Faces, PacePal, Settings. Turn on Agent Mode, "
+    "enter_code": "In the Connect IQ app open the watch, My Watch Faces, PacePal, Settings. Turn on step 2, "
                   "paste the code into the pairing code field and tap Save. PacePal must be the current face.",
     "watch_claims": "The watch claims the code the next time it goes online, within about 5 minutes.",
     "first_card": "In the sync that claims the code the watch brings back today's first card, or the SETUP OK "

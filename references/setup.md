@@ -43,7 +43,7 @@ user who wanted one reading is done.
 
 ## Pair the watch
 
-The watch path needs the PacePal face with Agent Mode. Without it, offer the chat path.
+The watch path needs the PacePal face with AI Assistant Mode. Without it, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
    `site` if the start message's link has `from=site`, `watch` for PacePal's settings message (it
