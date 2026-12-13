@@ -38,7 +38,7 @@ TOKEN_PERSISTENCE = (
 SHOW_CODE = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(Garmin Connect has no settings button for Beta apps) → the watch → My Watch Faces → PacePal → Settings; "
-    "turn on Agent Mode, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
+    "turn on step 2, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
     "current watch face. The code works once and expires in {minutes} minutes. After Save the watch takes the "
     "code within about 5 minutes; until then the face shows its pairing screen. A watch pairs with one assistant "
     "at a time: once it takes this code, an assistant it was paired with before stops sending it cards. Ask them "
