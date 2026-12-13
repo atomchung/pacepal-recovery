@@ -6,7 +6,7 @@ PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and pri
 storage. If one is missing, say which before you ask for any key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
-`python3 scripts/brief.py update` in an existing checkout.
+`python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
 
 ## Progress
 
@@ -45,10 +45,10 @@ user who wanted one reading is done.
 
 The watch path needs the PacePal face with Agent Mode. Without it, offer the chat path.
 
-1. **Get a code.** Run `pair --host KIND` (KIND: this assistant, from its help) with `--source`:
+1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
    `site` if the start message's link has `from=site`, `watch` for PacePal's settings message (it
    links to this repo). `next.say` says where to type it.
-2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow the tool call two
+2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow it two
    minutes. Each result's `next` gives what to tell the user and the command to run next: now, or
    after the user answers its `reply_options`. Repeat until `stage` is `test_card_seen`. Say pairing
    is done only then. When the user lost the code, or it expired, run `pair --new`.

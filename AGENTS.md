@@ -14,3 +14,4 @@
    - `tests/test_skill_docs.py` 檢查大小上限、連結、重複句子、強調字，以及文件裡的指令能否解析；超過上限時先刪內容，不調高上限。
    - 改到助理行為時，合併前跑 `evals/` 的完整評測。
 8. 改變 host job 命令的樣子（`services.run_command` 印出的內容）時，把 `services.JOBS_VERSION` 加一；版號不同的 job 執行時只會請使用者重新設定排程。
+9. 發布 = 在 `main` 的某個 commit 上推 `assistant-YYYYMMDD.N` tag（同日第幾次 N）。使用者的 checkout 由 `brief.py update` 移到最新的這種 tag（版本排序最高者）；尚無 tag 時跟 `main`。合併到 `main` 要打了 tag 才會到使用者手上；測試安裝跟著 PR 分支，合併或刪除後回到最新 tag。
