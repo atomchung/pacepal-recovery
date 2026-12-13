@@ -70,6 +70,42 @@ class RecoveryScoreTest(unittest.TestCase):
                          ["push", "push", "easy", "easy", "rest", "rest"])
 
 
+class TwoReadingsOutsideRangeTest(support.CliCase):
+    """Product spec, today's advice: two or more of last night's readings outside the user's range
+    rule out intensity. Good sleep would otherwise make this a push morning."""
+    NOW = f"{support.DAY}T09:00"
+
+    def readings(self, hrv_last_night, rhr_today):
+        nights = [dict(n, sleepScores={"overall": {"value": 90}}) for n in support.NIGHTS]
+        hrv = {"hrvSummary": dict(support.READY_HRV["hrvSummary"], lastNightAvg=hrv_last_night, weeklyAvg=80)}
+        return support.FakeGarmin(hrv=hrv, nights=nights,
+                                  rhr={"restingHeartRate": rhr_today, "lastSevenDaysAvgRestingHeartRate": 48})
+
+    def morning(self, garmin, bridge):
+        return self.task(self.ok("morning", "--channel", "watch", "--tz", support.TZ, "--now", self.NOW,
+                                 garmin=garmin, bridge=bridge), "morning_card")
+
+    def test_the_same_good_night_is_a_push_morning_with_readings_in_range(self):
+        task = self.morning(self.readings(70, 48), support.FakeBridge())
+        self.assertEqual(task["evidence"]["recovery_score"]["band"], "push")
+
+    def test_hrv_low_and_resting_hr_high_rule_out_a_push_card(self):
+        garmin, bridge = self.readings(60, 56), support.FakeBridge()
+        task = self.morning(garmin, bridge)
+        self.assertEqual(task["evidence"]["overnight_deviation"]["count"], 2)
+        scored = task["evidence"]["recovery_score"]
+        self.assertEqual((scored["score"], scored["band"], scored["capped"]), (66, "easy", True))
+        # The coach cannot raise the pose back to push.
+        code, out = self.submit(task, {"detail": "Feeling great; tempo today.", "sub": "Tempo 40min",
+                                       "state": "push", "headline": "PUSH IT"}, now=self.NOW, bridge=bridge)
+        self.assertEqual((code, out["field"], bridge.put_calls), (errors.exit_code(errors.CONFIG), "state", []))
+        code, out = self.submit(task, {"detail": "HRV low, resting HR up: easy today.", "sub": "Easy 30min"},
+                                now=self.NOW, bridge=bridge)
+        self.assertEqual(code, 0, out)
+        card = self.sent("morning", bridge)
+        self.assertEqual((card["state"], card["headline"]), ("easy", "RECOVERY 66/100"))
+
+
 class ScoreEvidenceTest(unittest.TestCase):
     TODAY = dt.date(2026, 1, 10)
 
