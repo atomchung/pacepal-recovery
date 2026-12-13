@@ -61,7 +61,7 @@ class ChatMirrorTest(support.CliCase):
         self.assertEqual((morning["result"], morning["ver"]), ("published", card["ver"]))
         # One message: today's card, then tonight's bedtime card that the same run put on Wrist Bridge.
         today, bedtime = result["chat_mirror"].split("\n\n")
-        self.assertEqual(today.splitlines()[0], f"Today's advice | {card['headline']}")
+        self.assertEqual(today.splitlines()[0], f"Today | {card['headline']}")
         for text in (card["sub"], card["detail"], "Recovery 72/100", "HRV 70 ms", "Resting HR 50 bpm",
                      "Sleep 6h 00m", f"Card v{card['ver']}"):
             self.assertIn(text, today)

@@ -46,7 +46,7 @@ class FaceUpdateTest(support.CliCase):
         result = self.morning_job()
         paragraphs = result["chat_mirror"].split("\n\n")
         self.assertEqual(paragraphs[-1], reminder())
-        self.assertTrue(paragraphs[0].startswith("Today's advice | "), paragraphs)
+        self.assertTrue(paragraphs[0].startswith("Today | "), paragraphs)
         # Told once for this release: not in the conversation that follows, nor in a later job's copy.
         self.assertNotIn("face_update", self.preview())
         self.assertNotIn("face_update", self.ok("watch-status", "--tz", TZ))
