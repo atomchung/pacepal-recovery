@@ -11,6 +11,7 @@ pass its kind to `pair --host KIND` and `setup`.
 | Jobs | Routines | Scheduled tasks | Scheduled tasks and one hook |
 | Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
 | User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
+| Daily questions | One question card holding every question | The options listed; a reply of numbers or words | One question per message with tappable options (below) |
 
 On Grok and Dot each run can start on a fresh machine, so issue the code with
 `pair --host KIND --print-token` and store its token in Secrets in that turn.
@@ -25,6 +26,10 @@ with their translated labels and put the embed token it returns in the reply. Ma
 only one in the reply, and wait for the answer before you go on: a tap arrives as the user's next
 message with the label's text, and a typed answer counts the same. The buttons allow one choice, so
 each set answers one request.
+
+**Daily questions.** Send the first open question with its options as `muse.create_options`. When the
+answer arrives, record it with `--question ID` as [journal.md](journal.md) describes, then send the next open
+question from `journal today --date FOR_DATE`, until none is left or the user moves on.
 
 **Garmin key.** Muse keeps keys in connectors instead of Secrets. Create a custom connector for
 `personal.connectapi.garmin.com` with placement `custom_header:Authorization`. Muse sends the stored

@@ -272,11 +272,16 @@ def journal_change(args, path, personal, questions, by_date, log_path, today):
             in_set = {q["id"] for q in questions}
             if args.question and args.question not in library and args.question not in in_set:
                 raise journal.JournalError(f"{args.question} is not in the library; pass --custom")
-            metrics = readings.read(readings.path_for(log_path))
-            links = journal.links(questions, by_date, metrics, today - dt.timedelta(days=1))
-            out["change"] = journal_changes.add_question(personal, library, item, today, links)
-            if out["change"] is None:
-                out["status"] = "unchanged"
+            if not (path or target.exists() or by_date):
+                # The onboarding answer: the first set holds it third, before the fill.
+                personal = journal.first_set(personal.get("lang"), named=item)
+                out["first_set"] = True
+            else:
+                metrics = readings.read(readings.path_for(log_path))
+                links = journal.links(questions, by_date, metrics, today - dt.timedelta(days=1))
+                out["change"] = journal_changes.add_question(personal, library, item, today, links)
+                if out["change"] is None:
+                    out["status"] = "unchanged"
         elif args.kind == "rewrite":
             options = json.loads(args.options or "null")
             usual = [u.strip() for u in (args.usual or "").split(",") if u.strip()]
@@ -286,6 +291,8 @@ def journal_change(args, path, personal, questions, by_date, log_path, today):
     except (ValueError, readings.ReadingsError) as err:
         raise config_error(f"invalid change: {err}") from None
     journal.save_personal(target, personal)
+    if args.kind == "add":
+        state.mark_onboarding(journal_choice_at=int(time.time()))  # the setup question is answered
     resolved, _ = journal.validate_personal(personal, library)
     out.update(journal_path=str(target), questions=[q["id"] for q in resolved],
                set_digest=journal.set_digest(resolved, include_period=True))

@@ -67,8 +67,8 @@ Every recovery reading or workout review you write in chat has this shape:
 2. **Line 2:** the date of the data, then the numbers against the user's ranges.
 3. **At most two more short lines:** the reason, or a labelled estimate.
 
-Each line is one or two sentences. Add pending journal questions or more detail after these lines
-only when they help. A reported symptom replaces this shape with the one under Safety.
+Each line is one or two sentences. Then any weekly review and daily questions; more detail only when
+it helps. A reported symptom replaces this shape with the one under Safety.
 
 ## Safety
 

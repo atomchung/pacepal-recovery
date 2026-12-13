@@ -2,8 +2,8 @@
 
 Read this for a `morning_chat`, `activity_chat`, `bedtime_chat` or `pairing_replaced` task, a
 bedtime question, or journal answers. Write chat messages in the shape from SKILL.md's "Replying in
-chat". A `morning_chat` task that carries `journal_ask` also asks those questions after the
-reading, as [journal.md](journal.md) describes.
+chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them after the reading,
+as [journal.md](journal.md) describes.
 
 **Submitting a chat task.** Write the message from the task's `evidence`. Submit `delivered` as the
 task's `input` describes: in a job run once the host confirms it sent the message; in a
@@ -11,7 +11,7 @@ conversation, where your final reply is the only way to the user, with the messa
 `skip` when nothing goes to the user. Either way the item is not offered again today.
 
 **A fact to check.** A fact in `private_context` marked `review: true` has had no end date for a
-week. End the message with its `question`, in the language of the conversation. Submitting
+week. End the reading with its `question`, in the language of the conversation. Submitting
 `delivered` records the question (a `--preview` records it when it hands the fact over), so it is
 never asked again; with no answer a fact simply expires.
 

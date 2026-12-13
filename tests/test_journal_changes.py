@@ -1,5 +1,6 @@
 import copy
 import datetime as dt
+import json
 import unittest
 
 import support  # noqa: F401  (puts scripts/ on sys.path)
@@ -244,6 +245,16 @@ class ChangeCommandTest(support.CliCase):
 
     def today(self, now="2026-12-15T08:00:00"):
         return self.call("journal", "today", "--tz", "Asia/Taipei", "--now", now)[1]
+
+    def test_the_onboarding_answer_goes_third_in_the_first_set(self):
+        code, out = self.change("--kind", "add", "--question", "stress")
+        self.assertEqual((code, out["first_set"]), (0, True))
+        self.assertEqual(out["questions"], ["symptoms", "feel_today", "stress", "alcohol", "caffeine_last"])
+        self.assertNotIn("changes", json.loads((self.root / "journal.json").read_text()))
+        # Once a set is saved, a mention replaces the weakest question instead.
+        code, out = self.change("--kind", "add", "--question", "late_meal")
+        self.assertEqual((code, out["change"]["kind"]), (0, "add"))
+        self.assertNotIn("first_set", out)
 
     def test_misfit_twice_then_rewrite_on_the_default_set(self):
         code, out = self.change("--kind", "misfit", "--question", "late_meal", now="2026-12-10T20:00:00")
