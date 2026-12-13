@@ -66,6 +66,7 @@ _INPUT = {
                     "rules": ["The program computed the recovery score (evidence recovery_score); its pose is the "
                               "highest the card can show. Without headline the face shows the score.",
                               "An easier state needs a headline that says why.",
+                              "The headline matches the pose: an easy-day conclusion is not a push pose.",
                               "Without a recovery score in the evidence, headline is required and state is easy or rest."]},
         "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
     },
