@@ -22,6 +22,7 @@ import cards  # noqa: E402
 import cli  # noqa: E402
 import coach  # noqa: E402
 import errors  # noqa: E402
+import recovery_score  # noqa: E402
 import evidence  # noqa: E402
 import garmin_client  # noqa: E402
 import http_client  # noqa: E402
@@ -70,7 +71,12 @@ class Case(support.CliCase):
         return self.prepared("morning", "--channel", "watch", "--tz", TZ, "--now", now, *extra, **kwargs)
 
     def publish_morning(self, answer, *extra, now=f"{DAY}T09:00", bridge=None, garmin=None):
-        """Prepare today's morning card and submit answer; returns (code, output, bridge)."""
+        """Prepare today's morning card and submit answer; returns (code, output, bridge).
+
+        An answer's recovery_score stands for the program's score: it is pinned and left out of the answer."""
+        if "recovery_score" in answer:
+            answer = dict(answer)
+            self.pin_score(answer.pop("recovery_score"))
         bridge = bridge or FakeBridge()
         task = self.morning_task(*extra, now=now, bridge=bridge, garmin=garmin)
         code, out = self.submit(task, answer, now=now, bridge=bridge, garmin=garmin)
@@ -461,7 +467,9 @@ class MorningCardTest(Case):
         self.assertEqual(code, 0)
         self.assertFalse([c for c in bridge.checkin_calls if c["slot"] == "morning"])
         card = self.sent("morning", bridge)
-        self.assertEqual((card["state"], card["tone"], card["headline"]), ("easy", "neutral", "WALK TODAY"))
+        # The program still scores the morning from sleep and resting HR; the agent's headline stays.
+        score = card["recovery_data"]["score"]
+        self.assertEqual((card["state"], card["headline"]), (recovery_score.band(score), "WALK TODAY"))
         self.assertNotIn("HRV", card["detail"])
         assert_card_valid(self, "morning", card)
 
@@ -553,13 +561,15 @@ class MorningCardTest(Case):
                                  (state_, tone, headline, sub))
                 assert_card_valid(self, "morning", card)
 
-    def test_a_state_off_the_score_band_needs_a_headline(self):
+    def test_a_state_off_the_score_band_needs_a_headline_and_can_only_be_easier(self):
+        self.pin_score(50)
         task = self.morning_task()
-        code, out = self.submit(task, {"detail": "Keep today easy.", "recovery_score": 80, "state": "rest",
-                                       "sub": "Rest today"}, now=f"{DAY}T09:00")
+        code, out = self.submit(task, {"detail": "Keep today easy.", "state": "rest", "sub": "Rest today"},
+                                now=f"{DAY}T09:00")
         self.assertEqual((code, out["field"]), (CONFIG, "headline"))
-        code, out = self.submit(task, {"detail": "Keep today easy.", "sub": "Rest today"}, now=f"{DAY}T09:00")
-        self.assertEqual((code, out["field"]), (CONFIG, "headline"))
+        code, out = self.submit(task, {"detail": "Go hard.", "state": "push", "headline": "PUSH IT",
+                                       "sub": "Tempo 40min"}, now=f"{DAY}T09:00")
+        self.assertEqual((code, out["field"]), (CONFIG, "state"))
         self.assertFalse(self.bridge.put_calls)
 
     def test_card_sends_the_recovery_numbers_the_evidence_has(self):
@@ -571,7 +581,8 @@ class MorningCardTest(Case):
         assert_card_valid(self, "morning", card)
         code, _, bridge = self.publish_morning({"detail": "Keep today easy.", "sub": "Easy 30min",
                                                 "headline": "KEEP IT EASY"}, garmin=FakeGarmin(hrv={}))
-        self.assertEqual(self.sent("morning", bridge)["recovery_data"], {"rhr_bpm": 50, "sleep_min": 360})
+        numbers = self.sent("morning", bridge)["recovery_data"]
+        self.assertEqual((numbers.pop("score") >= 0, numbers), (True, {"rhr_bpm": 50, "sleep_min": 360}))
 
     def test_recovery_data_keeps_whole_numbers_within_the_contract(self):
         self.assertEqual(cards.recovery_data(score=100, hrv_ms=47.6, rhr_bpm=19, sleep_min=None),

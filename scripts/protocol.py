@@ -45,16 +45,15 @@ _ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
 _FIELDS = {
     "detail": f"the recommendation, 1-{MAX_DETAIL} characters and {_ONE_PAGE}",
     "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese",
-    "recovery_score": "your 0-100 recovery assessment; sets the pose (67+ push, 34-66 easy, 0-33 rest) and the "
-                      "Recovery data score",
     "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese",
     "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}, the activity named in '
                'card_lang; the unit is added',
-    "state": "pose: push, easy or rest",
+    "state": "pose: push, easy or rest; never above the pose of today's recovery score (67+ push, 34-66 easy, "
+             "0-33 rest)",
     "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
     "today": "today's advice rewritten for the rest of the day, as an object with the morning_refresh fields "
-             "(detail, sub or suggest, and optionally headline, state, recovery_score, plan); only when the "
+             "(detail, sub or suggest, and optionally headline, state, plan); only when the "
              "evidence has morning_context; leave it out when today's advice does not change",
     "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
                "only when the evidence has bedtime_context; leave it out to keep the card",
@@ -62,19 +61,23 @@ _FIELDS = {
 }
 _INPUT = {
     "morning_card": {
-        "publish": {"required": ["detail", "headline or recovery_score", "sub or suggest"],
-                    "optional": ["state", "plan", "recovery_score", "headline"],
-                    "rules": ["A state that differs from the recovery_score pose needs a headline.",
-                              "The headline matches the pose: an easy-day conclusion is not a push pose."]},
+        "publish": {"required": ["detail", "sub or suggest"],
+                    "optional": ["state", "plan", "headline"],
+                    "rules": ["The program computed the recovery score (evidence recovery_score); its pose is the "
+                              "highest the card can show. Without headline the face shows the score.",
+                              "An easier state needs a headline that says why.",
+                              "The headline matches the pose: an easy-day conclusion is not a push pose.",
+                              "Without a recovery score in the evidence, headline is required and state is easy or rest."]},
         "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
     },
     "morning_refresh": {
         "publish": {"required": ["detail", "sub or suggest"],
-                    "optional": ["headline", "state", "recovery_score", "plan"],
+                    "optional": ["headline", "state", "plan"],
                     "rules": ["The card replaces today's advice: on the face when the evidence says on_face, "
                               "otherwise quietly on the long-press.",
                               "Leave out headline so the face keeps the morning's call; send one only with a "
-                              "changed pose (state or recovery_score), which needs it."]},
+                              "changed state, which needs it. The morning's recovery score "
+                              "(current_card recovery_score) stays and caps the state."]},
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {
@@ -98,7 +101,7 @@ _INPUT = {
 # detail (cards.NO_OVERNIGHT_OPENING), so the agent writes neither.
 _NO_OVERNIGHT_DATA_CARD = {
     "publish": {"required": ["detail", "headline"],
-                "optional": ["state", "plan", "recovery_score"],
+                "optional": ["state", "plan"],
                 "rules": ["The watch says there is no data for last night: it writes the face's second line and "
                           "opens detail with it, so keep detail to 35 characters with Chinese, 61 otherwise."]},
     "skip": _INPUT["morning_card"]["skip"],

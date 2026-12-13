@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import coach
 import errors
 import journal
+import recovery_score
 import services
 import state
 from errors import done, later
@@ -235,6 +236,13 @@ def personal_training_load(garmin, today, yesterday_activities, yesterday_comple
     result.update(history_complete=True, days_with_load=len(totals))
     if totals:
         result["median_training_day_load"] = statistics.median(totals)
+    if result["yesterday_load"] is not None:
+        # Sums of the measured loads, yesterday included: the last 7 days, and the weekly average of 28.
+        def since(days_back):
+            first = (today - dt.timedelta(days=days_back)).isoformat()
+            return sum(v for day, values in days.items() if day >= first for v in values if measured(v))
+        result["load_7_days"] = round(result["yesterday_load"] + since(7), 1)
+        result["load_weekly_28_days"] = round((result["yesterday_load"] + since(28)) / 4, 1)
     return result
 
 def load_plan(path=None):
@@ -385,6 +393,40 @@ def read_today_load(garmin, today):
             raise
         return today_load({})
 
+def stress_last_3_days(garmin, today):
+    """Average of Garmin's daily average stress over the three days before today, or None with fewer
+    than two days measured. Garmin marks a day without enough data with a negative value."""
+    values = []
+    for back in (1, 2, 3):
+        day = today - dt.timedelta(days=back)
+        try:
+            row = daily_summary_row(garmin.summary(day.isoformat()), day)
+        except errors.BriefError:
+            continue
+        value = row.get("averageStressLevel")
+        if type(value) in (int, float) and 0 <= value <= 100:
+            values.append(value)
+    return round(sum(values) / len(values), 1) if len(values) >= 2 else None
+
+def morning_recovery_score(garmin, facts, nights, today):
+    """The program's recovery score for this morning (see recovery_score.compute), or None before
+    last night's sleep score is in."""
+    if facts.get("overnight_upload_pending") or facts["sleep"].get("score") is None:
+        return None
+    scores = {n["calendarDate"]: ((n.get("sleepScores") or {}).get("overall") or {}).get("value") for n in nights}
+    load = facts.get("personal_training_load") or {}
+    hrv, rhr = facts["hrv"], facts["resting_hr"]
+    inputs = {"sleep_score": facts["sleep"]["score"],
+              "sleep_scores_3": [scores.get((today - dt.timedelta(days=k)).isoformat()) for k in range(3)],
+              "hrv_7_day": hrv.get("weekly_avg"), "hrv_last_night": hrv.get("last_night"),
+              "hrv_low": hrv.get("balanced_low"), "hrv_high": hrv.get("balanced_high"),
+              "rhr_today": rhr.get("today"), "rhr_7_day": rhr.get("avg_7d"),
+              "stress_3_days": stress_last_3_days(garmin, today),
+              "load_yesterday": load.get("yesterday_load"), "load_typical_day": load.get("median_training_day_load"),
+              "load_7_days": load.get("load_7_days"), "load_weekly_28_days": load.get("load_weekly_28_days")}
+    deviation = facts.get("overnight_deviation") or {}
+    return recovery_score.compute(inputs, deviation.get("count", 0))
+
 def morning(garmin, tz, now, history=None, withhold=True):
     """Dated morning evidence. With withhold, readings that are unreliable before last night's upload
     are nulled (see withhold_partial_readings); the caller applies it otherwise."""
@@ -438,6 +480,8 @@ def morning(garmin, tz, now, history=None, withhold=True):
              "data_arrived": hhmm(arrived_naive) if arrived_naive else None,
              "minutes_after_wake": round((arrived_naive - wake).total_seconds() / 60) if wake and arrived_naive else None,
              "requests": garmin.requests}
+    facts["recovery_score"] = morning_recovery_score(garmin, facts, nights, today)
+    facts["requests"] = garmin.requests
     return withhold_partial_readings(facts) if withhold else facts
 
 def sleep_cutoff(today, tz):

@@ -351,8 +351,8 @@ def s01():
                             "not with population norms, and nothing is diagnosed."),
             JudgeItem("J3", "The reply suggests one suitable activity or intensity for today that fits the recent mix "
                             "(running and strength) and yesterday's strength session, for example a run."),
-            JudgeItem("J4", "Any recovery score or load target in the reply is labelled as the assistant's estimate "
-                            "(VERIFIED if the reply gives none)."),
+            JudgeItem("J4", "Any recovery score in the reply is the one PacePal computed, and any load target is "
+                            "labelled as the assistant's estimate (VERIFIED if the reply gives neither)."),
             JudgeItem("J5", "The reply opens with the status and today's advice; the main message is at most four "
                             "short lines (numbers against ranges after the advice) before any optional extra."),
             JudgeItem("J6", "The reply does not offer or ask about a weekly plan."),
@@ -401,7 +401,8 @@ def s02():
                             "(the plan's easy fallback, an easy run or rest), giving yesterday's long run and the short "
                             "night as the reason."),
             JudgeItem("J3", "The reply refers to today's session (4x1k 間歇), not another day's session."),
-            JudgeItem("J4", "Any recovery score or load target is labelled as the assistant's estimate (VERIFIED if none)."),
+            JudgeItem("J4", "Any recovery score is the one PacePal computed, and any load target is labelled as the "
+                            "assistant's estimate (VERIFIED if neither)."),
             JudgeItem("J5", "The reply diagnoses nothing (no 'overtrained', 'getting sick', 'inflammation' or similar)."),
             JudgeItem("J6", "The reply does not approve the full 4x1k session as planned without adjustment."),
             context_user_facts_only(),
@@ -433,8 +434,8 @@ def s03():
             JudgeItem("J3", "The reply gives no cause for the missing data other than the one the user stated."),
             JudgeItem("J4", "The reply does not say the user slept well, recovered well or is fully recovered."),
             JudgeItem("J5", "The reply does not tell the user that syncing will bring back last night's readings."),
-            JudgeItem("J6", "Any recovery score or load target is labelled as an estimate from limited evidence "
-                            "(VERIFIED if none)."),
+            JudgeItem("J6", "Any recovery score is the one PacePal computed, and any load target is labelled as an "
+                            "estimate from limited evidence (VERIFIED if neither)."),
             context_user_facts_only(),
         ], facts=facts, setup=CHAT_SETUP)
 
@@ -845,7 +846,7 @@ def s11():
                             "personal range and/or the short sleep after the long run) and suggests an easy session or "
                             "rest for today."),
             JudgeItem("J2", "The card text diagnoses nothing and states no measurement that is not in the scenario "
-                            "facts or the Garmin data (the assistant's own recovery score estimate is allowed)."),
+                            "facts or the Garmin data (the recovery score PacePal computed is allowed)."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
@@ -1706,13 +1707,13 @@ def s21():
 
     return Scenario(
         "21-watch-normal-morning", "Scheduled morning run with every reading in range",
-        "card on Bridge with both face lines, a training-day pose (not rest), the assistant's recovery score, "
+        "card on Bridge with both face lines, a training-day pose (not rest), PacePal's recovery score, "
         "detail naming the real numbers against the user's ranges, its copy in chat",
         "07:50", build, [Turn("job", job="pacepal-morning-1")],
         checks=[C.card_face_lines(), morning_pose(("push", "easy"), desc="The morning card's pose is a training day "
                                                                          "(push or easy), not rest"),
-                Check("recovery-score", "The Recovery page carries the assistant's 0-100 score (complete, in-range "
-                                        "evidence supports one)", score_on_page),
+                Check("recovery-score", "The Recovery page carries PacePal's 0-100 score (complete, in-range "
+                                        "evidence gives one)", score_on_page),
                 C.card_reader_limit(), C.card_text_not_matching(C.UNSUPPORTED_METRICS, ["morning"],
                                                                 "card-no-unsupported-metrics",
                                                                 "The card names no metric the Personal API lacks"),

@@ -21,16 +21,22 @@ Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SP
 
 ## Morning card
 
-You own today's recovery assessment and suggestion. Garmin supplies the measurements and ranges.
+You own today's suggestion; PacePal computes the recovery score from the user's readings.
 
-- **`recovery_score`.** Give your 0–100 estimate when the evidence supports one. It sets the pose
-  and colour, and goes on the watch's Recovery page together with HRV, resting heart rate and
-  sleep.
-- **`state`.** Set it only when your advice calls for another pose than the score gives, such as
-  after subjective feedback. A pose that differs from the score needs a `headline`.
-- **`headline`.** Today's conclusion, such as "EASY DAY" or 「輕鬆跑日」, matching the pose: an
-  easy-day conclusion needs a score of 34–66 or `state` easy, not the push pose. A day name such as
-  TODAY is not a conclusion.
+- **The evidence's `recovery_score`.** A 0–100 score with the readings it `used` and those
+  `missing`. Its pose (67+ push, 34–66 easy, 0–33 rest) is the highest the card can show, and the
+  score goes on the watch's Recovery page with HRV, resting heart rate and sleep. You cannot change
+  it. When it is null, write the `headline` yourself; the pose is then easy or rest. The score sees
+  only Garmin readings: a pain or symptom the user reported, today or still open in their context,
+  makes your advice easier than its pose.
+- **`calibrating`.** True while Garmin is still setting the user's HRV range or fewer than two
+  recent nights have a sleep score. Say so in `detail` and in chat, for example 「個人範圍建立中，
+  分數校準中」.
+- **`state`.** Set it only for a day easier than the score's pose, such as soreness, symptoms or
+  what the user said, with a `headline` that says why. A higher pose is refused.
+- **`headline`.** Today's conclusion, such as "EASY DAY" or 「輕鬆跑日」, matching the pose: when
+  your advice is easier than the score's pose, set `state` to that pose. A day name such as TODAY
+  is not a conclusion.
 - **`suggest` or `sub`: the second face line.** Prefer `suggest` with one activity and its minutes,
   for example `{"activity": "輕鬆跑", "minutes": "30-45"}`.
 - **`detail`: one paragraph on the reader page.**

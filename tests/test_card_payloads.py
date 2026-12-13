@@ -41,7 +41,12 @@ class CardPayloadTest(support.CliCase):
                 support.assert_card_valid(self, slot, card)
 
     def morning(self, answer, *, lang=None, plan=None):
-        """Prepare today's morning card and submit an answer; returns (code, output, bridge)."""
+        """Prepare today's morning card and submit an answer; returns (code, output, bridge).
+
+        An answer's recovery_score stands for the program's score: it is pinned and left out of the answer."""
+        if "recovery_score" in answer:
+            answer = dict(answer)
+            self.pin_score(answer.pop("recovery_score"))
         bridge = support.FakeBridge(lang=lang)
         extra = ("--plan", plan) if plan else ()
         task = self.task(self.ok("morning", "--channel", "watch", "--tz", TZ, "--now", NOW, *extra, bridge=bridge),
@@ -70,31 +75,66 @@ class CardPayloadTest(support.CliCase):
                 self.assertEqual((card["state"], card["tone"]), (state, tone))
                 self.assertEqual(card["headline"], f"RECOVERY {score}/100")
 
-    def test_explicit_morning_state_wins_over_the_score(self):
+    def test_an_easier_state_with_a_headline_overrides_the_scores_pose(self):
         for state in ("push", "easy", "rest"):
             with self.subTest(state=state):
-                card = self.morning_card({"recovery_score": 50, "state": state, "headline": "MY CALL"})
+                card = self.morning_card({"recovery_score": 80, "state": state, "headline": "MY CALL"})
                 self.assertEqual(card["state"], state)
                 self.assertEqual(card["tone"], LIMITS["default_tone_by_state"][state])
 
-    def test_a_state_that_differs_from_the_score_band_needs_a_headline(self):
+    def test_a_state_above_the_scores_pose_is_refused(self):
+        for score, state in ((50, "push"), (20, "easy"), (20, "push")):
+            with self.subTest(score=score, state=state):
+                code, out, bridge = self.morning({"detail": "Go.", "sub": "Tempo 40min", "headline": "MY CALL",
+                                                  "recovery_score": score, "state": state})
+                self.assertEqual((code, out["field"]), (errors.exit_code(errors.CONFIG), "state"))
+                self.assertIn("the score sets the highest pose", out["error"]["message"])
+                self.assertEqual(bridge.put_calls, [])
+
+    def test_without_a_score_the_highest_pose_is_easy(self):
+        code, out, bridge = self.morning({"detail": "Go.", "sub": "Tempo 40min", "headline": "MY CALL",
+                                          "recovery_score": None, "state": "push"})
+        self.assertEqual((code, out["field"], bridge.put_calls), (errors.exit_code(errors.CONFIG), "state", []))
+        self.assertIn("needs a recovery score", out["error"]["message"])
+        for state in ("easy", "rest"):
+            with self.subTest(state=state):
+                code, out, bridge = self.morning({"detail": "Keep it light.", "sub": "Walk 30min", "headline": "MY CALL",
+                                                  "recovery_score": None, "state": state})
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.sent("morning", bridge)["state"], state)
+
+    def test_an_easier_state_needs_a_headline(self):
         code, out, bridge = self.morning({"detail": "Keep today easy.", "sub": "Easy 30min",
-                                          "recovery_score": 50, "state": "push"})
+                                          "recovery_score": 80, "state": "easy"})
         self.assertEqual((code, out["error"]["kind"], out["field"]), (errors.exit_code(errors.CONFIG), "config",
                                                                      "headline"))
-        self.assertIn("differs from the recovery_score pose", out["error"]["message"])
+        self.assertIn("easier than the pose of today's recovery score", out["error"]["message"])
         self.assertEqual(bridge.put_calls, [])
-        # The same band needs no headline of its own.
+        # The score's own pose needs no headline of its own.
         card = self.morning_card({"recovery_score": 50, "state": "easy"})
         self.assertEqual((card["state"], card["headline"]), ("easy", "RECOVERY 50/100"))
 
+    def test_the_agents_recovery_score_is_ignored(self):
+        self.pin_score(80)
+        bridge = support.FakeBridge()
+        task = self.task(self.ok("morning", "--channel", "watch", "--tz", TZ, "--now", NOW, bridge=bridge),
+                         "morning_card")
+        code, out = self.submit(task, {"detail": "Keep today easy.", "sub": "Easy 30min", "recovery_score": 20},
+                                now=NOW, bridge=bridge)
+        self.assertEqual(code, 0, out)
+        card = self.sent("morning", bridge)
+        self.assertEqual((card["state"], card["headline"], card["recovery_data"]["score"]),
+                         ("push", "RECOVERY 80/100", 80))
+
     def test_morning_without_a_score_is_a_neutral_easy_card(self):
+        self.pin_score(None)
         card = self.morning_card({"headline": "KEEP IT EASY"})
         self.assertEqual((card["state"], card["tone"]), ("easy", "neutral"))
         self.assertEqual((card["headline"], card["sub"]), ("KEEP IT EASY", "Easy 30min"))
         self.assertNotIn("score", card.get("recovery_data", {}))
 
     def test_morning_without_a_score_or_headline_is_refused(self):
+        self.pin_score(None)
         code, out, bridge = self.morning({"detail": "Keep today easy.", "sub": "Easy 30min"})
         self.assertEqual((code, out["field"]), (errors.exit_code(errors.CONFIG), "headline"))
         self.assertIn("publish needs headline", out["error"]["message"])
@@ -103,14 +143,15 @@ class CardPayloadTest(support.CliCase):
         self.assertEqual(self.sent("morning", bridge), None)
 
     def test_a_refused_answer_can_be_corrected_on_the_same_task(self):
+        self.pin_score(None)
         bridge = support.FakeBridge()
         task = self.task(self.ok("morning", "--channel", "watch", "--tz", TZ, "--now", NOW, bridge=bridge))
         code, _ = self.submit(task, {"detail": "Keep today easy.", "sub": "Easy 30min"}, now=NOW, bridge=bridge)
         self.assertEqual(code, errors.exit_code(errors.CONFIG))
-        code, out = self.submit(task, {"detail": "Keep today easy.", "sub": "Easy 30min", "recovery_score": 70},
+        code, out = self.submit(task, {"detail": "Keep today easy.", "sub": "Easy 30min", "headline": "EASY DAY"},
                                 now=NOW, bridge=bridge)
         self.assertEqual((code, out["actions_taken"][0]["result"]), (0, "published"))
-        code, again = self.submit(task, {"detail": "Again.", "sub": "Easy 30min", "recovery_score": 70},
+        code, again = self.submit(task, {"detail": "Again.", "sub": "Easy 30min", "headline": "EASY DAY"},
                                   now=NOW, bridge=bridge)
         self.assertEqual((code, again["status"]), (errors.exit_code(errors.NOTHING_TO_DO), "already_submitted"))
         self.assertEqual(len([s for s, _ in bridge.put_calls if s == "morning"]), 1)

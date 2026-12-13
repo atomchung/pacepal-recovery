@@ -206,6 +206,7 @@ class FaceLineTest(support.CliCase):
         self.assertNotIn(card["headline"].upper(), coach.EMPTY_HEADLINES)
 
     def test_a_morning_card_without_its_face_lines_is_refused(self):
+        self.pin_score(None)  # with a score, the face's first line defaults to it
         for answer, field, message in (({}, "sub", "the face needs its second line"),
                                        ({"headline": "今天輕鬆練"}, "sub", "the face needs its second line"),
                                        ({"sub": "23:00 前睡"}, "headline", "publish needs headline")):

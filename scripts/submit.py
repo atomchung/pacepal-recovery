@@ -57,6 +57,7 @@ def parse_input(raw, kind, conversation=False):
     elif kind == "bedtime_card" and decision == "publish":
         allowed = {"detail", "headline", "sub"}
     elif decision == "publish":
+        # recovery_score is accepted and ignored: the program computes the score.
         allowed = {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"}
     elif conversation and decision == "delivered":
         allowed = {"message"}
@@ -143,9 +144,15 @@ def without_overnight_data(detail, lang):
     return text
 
 
-def morning_input(data, lang, sessions, current=None, unworn=False):
+POSE_ORDER = {"rest": 0, "easy": 1, "push": 2}
+
+
+def morning_input(data, lang, sessions, current=None, unworn=False, score=None):
     """The validated morning card fields; current: today's card when this is a refresh; unworn:
-    the card has no overnight data, so the program writes the second line and opens the detail."""
+    the card has no overnight data, so the program writes the second line and opens the detail;
+    score: the program's recovery score for a new morning card (a refresh keeps the card's).
+
+    The day's score sets the highest pose: state may only be easier, with a headline saying why."""
     detail = watch_text(data, "detail", MAX_DETAIL, reader=True)
     if detail is None:
         raise invalid("detail", "publish needs detail")
@@ -160,11 +167,18 @@ def morning_input(data, lang, sessions, current=None, unworn=False):
     plan = watch_text(data, "plan", MAX_PLAN, reader=True)
     if plan is not None and not sessions:
         raise invalid("plan", "plan needs an accepted session for this date")
-    score, pose = data.get("recovery_score"), data.get("state")
-    band = resolve_morning_card_style(None, score)[0] if score is not None else None
-    if pose is not None and band is not None and pose != band and headline is None:
-        raise invalid("headline", f"state {pose} differs from the recovery_score pose {band}; write the headline")
-    if current is not None and current.get("state") in MORNING_STATES and pose is None and score is None:
+    pose = data.get("state")
+    day_score = score if score is not None else ((current or {}).get("recovery_data") or {}).get("score")
+    band = resolve_morning_card_style(None, day_score)[0] if day_score is not None else None
+    if POSE_ORDER.get(pose, -1) > POSE_ORDER[band or "easy"]:
+        raise invalid("state", f"state {pose} is above the pose of today's recovery score {day_score} ({band}); "
+                               f"the score sets the highest pose, so send {band} or an easier one"
+                      if band else f"state {pose} needs a recovery score: without one today, send easy or rest")
+    keeps_pose = current is not None and pose == current.get("state")
+    if pose is not None and band is not None and pose != band and headline is None and not keeps_pose:
+        raise invalid("headline", f"state {pose} is easier than the pose of today's recovery score ({band}); "
+                                  "write the headline that says why")
+    if current is not None and current.get("state") in MORNING_STATES and pose is None:
         state_, tone = current["state"], current.get("tone") or resolve_morning_card_style(current["state"], None)[1]
     else:
         state_, tone = resolve_morning_card_style(pose, score)
@@ -179,7 +193,7 @@ def morning_input(data, lang, sessions, current=None, unworn=False):
         elif score is not None:
             headline = default_morning_headline(state_, lang, score)
         else:
-            raise invalid("headline", "publish needs headline (today's conclusion) or recovery_score")
+            raise invalid("headline", "publish needs headline (today's conclusion): there is no recovery score today")
     return {"detail": detail, "sub": sub, "headline": headline, "state": state_, "tone": tone,
             "recovery_score": score, **({"plan": plan} if plan else {})}
 
@@ -193,7 +207,8 @@ def morning_card(ctx, task, decision, data):
         return Step.stopped("morning", done("expired", f"the morning card for {today} can no longer be published"))
     lang = snap["card_lang"]
     unworn = bool(task["evidence"].get("no_overnight_data"))
-    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"), unworn=unworn)
+    score = None if unworn else (task["evidence"].get("recovery_score") or {}).get("score")
+    fields = morning_input(data, lang, task["evidence"].get("planned_sessions"), unworn=unworn, score=score)
     # The Recovery data page is last night's numbers, so a card without them has no page.
     numbers = None if unworn else morning_recovery_data(task["evidence"], fields["recovery_score"])
     card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, numbers=numbers)
