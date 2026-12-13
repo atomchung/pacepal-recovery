@@ -150,7 +150,7 @@ class WatchQuestionsTest(support.CliCase):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
         ask = self.task(result, "journal_chat")["evidence"]["journal_ask"]
         self.assertEqual([q["id"] for q in ask["questions"]], ["feel_today", "alcohol", "caffeine_last", "late_meal"])
-        self.assertNotIn("first", ask)
+        self.assertTrue(ask["first"])  # an answer from the chat is not a question card
 
     def test_questions_asked_today_are_not_asked_again(self):
         state.record_chat(DAY, "journal")

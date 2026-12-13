@@ -213,11 +213,11 @@ def run_journal(args):
     if args.journal_command == "record":
         for_date = args.date or journal.tap_date(args.reply) or (now.date() - dt.timedelta(days=1)).isoformat()
         # A reply about a day a card asked is read against that card's set, even after the set changed.
-        day = journal.asked_set(journal.asked_path(log_path), for_date)
-        current = questions
+        day = journal.asked_set(journal.asked_path(log_path), for_date, args.set_digest or None)
+        current, shown = questions, None
         if day is not None and args.set_digest in (None, "", day["set_digest"]):
-            questions, digest = day["questions"], day["set_digest"]
-        elif args.set_digest and args.set_digest != digest:
+            questions, digest, shown = day["questions"], day["set_digest"], day["shown"]
+        elif args.set_digest and args.set_digest != (day or {}).get("set_digest", digest):
             raise config_error("the question set changed; run journal today before recording", field="set_digest")
         # A question swapped out after its day was asked still takes that day's late answer.
         retired = journal.retired_questions(personal, journal.load_library())
@@ -236,7 +236,7 @@ def run_journal(args):
                     if not asked:
                         raise journal.JournalError(f"{args.question} is not in the question set")
                 else:
-                    asked = journal.reply_questions(questions, by_date, for_date, args.reply)
+                    asked = journal.reply_questions(questions, by_date, for_date, args.reply, shown)
                 reply = journal.parse_reply(args.reply, asked, known=known)
                 if reply["for_date"] and args.date and reply["for_date"] != args.date:
                     raise journal.JournalError(f"the taps describe {reply['for_date']}, not {args.date}")

@@ -67,8 +67,9 @@ class SwapTest(DailyChatCase):
         ask = task["evidence"]["journal_ask"]
         self.assertEqual([q["id"] for q in ask["questions"]],
                          ["symptoms", "feel_today", "screen_before_bed", "caffeine_last", "late_meal"])
-        self.assertEqual(ask["changes"], [{"on": DAY, "kind": "swap", "out": "alcohol", "in": "screen_before_bed",
-                                           "reason": "same_answer", "announced": False}])
+        self.assertEqual([{k: v for k, v in c.items() if k != "id"} for c in ask["changes"]],
+                         [{"on": DAY, "kind": "swap", "out": "alcohol", "in": "screen_before_bed",
+                           "reason": "same_answer", "announced": False}])
         # The new question counts from the day it is first asked about.
         saved = {q["id"]: q for q in self.saved_set()["questions"]}
         self.assertEqual(saved["screen_before_bed"]["since"], YESTERDAY)
@@ -89,8 +90,25 @@ class SwapTest(DailyChatCase):
 
 
 class LateReplyTest(DailyChatCase):
+    def delivered_card(self, day):
+        """The morning of `day`: the card published, then its question card delivered; its journal_ask."""
+        garmin, bridge = FakeGarmin(), FakeBridge()
+        card = self.task(self.run_morning(day, garmin, bridge=bridge), "morning_card")
+        after = self.ok("submit", "--task", card["task_id"], "--now", f"{day}T08:01",
+                        stdin={"detail": "Easy run today.", "sub": "Easy 30min"}, garmin=garmin, bridge=bridge)
+        questions = self.task(after, "journal_chat")
+        self.ok("submit", "--task", questions["task_id"], "--now", f"{day}T08:02", stdin={})
+        return questions["evidence"]["journal_ask"]
+
+    def record(self, *argv):
+        return self.call("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", *argv)
+
+    def last_row(self):
+        return [json.loads(line) for line in (pathlib.Path(state.state_dir()) / "journal-answers.jsonl")
+                .read_text().splitlines()][-1]
+
     def test_a_late_reply_after_a_swap_is_read_against_the_card_the_user_saw(self):
-        asked = self.task(self.morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        asked = self.delivered_card(YESTERDAY)
         self.assertEqual(asked["for_date"], "2026-01-08")
         card_ids = [q["id"] for q in asked["questions"]]
         self.assertEqual(card_ids[2], "alcohol")
@@ -98,27 +116,50 @@ class LateReplyTest(DailyChatCase):
                 "--question", "alcohol")
         swapped = self.task(self.morning(), "journal_chat")["evidence"]["journal_ask"]
         self.assertNotIn("alcohol", [q["id"] for q in swapped["questions"]])
+        # Another card for that day is prepared with the new set and never sent: it does not count.
+        import evidence
+        self.assertIsNotNone(evidence.daily_questions(dt.date.fromisoformat(YESTERDAY)))
 
         # Muse asks the rest of that day one by one: the day keeps the card's set and digest.
         today = self.ok("journal", "today", "--tz", TZ, "--now", f"{DAY}T21:00", "--date", "2026-01-08")
         self.assertEqual([q["id"] for q in today["questions"]], card_ids)
         self.assertEqual(today["set_digest"], asked["set_digest"])
         # The numbers follow the card's order, so the third one is the drinks the card asked about.
-        out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--date", "2026-01-08",
-                      "--set-digest", asked["set_digest"], "--reply", "1 4 2 1 1")
-        self.assertEqual(out["set_digest"], asked["set_digest"])
-        row = [json.loads(line) for line in (pathlib.Path(state.state_dir()) / "journal-answers.jsonl")
-               .read_text().splitlines()][-1]
-        self.assertEqual(row["answers"]["alcohol"], "1_2")
-        self.assertEqual(row["set_digest"], asked["set_digest"])
+        code, out = self.record("--date", "2026-01-08", "--reply", "1 4 2 1 1")
+        self.assertEqual((code, out["set_digest"]), (0, asked["set_digest"]), out)
+        self.assertEqual(self.last_row()["answers"]["alcohol"], "1_2")
+        self.assertEqual(self.last_row()["set_digest"], asked["set_digest"])
+        # A digest no card of that day carried is refused, not read against today's set.
+        code, out = self.record("--date", "2026-01-08", "--set-digest", "000000000000", "--reply", "1 4 2 1 1")
+        self.assertEqual(code, errors.exit_code(errors.CONFIG), out)
 
     def test_a_tap_from_the_old_card_lands_on_its_day_with_that_cards_digest(self):
-        asked = self.task(self.morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        asked = self.delivered_card(YESTERDAY)
         self.ok("journal", "change", "--tz", TZ, "--now", f"{YESTERDAY}T20:00", "--kind", "not_applicable",
                 "--question", "alcohol")
         self.morning()
-        out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--reply", "2026-01-08:alcohol=none")
-        self.assertEqual((out["for_date"], out["set_digest"]), ("2026-01-08", asked["set_digest"]))
+        code, out = self.record("--reply", "2026-01-08:alcohol=none")
+        self.assertEqual((code, out["for_date"], out["set_digest"]), (0, "2026-01-08", asked["set_digest"]), out)
+
+    def test_numbers_follow_the_questions_the_card_showed(self):
+        self.answer("2026-01-08", "symptoms=sore")  # told in the chat before the card
+        asked = self.delivered_card(YESTERDAY)
+        self.assertEqual([q["id"] for q in asked["questions"]], ["feel_today", "alcohol", "caffeine_last", "late_meal"])
+        self.record("--reply", "2026-01-08:late_meal=normal")  # one tap first
+        code, out = self.record("--date", "2026-01-08", "--reply", "3 1 2 1")  # then the card's four numbers
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.last_row()["answers"], {"feel_today": "3", "alcohol": "none",
+                                                      "caffeine_last": "before_14", "late_meal": "normal"})
+
+    def test_a_broken_snapshot_file_leaves_the_morning_and_replies_working(self):
+        for broken in ('{"days": [1]}', '{"days": {"2026-01-08": {"sets": {"x": {"questions": [null]}}}}}'):
+            with self.subTest(broken=broken):
+                (pathlib.Path(state.state_dir()) / "journal-answers-asked.json").write_text(broken)
+                self.assertIsNotNone(journal.asked_path(pathlib.Path(state.state_dir()) / "journal-answers.jsonl"))
+                self.assertIsNone(journal.asked_set(journal.asked_path(
+                    pathlib.Path(state.state_dir()) / "journal-answers.jsonl"), "2026-01-08"))
+                code, out = self.record("--date", "2026-01-08", "--answer", "symptoms=none")
+                self.assertEqual(code, 0, out)
 
 
 class CardCopyFirstTest(DailyChatCase):

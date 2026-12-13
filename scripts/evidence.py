@@ -905,8 +905,8 @@ def daily_questions(today, explicit=None):
     first, then the open questions come with the changes the card announces. None when every question
     is answered or the set cannot be read.
 
-    first: no answer was ever recorded and no question card went out yet, so the card adds that the
-    user can say in chat when a question does not fit."""
+    first: no question card went out yet, so the card adds that the user can say in chat when a
+    question does not fit."""
     for_date = today - dt.timedelta(days=1)
     try:
         with journal_set_lock():
@@ -929,16 +929,27 @@ def daily_questions(today, explicit=None):
     try:
         asked = journal.asked_path(log_path)
         with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
-            journal.record_asked(asked, for_date.isoformat(), questions)
+            journal.record_asked(asked, for_date.isoformat(), questions, [q["id"] for q in pending])
     except OSError:
         pass  # a late reply is then read against the set of its day of recording
     ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
     if changes:
         ask["changes"] = changes
-    if not by_date and not onboarding.load_marks(state.state_dir()).get("journal_first_card_at"):
+    if not onboarding.load_marks(state.state_dir()).get("journal_first_card_at"):
         ask["first"] = True
     return ask
+
+
+def mark_questions_delivered(ask, explicit=None):
+    """The question card `ask` went out: a later reply without a digest is read against its set."""
+    try:
+        path, _, _ = load_journal_set(explicit)
+        asked = journal.asked_path(journal_answers_path(path))
+        with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
+            return journal.mark_asked_delivered(asked, ask["for_date"], ask["set_digest"])
+    except (errors.BriefError, journal.JournalError, OSError, ValueError, KeyError):
+        return False
 
 
 def announce_journal_changes(changes, explicit=None):

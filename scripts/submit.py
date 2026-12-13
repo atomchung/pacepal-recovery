@@ -385,6 +385,8 @@ def followed_morning(task, decision):
             apple_health.record_prompt_shown(dt.date.fromisoformat(task["for_date"]))
     if facts.get("journal_ask"):
         state.record_chat(task["for_date"], "journal")
+        if decision == "delivered":
+            ev.mark_questions_delivered(facts["journal_ask"])
         if decision == "delivered" and facts["journal_ask"].get("changes"):
             ev.announce_journal_changes(facts["journal_ask"]["changes"])
         if decision == "delivered" and facts["journal_ask"].get("first"):
