@@ -9,7 +9,7 @@ import state
 from support import TZ
 from test_run_entrypoint import garmin, job_argv
 
-LATEST = face_update.LATEST_FACE_VERSION
+LATEST = "1.1.14"
 OLD = "1.1.10"
 MORNING = "2026-01-10T09:00:00+08:00"
 ANSWER = {"recovery_score": 72, "detail": "Slept well; a steady run fits today.", "sub": "Easy 40min"}
@@ -38,8 +38,8 @@ class FaceUpdateTest(support.CliCase):
     def preview(self):
         return self.ok("morning", "--preview", "--tz", TZ, "--now", MORNING)
 
-    def watch_reports(self, version, lang=None):
-        face_update.remember({"app_version": version, "watch_lang": lang})
+    def watch_reports(self, version, lang=None, latest=LATEST):
+        face_update.remember({"app_version": version, "latest_face_version": latest, "watch_lang": lang})
 
     def test_the_first_chat_copy_of_the_day_ends_with_it_once(self):
         self.bridge.app_version = OLD
@@ -68,9 +68,24 @@ class FaceUpdateTest(support.CliCase):
         self.watch_reports(OLD)
         self.assertEqual(face_update.notice(), reminder())
         self.assertIsNone(face_update.notice())
-        with mock.patch.object(face_update, "LATEST_FACE_VERSION", "1.1.20"):
-            self.assertEqual(face_update.notice(), reminder(latest="1.1.20"))
-            self.assertIsNone(face_update.notice())
+        self.watch_reports(OLD, latest="1.1.20")
+        self.assertEqual(face_update.notice(), reminder(latest="1.1.20"))
+        self.assertIsNone(face_update.notice())
+
+    def test_missing_or_null_latest_face_version_from_bridge_gets_none(self):
+        # Older Bridge without the latest_face_version key at all.
+        (state.state_dir() / face_update.FILE).unlink(missing_ok=True)
+        face_update.remember({"app_version": OLD, "watch_lang": "eng"})
+        self.assertIsNone(face_update.notice())
+        for latest in (None, "beta", "", f"{'9' * 5000}.1.1"):
+            with self.subTest(latest=latest):
+                (state.state_dir() / face_update.FILE).unlink(missing_ok=True)
+                self.watch_reports(OLD, latest=latest)
+                self.assertIsNone(face_update.notice())
+        # When Bridge later fails to report latest_face_version (None), keep the last known good value.
+        self.watch_reports(OLD, latest="1.1.14")
+        self.watch_reports(OLD, latest=None)
+        self.assertEqual(face_update.notice(), reminder(latest="1.1.14"))
 
     def test_with_the_chat_copy_off_the_next_conversation_carries_it(self):
         self.bridge.app_version = OLD
@@ -128,9 +143,8 @@ class FaceUpdateTest(support.CliCase):
     def test_it_is_in_the_card_language(self):
         self.watch_reports(OLD, "zht")
         self.assertEqual(face_update.notice(), reminder("zht"))
-        self.assertEqual(reminder("zht"), "你的 PacePal 錶面還是 1.1.10，最新是 1.1.13。在手錶上換到別的錶面再換回 "
+        self.assertEqual(reminder("zht"), "你的 PacePal 錶面還是 1.1.10，最新是 1.1.14。在手錶上換到別的錶面再換回 "
                                           "PacePal，就會更新。")
-        self.watch_reports(OLD, "eng")
-        with mock.patch.object(face_update, "LATEST_FACE_VERSION", "1.1.20"):
-            self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "07:00", "--lang", "zhs")
-            self.assertEqual(face_update.notice(), reminder("zhs", latest="1.1.20"))
+        self.watch_reports(OLD, "eng", latest="1.1.20")
+        self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", "cron", "--wake", "07:00", "--lang", "zhs")
+        self.assertEqual(face_update.notice(), reminder("zhs", latest="1.1.20"))

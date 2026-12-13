@@ -1,8 +1,9 @@
 """A one-line chat reminder when the watch runs an older PacePal face than the latest store release.
 
 Garmin installs a new face version only after a later watch sync, or when the user switches to another
-face and back; the face cannot tell that a newer version exists. Each Wrist Bridge status read remembers
-the version the watch reported, and the first chat message that goes out anyway ends with the reminder:
+face and back; the face cannot tell that a newer version exists. Each Wrist Bridge status read carries
+the watch's ``app_version`` and Bridge's cached ``latest_face_version`` from the public Connect IQ
+store API. We remember both, and the first chat message that goes out anyway ends with the reminder:
 a host job's chat_mirror as it is, or the `face_update` of a conversation's result, which the agent ends
 its reply with. Each release is mentioned once, so the reminder needs this machine's saved watch setup:
 a run on a fresh machine, or a user who left the watch path, is not reminded.
@@ -19,10 +20,6 @@ import errors
 import services
 import state
 
-# The newest PacePal version in the Garmin store. The watch reports the same X.Y.Z for the store app and
-# the Beta, so a Beta ahead of the store is never reminded. Raised when the store approves a new version
-# (journey-watch-face AGENTS.md).
-LATEST_FACE_VERSION = "1.1.13"
 FILE = "face_version.json"
 # A version older than this is not trusted: the watch may have updated since.
 FRESH_SECONDS = 36 * 3600
@@ -37,8 +34,16 @@ TEXT = {
 CONVERSATION_COMMANDS = ("morning", "bedtime", "activity", "watch-status")
 
 
+MAX_VERSION_LENGTH = 32
+
+
 def _version(text):
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text.strip()) if isinstance(text, str) else None
+    if not isinstance(text, str):
+        return None
+    trimmed = text.strip()
+    if len(trimmed) > MAX_VERSION_LENGTH:
+        return None
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", trimmed)
     return tuple(int(part) for part in match.groups()) if match else None
 
 
@@ -60,25 +65,38 @@ def _save(data):
 
 
 def remember(status):
-    """Keep the face version, language and when they were seen; a status without a version changes nothing."""
-    version = (status or {}).get("app_version")
-    if _version(version) is None:
+    """Keep the face version, latest store version, language and when they were seen."""
+    if not isinstance(status, dict):
+        return
+    version = status.get("app_version")
+    latest = status.get("latest_face_version")
+    valid_version = version.strip() if _version(version) is not None else None
+    valid_latest = latest.strip() if _version(latest) is not None else None
+    if valid_version is None and valid_latest is None:
         return
     data = _load()
     now = int(time.time())
-    if (data.get("app_version") != version or data.get("watch_lang") != status.get("watch_lang")
-            or not isinstance(data.get("seen_at"), int) or now - data["seen_at"] > 3600):
-        _save(dict(data, app_version=version, watch_lang=status.get("watch_lang"), seen_at=now))
+    next_version = valid_version if valid_version is not None else data.get("app_version")
+    next_latest = valid_latest if valid_latest is not None else data.get("latest_face_version")
+    next_lang = status.get("watch_lang") if valid_version is not None else data.get("watch_lang")
+    next_seen = now if valid_version is not None else data.get("seen_at")
+    if (data.get("app_version") != next_version
+            or data.get("latest_face_version") != next_latest
+            or data.get("watch_lang") != next_lang
+            or (valid_version is not None
+                and (not isinstance(data.get("seen_at"), int) or now - data["seen_at"] > 3600))):
+        _save(dict(data, app_version=next_version, latest_face_version=next_latest,
+                   watch_lang=next_lang, seen_at=next_seen))
 
 
 def notice(lang=None):
     """The reminder in the card language, once per release; None when the watch is current or unknown.
 
     Calling it counts as telling the user: put its sentence in a message that goes out."""
-    latest = LATEST_FACE_VERSION
     data = _load()
-    current, seen_at = data.get("app_version"), data.get("seen_at")
-    if (_version(current) is None or _version(current) >= _version(latest) or data.get("reminded") == latest
+    current, latest, seen_at = data.get("app_version"), data.get("latest_face_version"), data.get("seen_at")
+    if (_version(current) is None or _version(latest) is None
+            or _version(current) >= _version(latest) or data.get("reminded") == latest
             or not isinstance(seen_at, int) or time.time() - seen_at > FRESH_SECONDS
             or (services.saved_setup() or {}).get("channel") != "watch"):
         return None
