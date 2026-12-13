@@ -287,6 +287,16 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
     return step
 
 
+def chat_recheck_times(ctx):
+    """When a timer host runs the chat morning job again while last night's sleep is missing: the
+    watch path's rechecks around the usual wake time, without a wrist raise or Bridge wake."""
+    today = ctx.now.date()
+    history = ev.sleep_history(ctx.garmin, today)
+    anchor = ev.usual_wake_at(history["nights"], ctx.tz, today)
+    max_rechecks, _ = morning_wait_limits()
+    return ev.recheck_times(ctx.now_ts, ev.sleep_cutoff(today, ctx.tz), anchor, [], max_rechecks)
+
+
 def morning_chat(ctx, *, force=False):
     """Morning summary evidence for a chat message."""
     today = ctx.today
@@ -302,7 +312,11 @@ def morning_chat(ctx, *, force=False):
             return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
                                                 f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
         if not ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date()):
-            return Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
+            step = Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
+            if ctx.options.trigger == "timer":
+                recheck = chat_recheck_times(ctx)
+                step.retry_at = ctx.local(recheck[0]) if recheck else None
+            return step
         unworn = True
     # Readings withheld below still count as data having arrived.
     arrived = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
@@ -636,18 +650,18 @@ def after_activity_card(ctx):
 
 def update_notice(ctx, slot, mismatch, choices):
     """A host job whose command an older setup made still runs; once per job version, a chat task tells
-    the user what the update changed and offers to set the jobs up again. None when already told.
+    the user what the update changed and offers to set the jobs up again. None when already told or
+    when no change reaches this user's channel.
 
     The run's options apply each change's default (a flag the old command lacks); setting the jobs up
     again only keeps the commands current. This machine keeps the job version the user was told about;
     a host whose runs start on fresh machines hands the task out again, and the conversation shows it
     was sent. mismatch: services.job_mismatch; choices: the job's flags for setup."""
-    if state.update_notice_version() == services.JOBS_VERSION:
-        return None
-    evidence = {"kind": OUTDATED, "date": ctx.today, "job": slot, **mismatch, "job_choices": choices}
     changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
-    if changes:
-        evidence["changes"] = changes
+    if not changes or state.update_notice_version() == services.JOBS_VERSION:
+        return None  # nothing this user would notice, or already told
+    evidence = {"kind": OUTDATED, "date": ctx.today, "job": slot, **mismatch, "job_choices": choices,
+                "changes": changes}
     task = new_task(OUTDATED, for_date=ctx.today, evidence=evidence, options={})
     return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
 

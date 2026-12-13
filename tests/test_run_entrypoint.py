@@ -264,17 +264,21 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(task["evidence"]["job_choices"], {
             "--channel": "watch", "--trigger": "cron", "--tz": TZ, "--services": ["morning", "bedtime"],
             "--wake": "06:45"})
-        # Another version, or a setup flag missing from a command of this version.
-        for version in (services.JOBS_VERSION - 1, services.JOBS_VERSION + 1):
-            with self.subTest(version=version):
-                task = self.outdated("morning", "--jobs-version", str(version), *current)
-                self.assertEqual((task["evidence"]["jobs_version"], task["evidence"]["missing_flags"]), (version, []))
+        # A version-1 command missing a setup flag: the notice names both.
         for flag in ("--channel", "--trigger", "--services"):
             with self.subTest(missing=flag):
                 at = current.index(flag)
                 argv = current[:at] + current[at + (3 if flag == "--services" else 2):]
-                task = self.outdated("morning", *support.JOB, *argv)
-                self.assertEqual(task["evidence"]["missing_flags"], [flag])
+                task = self.outdated("morning", "--jobs-version", "1", *argv)
+                self.assertEqual((task["evidence"]["jobs_version"], task["evidence"]["missing_flags"]), (1, [flag]))
+        # No change since then reaches a watch user: the job runs without a notice.
+        for argv in (["--jobs-version", str(services.JOBS_VERSION - 1), *current],
+                     ["--jobs-version", str(services.JOBS_VERSION + 1), *current], [*support.JOB, *current[2:]]):
+            with self.subTest(argv=argv):
+                before = self.garmin.requests
+                res = self.ok("run", "morning", *argv, "--now", "2026-01-10T08:00:00+08:00")
+                self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card"])
+                self.assertGreater(self.garmin.requests, before)
 
     def test_an_outdated_watch_job_reports_failures_like_any_watch_job(self):
         argv = ["run", "morning", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--services", "morning",
@@ -308,7 +312,7 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_card", "setup_verified"])
 
     def test_a_fresh_host_runs_the_chat_command_without_saved_setup(self):
-        cmd = self.job(self.setup_jobs("chat", "cron")["required_triggers"], "pacepal-morning")
+        cmd = self.job(self.setup_jobs("chat", "cron")["required_triggers"], "pacepal-morning-1")
         (self.root / "services.json").unlink()
         argv = job_argv(cmd, "2026-01-10T08:00:00+08:00")
         self.assertFalse(cli.uses_bridge(cli.parse_args(argv)))
@@ -426,6 +430,29 @@ class RunEntrypointTest(support.CliCase):
         self.assertEqual(self.bridge.checkin_calls[-1]["result"], "awaiting_sleep")
         # Webhook and cron hosts are woken or scheduled anyway: no retry time.
         code, res = self.run_watch("morning", "2026-01-10T07:31:00+08:00", trigger="cron")
+        self.assertIsNone(res["retry_at"])
+
+    def test_a_chat_cron_host_checks_the_morning_until_sleep_arrives(self):
+        jobs = self.setup_jobs("chat", "cron")["required_triggers"]
+        morning = [j for j in jobs if j["service"] == "morning"]
+        self.assertEqual([j["time_local"] for j in morning], services.cron_morning_checkpoints("07:00"))
+        self.garmin = garmin(slept=False)
+        res = self.ok(*job_argv(morning[0], "2026-01-10T07:15:00+08:00"))
+        self.assertEqual(res["actions_taken"][0]["result"], "awaiting_sleep")
+        # Sleep reached Garmin later in the morning: the next check sends the summary.
+        self.garmin = garmin()
+        res = self.ok(*job_argv(morning[1], "2026-01-10T08:30:00+08:00"))
+        self.assertEqual([t["kind"] for t in res["tasks"]], ["morning_chat"])
+
+    def test_a_chat_timer_host_gets_the_next_recheck_as_retry_at(self):
+        morning = self.job(self.setup_jobs("chat", "timer")["required_triggers"], "pacepal-morning")
+        self.assertIs(morning.get("dynamic_retry"), True)
+        self.garmin = garmin(slept=False)
+        res = self.ok(*job_argv(morning, "2026-01-10T07:30:00+08:00"))
+        self.assertEqual((res["status"], res["actions_taken"][0]["result"]), ("done", "awaiting_sleep"))
+        self.assertRegex(res["retry_at"] or "", r"^2026-01-10T\d\d:\d\d\+08:00$")
+        # The last check before the cutoff schedules nothing later.
+        res = self.ok(*job_argv(morning, "2026-01-10T17:56:00+08:00"))
         self.assertIsNone(res["retry_at"])
 
     def test_run_morning_posts_bedtime_after_sleep_missing_cutoff(self):
