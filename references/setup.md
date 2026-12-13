@@ -38,8 +38,8 @@ the user's answers and the host job IDs, never credentials, codes or health read
 2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview` (watch path: while the watch pairs). A
-user who wanted one reading is done.
+Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
+path: while the watch pairs). A user who wanted one reading is done.
 
 ## Pair the watch
 
@@ -85,8 +85,8 @@ PacePal never asks questions or sends reminders on its own: create no journal or
    The jobs are in place when `gaps` is empty.
 
 End setup with a reply that tells the user what you created and each first run in their local
-time, the wake time used, how to change or stop it, and that they can ask any time, for example
-"how is my recovery today". On the watch path, add that you will tell them how the first run went.
+time, the wake time used, how to change or stop it, and that they can ask about recovery any time.
+On the watch path, add that you will tell them how the first run went.
 Ask only what a result's `next` asks: it says in which reply to ask about a wake time taken from
 Garmin.
 
