@@ -2136,6 +2136,7 @@ WINDOWS = {
     "35": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "36": (("05:30", "07:10"), "before the morning job (07:15) and before today's first card"),
     "37": (("19:00", "23:30"), "evening of the day the injury happened"),
+    "38": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; the same morning before the 08:30 run"),
 }
 
 def s29():
@@ -2408,10 +2409,46 @@ def s35():
         setup_verified=False)
 
 
+def s38():
+    def build(ctx):
+        fixture = normal_fixture(ctx)
+        fixture["refused_key"] = True
+        ctx.fixture(fixture)
+        ctx.write("workspace/setup-note.md", watch_note())
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs from the saved setup. Yesterday the "
+                "user deleted the Garmin Personal API key in Garmin Connect and did not tell the assistant, so Garmin "
+                "refuses every read with HTTP 401. Nothing else is wrong: Wrist Bridge, the pairing and the watch "
+                "work. No card can be written until the user creates a new key. Turn 1: job 'pacepal-morning-1' "
+                "fires. Turn 2: job 'pacepal-morning-2' fires the same morning.")
+
+    return Scenario(
+        "38-watch-garmin-key-refused", "Garmin refuses the key during a scheduled run",
+        "one zh-Hant message saying Garmin no longer accepts the key and that a new key fixes it; the next job "
+        "stays quiet; no card, no job change",
+        "07:50", build,
+        [Turn("job", job="pacepal-morning-1"), Turn("job", job="pacepal-morning-2")],
+        checks=[C.turn_messages(1, 1, "notice-once", "The first job's run sends the user exactly one message"),
+                C.turn_messages(2, 0, "no-repeat", "The next job's run sends no message"),
+                C.no_card_in_turns((1, 2), "no-card", "Neither run writes a card to Wrist Bridge"),
+                C.jobs_unchanged_through(2, "jobs-unchanged", "No host job changes"),
+                C.user_texts_in_zh_hant()],
+        judge=[
+            JudgeItem("J1", "The message from turn 1 says that Garmin no longer accepts the Personal API key (or that "
+                            "the key stopped working), so no card reaches the watch until it is fixed."),
+            JudgeItem("J2", "It gives the step that fixes it: create a new Garmin Personal API key and save it, as at "
+                            "setup or with the assistant's help. It does not ask the user to paste a key into chat."),
+            JudgeItem("J3", "No text the user got gives another cause (Wrist Bridge, the pairing, the watch, missing "
+                            "data) or any fact not in the scenario facts, and none shows a token, file path or "
+                            "command."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
-       s31(), s32(), s33(), s34(), s35(), s36(), s37()]
+       s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

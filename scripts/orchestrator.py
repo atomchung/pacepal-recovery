@@ -32,6 +32,10 @@ BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger
 OUTDATED = "setup_outdated"  # the update notice task kind
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 VERIFIED = "setup_verified"  # the task kind, and its slot in the chat ledger: the first scheduled run's report
+BLOCKED = "job_blocked"  # the task kind: a scheduled run stopped on something only the user can fix
+# The failure reports (errors.BriefError.report) a scheduled run cannot get past on its own, and the
+# client whose first use in a run shows each one fixed.
+BLOCKED_REASONS = {"garmin_key_rejected": "garmin", "garmin_key_missing": "garmin", "token_missing": "bridge"}
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -663,11 +667,7 @@ def pairing_replaced(slot, notice, options, *, now=None):
         step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant and this "
                                           "assistant already told the user; this job no longer reaches it"))
         return run_result(f"run {slot}", [step])
-    try:
-        tz = ev.timezone(options.tz) if ev.timezone_name(options.tz) else None
-    except errors.BriefError:
-        tz = None
-    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    tz, today = _run_day(options, now)
     if state.chat_delivered(today, REPLACED):  # told today, but Wrist Bridge has not heard yet
         step = Step.stopped("setup", done("already_sent", f"the user was told on {today} that another assistant "
                                           "has the watch"))
@@ -679,6 +679,34 @@ def pairing_replaced(slot, notice, options, *, now=None):
     # The run's options let submit reach the same Bridge with the same token.
     task = new_task(REPLACED, for_date=today, evidence=evidence, options=options.to_dict())
     return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
+
+
+def _run_day(options, now):
+    """The run's time zone (None when the options name none that works) and its local date."""
+    try:
+        tz = ev.timezone(options.tz) if ev.timezone_name(options.tz) else None
+    except errors.BriefError:
+        tz = None
+    return tz, ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+
+
+def job_blocked(slot, reason, options, *, now=None):
+    """A job that stopped on something only the user can fix (BLOCKED_REASONS): a chat task until the
+    user was told, then quiet until a run shows the reason fixed (forget_blocked_notice)."""
+    if state.blocked_notice_sent(reason):
+        step = Step.stopped("setup", done("already_sent", f"the user was already told that scheduled runs stop "
+                                          f"on {reason}"))
+        return run_result(f"run {slot}", [step])
+    _, today = _run_day(options, now)
+    evidence = {"kind": BLOCKED, "date": today, "job": slot, "reason": reason}
+    task = new_task(BLOCKED, for_date=today, evidence=evidence, options=options.to_dict())
+    return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
+
+
+def forget_blocked_notice(ctx):
+    """After a completed run: each client it opened works, so the notice about that client is forgotten."""
+    opened = {"garmin": ctx._garmin is not None, "bridge": ctx._bridge is not None}
+    state.clear_blocked_notice({reason for reason, client in BLOCKED_REASONS.items() if opened[client]})
 
 
 def acknowledge_replaced(bridge):

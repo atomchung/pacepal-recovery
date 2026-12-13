@@ -97,9 +97,9 @@ def jwt_expiry(token):
         raise errors.BriefError(errors.TRANSIENT, "Garmin returned a token this script cannot read") from None
 
 
-def key_refused(err):
-    return errors.BriefError(errors.AUTH, f"Garmin refused the Personal API key (HTTP {err.http_status}); "
-                             "check or recreate the key", http_status=err.http_status, report="garmin_key_rejected")
+def key_refused(http_status):
+    return errors.BriefError(errors.AUTH, f"Garmin refused the Personal API key (HTTP {http_status}); "
+                             "check or recreate the key", http_status=http_status, report="garmin_key_rejected")
 
 
 class Garmin:
@@ -165,7 +165,7 @@ class Garmin:
             # The exchange creates nothing on Garmin's side, so it is safe to repeat.
             reply = self._call("POST", TOKEN_PATH, authorization="ApiKey " + self.key, accept="*/*", body=b"")
         except errors.BriefError as err:
-            raise key_refused(err) if err.kind == errors.AUTH else err
+            raise key_refused(err.http_status) if err.kind == errors.AUTH else err
         text = reply.body.decode("utf-8", errors="replace").strip()
         if text.startswith("{"):
             try:
@@ -193,7 +193,7 @@ class Garmin:
                 if err.http_status == 401 and not fresh:
                     continue
                 # An AUTH error without an HTTP status already names its cause (an unusable host token).
-                raise key_refused(err) if err.kind == errors.AUTH and err.http_status is not None else err
+                raise key_refused(err.http_status) if err.kind == errors.AUTH and err.http_status is not None else err
         if not reply.body:
             return None
         try:
@@ -243,6 +243,8 @@ class FixtureGarmin:
 
     def _count(self, value):
         self.requests += 1
+        if self._data.get("refused_key"):  # the key was deleted or recreated in Garmin Connect
+            raise key_refused(401)
         return value
 
     def _by_day(self, key, day, direct_marker=None):

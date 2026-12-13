@@ -1,6 +1,6 @@
 # Chat replies
 
-Read this for a `morning_chat`, `activity_chat`, `bedtime_chat` or `pairing_replaced` task, a
+Read this for a `morning_chat`, `activity_chat`, `bedtime_chat`, `pairing_replaced` or `job_blocked` task, a
 bedtime question, or journal answers. Write chat messages in the shape from SKILL.md's "Replying in
 chat". A `morning_chat` task that carries `journal_ask` also asks those questions after the
 reading, as [journal.md](journal.md) describes.
@@ -22,6 +22,19 @@ paired with `evidence.assistant`, so no card reaches it from here. Tell the user
 language and plain words, and let them choose: stop PacePal here, or pair this assistant again,
 which takes the watch back. Change nothing until they answer; submit `delivered` once the message
 is sent. If they stop, run `teardown --all` and delete its host jobs; if they pair again, `pair`.
+
+## A scheduled run is blocked
+
+A `job_blocked` task comes from a scheduled run that stopped on something only the user can fix: no
+card reaches the watch until then. By `evidence.reason`:
+
+- `garmin_key_rejected`: Garmin no longer accepts the Personal API key, for example after the user
+  deleted or recreated it. The user creates a new key and saves it as the `onboarding` steps say.
+- `garmin_key_missing`: this machine has no Garmin key. The same steps fix it.
+- `token_missing`: this machine lost the watch pairing. Pair again with `pair`.
+
+Tell the user once, in their language and plain words, what stopped and the step that fixes it;
+submit `delivered` once the message is sent.
 
 ## A morning without last night's data
 

@@ -504,7 +504,8 @@ class RunEntrypointTest(support.CliCase):
         self.assertIn("paired with Meta Muse since 2026-12-01", err.message)
 
     def test_watch_runs_report_a_lost_credential_and_chat_runs_do_not(self):
-        # Both runs stop with a reportable failure (no Garmin key, no Bridge token); only watch reports it.
+        # Both runs stop with a reportable failure (no Bridge token, no Garmin key); only watch reports it.
+        # Either way the job hands out the chat notice for it.
         reported = []
         for channel in ("watch", "chat"):
             reported.clear()
@@ -516,9 +517,10 @@ class RunEntrypointTest(support.CliCase):
                     patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
                     patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
                 code = cli.main(argv, stdout=out)
-            self.assertEqual(code, CONFIG)
-            self.assertEqual(json.loads(out.getvalue())["error"]["kind"], errors.CONFIG)
-            self.assertEqual(reported, ["token_missing"] if channel == "watch" else [])
+            reason = "token_missing" if channel == "watch" else "garmin_key_missing"
+            self.assertEqual(code, 0, out.getvalue())
+            self.assertEqual(self.task(json.loads(out.getvalue()), "job_blocked")["evidence"]["reason"], reason)
+            self.assertEqual(reported, [reason] if channel == "watch" else [])
 
     def submit_unaided(self, task, answer, now):
         """submit without injected clients: (exit code, failure kinds reported to Wrist Bridge)."""
