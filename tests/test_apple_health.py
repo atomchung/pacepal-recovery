@@ -73,7 +73,7 @@ class WorkoutDedupeTests(unittest.TestCase):
                 "hr_max_bpm": 113,
             },
         ]
-        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
+        ext_card, ext_7d, deduped, _ = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
         self.assertEqual(deduped, 1)
         self.assertEqual(len(ext_card), 1)
         self.assertEqual(ext_card[0]["type"], "traditionalStrengthTraining")
@@ -91,7 +91,7 @@ class WorkoutDedupeTests(unittest.TestCase):
             "end_datetime": "2026-01-09 17:50:00",
             "timezone": "Asia/Taipei",
         }]
-        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
+        ext_card, ext_7d, deduped, _ = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
         self.assertEqual(deduped, 1)
         self.assertEqual(ext_card, [])
         self.assertEqual(ext_7d, [])
@@ -104,7 +104,7 @@ class WorkoutDedupeTests(unittest.TestCase):
             "end_datetime": "2026-01-09 07:30:00",
             "timezone": "Asia/Taipei",
         }]
-        ext_card, _, deduped = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
+        ext_card, _, deduped, _ = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
         self.assertEqual(deduped, 1)
         self.assertEqual(ext_card, [])
 
@@ -115,7 +115,7 @@ class WorkoutDedupeTests(unittest.TestCase):
             # Future/unfinished: dropped
             {"workout_type": "running", "start_datetime": "2026-01-10 08:00:00", "end_datetime": "2026-01-10 09:00:00"},
         ]
-        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
+        ext_card, ext_7d, deduped, _ = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
         self.assertEqual(deduped, 0)
         self.assertEqual(ext_card, [])
         self.assertEqual(len(ext_7d), 1)
@@ -321,6 +321,78 @@ class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
         self.assertEqual(rev2["apple_health"]["body_composition"]["trend_7d"]["delta_kg"], -0.8)
 
 
+class _CountingGarmin(garmin_client.FixtureGarmin):
+    """The sample fixture, recording each activities read; fail=True makes every read fail."""
+
+    def __init__(self, activities, fail=False):
+        super().__init__(_sample_garmin_fixture(activities)._data)
+        self.activity_reads, self.fail = [], fail
+
+    def activities(self, start_date, end_date, start=0, limit=garmin_client.ACTIVITY_PAGE_LIMIT):
+        self.activity_reads.append((start_date, end_date))
+        if self.fail:
+            raise ev.errors.BriefError(ev.errors.RATE_LIMIT, "429")
+        return super().activities(start_date, end_date, start, limit)
+
+
+class CompareWindowTests(unittest.TestCase):
+    """An Apple Health workout is external only where Garmin activities were actually read."""
+
+    # Garmin copies written into Apple Health without a source field, plus one gym session.
+    GARMIN = [_garmin_activity("2026-01-06 07:00:00", 40, "running", 7),
+              _garmin_activity("2026-01-09 17:30:00", 45, "running", 8)]
+    AH = {"workouts": [
+        {"workout_type": "running", "start_datetime": "2026-01-06 07:01:00", "end_datetime": "2026-01-06 07:41:00"},
+        {"workout_type": "running", "start_datetime": "2026-01-09 17:31:00", "end_datetime": "2026-01-09 18:16:00"},
+        {"workout_type": "traditionalStrengthTraining", "start_datetime": "2026-01-09 12:00:00",
+         "end_datetime": "2026-01-09 13:00:00"},
+    ]}
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="pacepal-ah-")
+        self.addCleanup(self._tmp.cleanup)
+        old_state = state.os.environ.get("GARMIN_BRIEF_STATE_DIR")
+        state.os.environ["GARMIN_BRIEF_STATE_DIR"] = self._tmp.name
+
+        def restore():
+            if old_state is None:
+                state.os.environ.pop("GARMIN_BRIEF_STATE_DIR", None)
+            else:
+                state.os.environ["GARMIN_BRIEF_STATE_DIR"] = old_state
+        self.addCleanup(restore)
+        self.path = pathlib.Path(self._tmp.name) / "ah.json"
+        self.path.write_text(json.dumps(self.AH), encoding="utf-8")
+
+    def garmin_only_reads(self):
+        garmin = _CountingGarmin(self.GARMIN)
+        ev.morning(garmin, TZ, NOW)
+        return len(garmin.activity_reads)
+
+    def test_failed_garmin_read_reports_nothing_as_external(self):
+        garmin = _CountingGarmin(self.GARMIN, fail=True)
+        facts = ev.morning(garmin, TZ, NOW, apple_health_path=str(self.path))
+        self.assertEqual(facts["apple_health"]["external_activities"], [])
+        self.assertEqual(facts["apple_health"]["external_workouts_7d"], [])
+        self.assertEqual(facts["apple_health"]["workouts_not_compared"], 3)
+
+    def test_week_is_compared_through_the_training_load_read_without_extra_requests(self):
+        garmin = _CountingGarmin(self.GARMIN)
+        block = ev.morning(garmin, TZ, NOW, apple_health_path=str(self.path))["apple_health"]
+        self.assertEqual([w["type"] for w in block["external_workouts_7d"]], ["traditionalStrengthTraining"])
+        self.assertEqual((block["deduped_workouts"], block["workouts_not_compared"]), (2, 0))
+        self.assertEqual(len(garmin.activity_reads), self.garmin_only_reads())
+
+    def test_failed_training_load_read_compares_only_yesterday_and_today(self):
+        class HistoryFails(_CountingGarmin):
+            def activities(self, start_date, end_date, start=0, limit=garmin_client.ACTIVITY_PAGE_LIMIT):
+                if start_date != "2026-01-09":
+                    raise ev.errors.BriefError(ev.errors.RATE_LIMIT, "429")
+                return super().activities(start_date, end_date, start, limit)
+
+        block = ev.morning(HistoryFails(self.GARMIN), TZ, NOW, apple_health_path=str(self.path))["apple_health"]
+        self.assertEqual([w["type"] for w in block["external_workouts_7d"]], ["traditionalStrengthTraining"])
+        self.assertEqual(block["workouts_not_compared"], 1)
+
 HOSTILE_PAYLOADS = (
     {"workouts": [{"start": "2026-01-09T10:00:00", "duration_sec": 1e300}]},
     {"workouts": [{"start": "2026-01-09T10:00:00", "timezone": "../x"}]},
@@ -334,7 +406,7 @@ class HostileFileTests(unittest.TestCase):
     def test_parsers_skip_overflowing_values_instead_of_raising(self):
         for payload in HOSTILE_PAYLOADS:
             with self.subTest(payload=payload):
-                _, ext_7d, _ = apple_health.dedupe_workouts(payload["workouts"], [], TZ, NOW)
+                _, ext_7d, _, _ = apple_health.dedupe_workouts(payload["workouts"], [], TZ, NOW)
                 self.assertTrue(all(w["minutes"] is None for w in ext_7d))
         huge = [{"startTimeLocal": "2026-01-09 10:00:00", "elapsedDuration": 1e300},
                 {"startTimeLocal": "9999-12-31 23:59:00", "duration": 600000}]

@@ -38,6 +38,7 @@ MAX_PROMPTS = 2
 MAX_WORKOUT_SECONDS = 7 * 24 * 3600  # longer durations are treated as missing
 NOTE_UNREADABLE = "apple_health_file_unreadable"  # host notes: no health values, no paths
 NOTE_FAILED = "apple_health_skipped_after_error"
+WHOLE_WINDOW = object()  # the Garmin activities passed in cover the whole 7-day window
 
 HOST_STATUSES = ("connected", "available", "unavailable")
 USER_STATUSES = ("connected", "declined", "deferred")
@@ -177,21 +178,31 @@ def _workout_span(item, tz):
     return start, end, dur
 
 
-def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
+def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now, *, compared_since=WHOLE_WINDOW):
     """Deduplicate Apple Health workouts against Garmin activities.
 
-    Returns (external_for_card, external_7d, deduped_count).
+    Returns (external_for_card, external_7d, deduped_count, not_compared_count).
     - Drops any workout tagged with a Garmin source (if a host provides one).
     - Drops any workout matching a Garmin activity within +/-15 min start or >50% overlap.
     - Drops workouts that have not finished yet (`end > now`) or are older than 7 days.
+    - compared_since: the start of the time range the Garmin activities were read for, None when
+      the read failed. A workout starting before it (or within the match margin after it) could be
+      a Garmin copy that was never compared, so it is counted, not reported as external.
     - `external_for_card` holds workouts within the last 48 hours (for today's morning card).
     """
     g_intervals = garmin_intervals(garmin_raw_items, tz)
     cutoff_7d = now - dt.timedelta(days=7)
     cutoff_card = now - dt.timedelta(hours=CARD_WORKOUT_HOURS)
+    if compared_since is WHOLE_WINDOW:
+        compared_from = cutoff_7d
+    elif compared_since is None:
+        compared_from = None
+    else:
+        compared_from = compared_since + dt.timedelta(seconds=START_PROXIMITY_SECONDS)
     external_7d = []
     external_for_card = []
     deduped_count = 0
+    not_compared = 0
 
     for item in raw_workouts or ():
         if not isinstance(item, dict):
@@ -209,6 +220,9 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
 
         if any(_workouts_match(start, end, gs, ge) for gs, ge in g_intervals):
             deduped_count += 1
+            continue
+        if compared_from is None or start < compared_from:
+            not_compared += 1
             continue
 
         kind = item.get("workout_type") or item.get("type") or "other"
@@ -243,7 +257,7 @@ def dedupe_workouts(raw_workouts, garmin_raw_items, tz, now):
 
     external_7d.sort(key=lambda w: w["start_local"], reverse=True)
     external_for_card.sort(key=lambda w: w["start_local"], reverse=True)
-    return external_for_card, external_7d, deduped_count
+    return external_for_card, external_7d, deduped_count, not_compared
 
 
 def _extract_body_rows(payload):
@@ -372,12 +386,13 @@ def summarize_gait(payload, today):
     }
 
 
-def build_enrichment(payload, garmin_raw_items, tz, now):
+def build_enrichment(payload, garmin_raw_items, tz, now, *, compared_since=WHOLE_WINDOW):
     """Build the `apple_health` evidence block from a parsed payload, or None if payload is invalid."""
     if not isinstance(payload, dict):
         return None
     today = now.date()
-    ext_card, ext_7d, deduped = dedupe_workouts(payload.get("workouts"), garmin_raw_items, tz, now)
+    ext_card, ext_7d, deduped, not_compared = dedupe_workouts(
+        payload.get("workouts"), garmin_raw_items, tz, now, compared_since=compared_since)
     body = summarize_body_composition(payload, today)
     gait = summarize_gait(payload, today)
     return {
@@ -385,6 +400,7 @@ def build_enrichment(payload, garmin_raw_items, tz, now):
         "external_activities": ext_card,
         "external_workouts_7d": ext_7d,
         "deduped_workouts": deduped,
+        "workouts_not_compared": not_compared,
         "body_composition": body,
         "gait": gait,
     }
@@ -485,7 +501,26 @@ def status_summary(host_status, today, *, is_weekly_review=False, lang="zht"):
     return out
 
 
-def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=None):
+def _day_start(day, tz):
+    return dt.datetime.combine(day, dt.time(), tzinfo=tz)
+
+
+def compared_activities(garmin_raw_items, garmin_complete, tz, now, history=None):
+    """(Garmin activities, start of the time range they cover or None) for workout dedupe.
+
+    garmin_raw_items is the morning read of yesterday and today; history, when that read was
+    complete too, is (first date, activities) of the training-load read that ends the day before
+    yesterday. Together they cover the 7-day window without another Garmin request."""
+    if not garmin_complete:
+        return [], None
+    if history is not None:
+        first, items = history
+        return list(garmin_raw_items) + list(items), _day_start(first, tz)
+    return garmin_raw_items, _day_start(now.date() - dt.timedelta(days=1), tz)
+
+
+def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=None,
+                   garmin_complete=True, history=None):
     """Attach optional `apple_health` enrichment to morning facts without touching Garmin core.
 
     - Never modifies `overnight_deviation`, `recovery_score`, `sleep`, `hrv`, `resting_hr`, or
@@ -498,7 +533,8 @@ def enrich_morning(facts, garmin_raw_items, tz, now, *, path=None, host_status=N
     if path and payload is None:
         facts["apple_health_note"] = NOTE_UNREADABLE
     if payload is not None:
-        enrichment = build_enrichment(payload, garmin_raw_items, tz, now)
+        items, since = compared_activities(garmin_raw_items, garmin_complete, tz, now, history)
+        enrichment = build_enrichment(payload, items, tz, now, compared_since=since)
         if enrichment is not None:
             record_connected(now.date())
             facts["apple_health"] = enrichment
