@@ -16,8 +16,7 @@ off nothing is asked, and the review still comes.
 ## The morning's questions
 
 They come as `journal_ask` in a `morning_chat` task, after the reading and any fact's `question`,
-or in a `journal_chat` task that the morning card's submit hands out: send that result's
-`chat_mirror` first, then the questions in their own message. Write them in this order:
+or in a separate `journal_chat` message after the morning card. Write that message in this order:
 
 1. `weekly_review`, when present (below).
 2. With `journal_ask.overnight_deviation`, open with what moved, each number against the user's

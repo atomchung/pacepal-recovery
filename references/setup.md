@@ -29,8 +29,8 @@ messages already answered.
 
 Mark a stage done only when `onboarding` says `done`, not on memory or the user's word.
 
-After each step, keep a private setup note in the workspace: the next unfinished step, the flags from
-the user's answers and the host job IDs, never credentials, codes or health readings.
+After each step, update the private setup note with the next step, the user's flags and verified
+host job IDs. Keep credentials, codes and health readings out.
 
 ## Connect PacePal to the Garmin API
 
@@ -71,24 +71,22 @@ The morning job brings the daily questions: create no journal, question or remin
    - `timer`: a run can schedule one more run of itself.
    - `cron`: jobs run only at fixed daily times.
    - `none`: the host cannot run jobs on its own.
-2. **Save the setup.** Run
-   `setup --channel watch|chat --trigger TIER --tz TZ --host KIND`, adding `--wake HH:MM` when
-   the user gave a time. It prints `required_triggers`.
-3. **Create one host job per entry that runs its `command`, exactly as printed, in the PacePal
-   checkout.** Muse jobs: [hosts.md](hosts.md).
+2. Run `setup --channel watch|chat --trigger TIER --tz TZ --host KIND --note FILE` with the
+   private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
+   `setup_note_saved` is false, verify the private path before retrying.
+3. Pass only `required_triggers` to job creation. Keep setup output in memory.
+   Create one job per entry with its `command` as printed, run from the checkout. [Muse jobs](hosts.md).
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
      its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
      chat. Then run its `register_command`; it works when `webhook_working` is true.
    - The `hook` entry: [hosts.md](hosts.md).
-4. **Check the jobs.** Run `services status --jobs FILE` with the host's job rows (Status below).
-   The jobs are in place when `gaps` is empty.
+4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
+   `job_check` list are empty.
 
-End setup with a reply that tells the user what you created and each first run in their local
-time, the wake time used, how to change or stop it, and that they can ask about recovery any time.
-On the watch path, add that you will tell them how the first run went.
-Ask only what a result's `next` asks: it says in which reply to ask about a wake time taken from
-Garmin.
+Say what you created, each first run in local time, the wake time used and how to change or stop it.
+Tell the user they can ask about recovery any time. On the watch path, say you'll report the first
+run. Ask only what the result's `next` asks, including confirmation of an inferred wake time.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -123,8 +121,8 @@ to turn it off. Offer to set the jobs up again. When they agree:
 
 ## Status
 
-For "what is enabled", read the host's PacePal jobs (Grok: Routines; Dot: Scheduled and Activity).
-Pass them to `services status --jobs FILE` as a JSON array. Each row has the job's real values:
+Read the host's PacePal jobs (Grok Routines, Dot Scheduled and Activity). Pass their real values to
+`services status --jobs -` as a JSON array.
 
 ```json
 [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
@@ -137,6 +135,5 @@ Pass them to `services status --jobs FILE` as a JSON array. Each row has the job
 - `jobs_version`: the number after `--jobs-version` in its command, else 0.
 - A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
 
-Report the enabled services, the next deliveries in local time and every entry in `gaps` and
-`job_check`; offer to fix them. For the watch, `watch-status --receipts` adds card versions,
-views and the last sync.
+Report what's enabled and when it next runs locally. Name and offer to fix each `gaps` and
+`job_check` entry. `watch-status --receipts` adds card versions, views and the last sync.

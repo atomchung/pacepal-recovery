@@ -123,12 +123,26 @@ class ServiceTest(support.CliCase):
                "next_run": "2030-01-02T07:15:00+08:00"}
         rows = [dict(row, id=i) for i in ids[:-1]]
         rows += [dict(row, id="pacepal-evening", service="bedtime", enabled=False), dict(row, id="old-job")]
-        self.assertEqual(self.services("status", jobs=rows)["job_check"],
+        status = self.services("status", jobs=rows)
+        self.assertEqual(status["expected_morning_schedule"], {"checks_per_day": len(ids) - 1,
+                                                               "daily_reading_limit": 1})
+        self.assertEqual(status["job_check"],
                          {"missing": [], "disabled": ["pacepal-evening"], "unexpected": ["old-job"],
                           "outdated": []})
         self.assertEqual(self.services("status", jobs=rows[1:2])["job_check"]["missing"],
                          [i for i in ids if i != ids[1]])
         self.assertNotIn("job_check", self.services("status"))
+
+    def test_expected_check_count_is_independent_of_actual_jobs(self):
+        self.setup_services("watch", "morning", trigger="cron")
+        saved = self.services("status")
+        row = {"id": saved["expected_jobs"][0]["id"], "service": "activity", "channel": "chat",
+               "trigger": "schedule", "enabled": True, "next_run": "2030-01-02T07:15:00+08:00"}
+        status = self.services("status", jobs=[row, dict(row, service="morning", channel="watch", enabled=False)])
+        self.assertEqual(status["expected_morning_schedule"], saved["expected_morning_schedule"])
+        self.assertTrue(status["gaps"])
+        self.setup_services("watch", "morning", trigger="timer")
+        self.assertNotIn("expected_morning_schedule", self.services("status", jobs=[]))
 
     def test_watch_evidence_hides_card_copy(self):
         status = {"cards": {"day": {"ver": 3, "for_date": "2030-01-02", "views": 0, "detail": "private"}},

@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import time
 
 import apple_health
@@ -734,6 +735,60 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     return result
 
 
+def save_setup_note(filename, config, triggers):
+    """Refresh the setup receipt in the selected workspace note, preserving its other text."""
+    start, end = "<!-- pacepal-setup -->", "<!-- /pacepal-setup -->"
+    lines = [
+        start,
+        "### Saved PacePal settings",
+        f"- Channel: {config['channel']}",
+        f"- Services: {', '.join(config['services'])}",
+        f"- Trigger tier: {config['trigger_tier']}",
+        f"- Wake time: {config['schedule']['wake']} ({config['timezone']})",
+    ]
+    if triggers:
+        lines.extend(["- Next step: check these jobs in the host.",
+                      f"- Required jobs: {', '.join(job['id'] for job in triggers)}"])
+    else:
+        lines.append("- This setup has no required host jobs.")
+    receipt = "\n".join([*lines, end]) + "\n"
+    try:
+        note = pathlib.Path(filename).expanduser()
+        # The caller supplies the workspace. Do not follow a note symlink or write into the checkout.
+        note = note.parent.resolve(strict=True) / note.name
+        checkout = pathlib.Path(__file__).resolve().parent.parent
+        if note.name != "setup-note.md" or note.is_relative_to(checkout):
+            return False
+
+        def open_note(path, flags):
+            return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+        with state.locked(state.state_dir() / "setup-note"):
+            try:
+                with open(note, encoding="utf-8", newline="", opener=open_note) as handle:
+                    info = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        return False
+                    previous = handle.read()
+            except FileNotFoundError:
+                previous = ""
+            # Do not replace user text between ambiguous or incomplete markers.
+            if start in previous or end in previous:
+                if previous.count(start) != 1 or previous.count(end) != 1:
+                    return False
+                before, _, after = previous.partition(start)
+                _, closing, rest = after.partition(end)
+                if not closing:
+                    return False
+                updated = before + receipt.rstrip("\n") + rest
+            else:
+                updated = previous + "\n\n" + receipt if previous else "# PacePal setup\n\n" + receipt
+            state.write_private_text(note, updated, normalize=False)  # also restore mode 0600 on a repeat
+            return True
+    except (OSError, UnicodeError, RuntimeError):
+        return False
+
+
 def run_setup(args, garmin_factory=None, bridge_factory=None):
     """Save the setup and print the host jobs to create; each job command carries every choice.
 
@@ -794,9 +849,11 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     state.mark_onboarding(setup_saved_on=now.date().isoformat())
     if args.channel == "watch":
         restart_setup_check(args, bridge_factory)
-    result = {"kind": "setup_plan", "status": "ok",
+    result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
               "config": config, "required_triggers": triggers}
+    if args.note:
+        result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)
     # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
     wake_say = wake_question(wake, wake_source, channel=args.channel, token_file=args.token_file, reused=reused)
     if args.channel == "watch" and first_cards_due(args.token_file):

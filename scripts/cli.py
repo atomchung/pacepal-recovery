@@ -97,6 +97,7 @@ def parse_args(argv):
                             "(default: keep the saved choice)")
     setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN; default: the saved plan)")
     setup.add_argument("--no-plan", action="store_true", help="drop the saved plan: the jobs run without one")
+    setup.add_argument("--note", metavar="FILE", help="record saved settings in the private workspace setup-note.md")
     setup.add_argument("--services", nargs="+", choices=services.NAMES, help="services to run (default: by channel)")
     setup.add_argument("--host", choices=AGENT_HOSTS,
                        help="which assistant runs the jobs (default: PACEPAL_AGENT_HOST or the kind saved at pairing)")

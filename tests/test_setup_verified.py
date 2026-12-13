@@ -5,7 +5,9 @@ a run that read the Bridge token only from a file, on a host whose runs start on
 leaves setup unverified. Synthetic data only.
 """
 import os
+import stat
 import unittest
+from unittest.mock import patch
 
 import support
 from support import TZ
@@ -123,6 +125,71 @@ class SetupVerifiedTest(support.CliCase):
     def test_chat_setup_leaves_bridge_alone(self):
         self.ok("setup", "--channel", "chat", "--trigger", "cron", "--tz", TZ, "--wake", "07:00", "--now", NOW)
         self.assertEqual(self.bridge.setup_calls, [])
+
+    def setup_note(self, path, *, wake="07:00"):
+        return self.ok("setup", "--channel", "chat", "--trigger", "cron", "--tz", TZ,
+                       "--wake", wake, "--now", NOW, "--services", "morning", "--note", str(path))
+
+    def test_setup_note_records_only_saved_settings_and_required_jobs(self):
+        path = self.context_file.with_name("setup-note.md")
+        previous = "  # 使用者筆記\n\n從官網開始設定。\n"
+        path.write_text(previous, encoding="utf-8")
+        result = self.setup_note(path)
+        self.assertEqual(result["kind"], "setup_jobs")
+        self.assertIs(result["setup_note_saved"], True)
+        self.assertNotIn("plan_path", result["config"])
+        saved = path.read_text(encoding="utf-8")
+        self.assertTrue(saved.startswith(previous))
+        self.assertIn("Channel: chat", saved)
+        self.assertIn("Services: morning", saved)
+        self.assertIn("Next step: check these jobs in the host.", saved)
+        self.assertIn(", ".join(job["id"] for job in result["required_triggers"]), saved)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(self.bridge.setup_calls, [])
+
+        path.chmod(0o644)
+        self.assertIs(self.setup_note(path)["setup_note_saved"], True)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(path.read_text(encoding="utf-8"), saved)
+        self.setup_note(path, wake="08:00")
+        updated = path.read_text(encoding="utf-8")
+        self.assertTrue(updated.startswith(previous))
+        self.assertIn("Wake time: 08:00", updated)
+        self.assertNotIn("Wake time: 07:00", updated)
+        self.assertEqual(updated.count("<!-- pacepal-setup -->"), 1)
+
+    def test_setup_note_can_create_a_private_markdown_note(self):
+        path = self.context_file.with_name("setup-note.md")
+        self.assertIs(self.setup_note(path)["setup_note_saved"], True)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_setup_note_does_not_follow_symlinks_or_write_outside_the_note(self):
+        plan = self.context_file.with_name("plan.json")
+        plan.write_text("original", encoding="utf-8")
+        link = plan.with_name("setup-note.md")
+        link.symlink_to(plan)
+        checkout_doc = support.ROOT / "setup-note.md"
+        for path in (plan, link, checkout_doc, self.context_file):
+            with self.subTest(path=path.name):
+                self.assertIs(self.setup_note(path)["setup_note_saved"], False)
+        self.assertEqual(plan.read_text(encoding="utf-8"), "original")
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(checkout_doc.exists())
+
+    def test_ambiguous_receipt_markers_leave_the_original_note_untouched(self):
+        path = self.context_file.with_name("setup-note.md")
+        for original in ("<!-- pacepal-setup -->", "<!-- /pacepal-setup -->",
+                         "<!-- pacepal-setup -->\nuser text\n<!-- pacepal-setup -->\n<!-- /pacepal-setup -->"):
+            path.write_text(original)
+            self.assertFalse(self.setup_note(path)["setup_note_saved"])
+            self.assertEqual(path.read_text(), original)
+
+    def test_setup_note_is_not_claimed_when_settings_cannot_be_saved(self):
+        path = self.context_file.with_name("setup-note.md")
+        with patch.object(services, "save_setup", side_effect=OSError):
+            result = self.setup_note(path)
+        self.assertIs(result["setup_note_saved"], False)
+        self.assertFalse(path.exists())
 
     def test_setup_without_a_claimed_pairing_still_saves(self):
         res = self.ok("setup", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--wake", "07:00", "--now", NOW,
