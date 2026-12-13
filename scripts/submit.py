@@ -413,8 +413,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id, retry_at=task["evidence"].get("retry_at"))
     if kind == orch.OUTDATED:
-        # The update notice: record the date so the old jobs stay quiet for the rest of it.
-        state.record_chat(task["for_date"], orch.OUTDATED)
+        # The update notice: the old jobs do not hand it out again for this job version.
+        state.record_update_notice(task["evidence"]["current_jobs_version"])
         primary = Step([action("setup", decision)])
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id)

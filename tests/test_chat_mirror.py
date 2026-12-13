@@ -211,7 +211,7 @@ class ChatMirrorTest(support.CliCase):
 
     # --- users who set up before this ---
 
-    def test_jobs_from_before_the_copy_ask_to_set_up_again_and_name_the_change(self):
+    def test_jobs_from_before_the_copy_mirror_cards_and_name_the_change(self):
         old = ["--jobs-version", "1", "--channel", "watch", "--trigger", "webhook", "--tz", TZ,
                "--services", *services.WATCH_DEFAULT_SERVICES, "--wake", "07:00"]
         res = self.ok("run", "morning", *old, "--now", MORNING)
@@ -219,7 +219,11 @@ class ChatMirrorTest(support.CliCase):
         self.assertEqual(len(task["evidence"]["changes"]), 1)
         self.assertIn("also goes to the user's chat", task["evidence"]["changes"][0])
         self.assertTrue(any("changes" in rule for rule in task["input"]["decisions"]["delivered"]["rules"]))
-        self.assertEqual((self.garmin.requests, self.bridge.put_calls), (0, []))
+        # The old job ran, and the card it publishes comes back as its chat copy: the new default.
+        code, result = self.submit(self.task(res, "morning_card"), {"recovery_score": 72, "sub": "Easy run", "detail": "Easy day."},
+                                   now=MORNING)
+        self.assertEqual(code, 0, result)
+        self.assertTrue(result["chat_mirror"].startswith("Today | "), result.get("chat_mirror"))
         # The update notice's setup choices leave the copy at its new default: on.
         choices = task["evidence"]["job_choices"]
         argv = ["setup", "--wake", "07:00"]

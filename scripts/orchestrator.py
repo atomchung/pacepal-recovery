@@ -28,7 +28,7 @@ from protocol import Step, action, new_task, run_result
 
 NIGHT_ACTION_MINUTES = 30
 BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger once answered
-OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
+OUTDATED = "setup_outdated"  # the update notice task kind
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 VERIFIED = "setup_verified"  # the task kind, and its slot in the chat ledger: the first scheduled run's report
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
@@ -609,28 +609,22 @@ def after_activity_card(ctx):
     return [activity_watch(ctx, catch_up=True)]
 
 
-def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
-    """A host job whose command an older setup made: ask the user to set the jobs up again, once a day.
+def update_notice(ctx, slot, mismatch, choices):
+    """A host job whose command an older setup made still runs; once per job version, a chat task tells
+    the user what the update changed and offers to set the jobs up again. None when already told.
 
-    Nothing else runs: no card flow, no Garmin read, no Wrist Bridge call. The local date follows
-    the user's timezone (evidence.timezone_name), else the host clock. Once the notice was delivered on
-    that date, the run ends quietly. mismatch: services.job_mismatch; choices: the job's flags for setup."""
-    try:
-        tz = ev.timezone(tz_name) if ev.timezone_name(tz_name) else None
-    except errors.BriefError:
-        tz = None
-    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
-    if state.chat_delivered(today, OUTDATED):
-        step = Step.stopped("setup", done("already_sent", f"this job's command is from an older PacePal; the user "
-                                          f"was asked on {today} to set the jobs up again"))
-    else:
-        evidence = {"kind": OUTDATED, "date": today, "job": slot, **mismatch, "job_choices": choices}
-        changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
-        if changes:
-            evidence["changes"] = changes
-        task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
-        step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
-    return run_result(f"run {slot}", [step])
+    The run's options apply each change's default (a flag the old command lacks); setting the jobs up
+    again only keeps the commands current. This machine keeps the job version the user was told about;
+    a host whose runs start on fresh machines hands the task out again, and the conversation shows it
+    was sent. mismatch: services.job_mismatch; choices: the job's flags for setup."""
+    if state.update_notice_version() == services.JOBS_VERSION:
+        return None
+    evidence = {"kind": OUTDATED, "date": ctx.today, "job": slot, **mismatch, "job_choices": choices}
+    changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
+    if changes:
+        evidence["changes"] = changes
+    task = new_task(OUTDATED, for_date=ctx.today, evidence=evidence, options={})
+    return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
 def pairing_replaced(slot, notice, options, *, now=None):
@@ -710,8 +704,11 @@ def setup_report(ctx, slot, reason, steps):
     return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def run_job(ctx, slot, event=None, host_jobs=None):
-    """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event."""
+def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
+    """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event.
+
+    outdated: (mismatch, choices) for a job an older setup made; it runs all the same and may add the
+    update notice (update_notice)."""
     reason = None
     if slot == "webhook":
         reason = event["reason"]
@@ -737,7 +734,8 @@ def run_job(ctx, slot, event=None, host_jobs=None):
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     report = setup_report(ctx, slot, reason, steps)
-    return run_result(f"run {slot}", steps + [report] if report else steps, reason=reason)
+    notice = update_notice(ctx, slot, *outdated) if outdated else None
+    return run_result(f"run {slot}", steps + [s for s in (report, notice) if s], reason=reason)
 
 
 # ---------- chat mirror ----------
