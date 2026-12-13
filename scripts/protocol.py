@@ -64,7 +64,8 @@ _INPUT = {
     "morning_card": {
         "publish": {"required": ["detail", "headline or recovery_score", "sub or suggest"],
                     "optional": ["state", "plan", "recovery_score", "headline"],
-                    "rules": ["A state that differs from the recovery_score pose needs a headline."]},
+                    "rules": ["A state that differs from the recovery_score pose needs a headline.",
+                              "The headline matches the pose: an easy-day conclusion is not a push pose."]},
         "skip": {"required": [], "optional": [], "rules": ["No morning card today."]},
     },
     "morning_refresh": {

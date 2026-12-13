@@ -24,9 +24,10 @@ You own today's recovery assessment and suggestion. Garmin supplies the measurem
 - **`recovery_score`.** Give your 0–100 estimate when the evidence supports one. It sets the pose
   and colour, and goes on the watch's Recovery page together with HRV, resting heart rate and
   sleep.
-- **`state`.** Set it only when subjective feedback calls for another pose than the score gives. A
-  pose that differs from the score needs a `headline`.
-- **`headline`.** Today's conclusion, such as "EASY DAY" or 「輕鬆跑日」. A day name such as
+- **`state`.** Set it only when your advice calls for another pose than the score gives, such as
+  after subjective feedback. A pose that differs from the score needs a `headline`.
+- **`headline`.** Today's conclusion, such as "EASY DAY" or 「輕鬆跑日」, matching the pose: an
+  easy-day conclusion needs a score of 34–66 or `state` easy, not the push pose. A day name such as
   TODAY is not a conclusion.
 - **`suggest` or `sub`: the second face line.** Prefer `suggest` with one activity and its minutes,
   for example `{"activity": "輕鬆跑", "minutes": "30-45"}`.
