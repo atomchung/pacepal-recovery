@@ -27,14 +27,21 @@ MONDAY_HRV = {"hrvSummary": dict(support.READY_HRV["hrvSummary"], calendarDate=M
 
 
 class DailyChatCase(support.CliCase):
-    def run_morning(self, day=DAY, garmin=None, services=WATCH_SERVICES, channel="watch"):
+    def run_morning(self, day=DAY, garmin=None, services=WATCH_SERVICES, channel="watch", bridge=None):
         """The scheduled morning run at 08:00 on `day`."""
         return self.ok("run", "morning", *support.JOB, "--channel", channel, "--trigger", "cron", "--tz", TZ,
                        "--now", f"{day}T08:00", "--services", *services, garmin=garmin or FakeGarmin(),
-                       bridge=FakeBridge())
+                       bridge=bridge or FakeBridge())
+
+    def morning(self, day=DAY, garmin=None, services=WATCH_SERVICES, channel="watch"):
+        """The scheduled morning run on `day` with its card handed back (skipped): the tasks of both, since
+        what follows the card in chat comes from the card's submit."""
+        garmin, bridge = garmin or FakeGarmin(), FakeBridge()
+        result = self.run_morning(day, garmin, services, channel, bridge=bridge)
+        return self.after_card(result, f"{day}T08:01", garmin=garmin, bridge=bridge)
 
     def monday(self, **kwargs):
-        return self.run_morning(MONDAY, FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), **kwargs)
+        return self.morning(MONDAY, FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), **kwargs)
 
     def kinds(self, result):
         return [t["kind"] for t in result["tasks"]]
@@ -54,7 +61,7 @@ class SwapTest(DailyChatCase):
         start = dt.date(2025, 12, 26)
         for i in range(14):
             self.answer((start + dt.timedelta(days=i)).isoformat(), "alcohol=none")
-        task = self.task(self.run_morning(), "journal_chat")
+        task = self.task(self.morning(), "journal_chat")
         ask = task["evidence"]["journal_ask"]
         self.assertEqual([q["id"] for q in ask["questions"]],
                          ["symptoms", "feel_today", "screen_before_bed", "caffeine_last", "late_meal"])
@@ -66,28 +73,28 @@ class SwapTest(DailyChatCase):
 
         self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
         self.assertEqual(self.saved_set()["changes"][-1]["announced"], True)
-        tomorrow = self.task(self.run_morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
+        tomorrow = self.task(self.morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
         self.assertNotIn("changes", tomorrow["evidence"]["journal_ask"])
 
     def test_a_skipped_card_leaves_the_change_to_announce(self):
         start = dt.date(2025, 12, 26)
         for i in range(14):
             self.answer((start + dt.timedelta(days=i)).isoformat(), "alcohol=none")
-        task = self.task(self.run_morning(), "journal_chat")
+        task = self.task(self.morning(), "journal_chat")
         self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={"decision": "skip"})
-        tomorrow = self.task(self.run_morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
+        tomorrow = self.task(self.morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
         self.assertEqual([c["in"] for c in tomorrow["evidence"]["journal_ask"]["changes"]], ["screen_before_bed"])
 
 
 class LateReplyTest(DailyChatCase):
     def test_a_late_reply_after_a_swap_is_read_against_the_card_the_user_saw(self):
-        asked = self.task(self.run_morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        asked = self.task(self.morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
         self.assertEqual(asked["for_date"], "2026-01-08")
         card_ids = [q["id"] for q in asked["questions"]]
         self.assertEqual(card_ids[2], "alcohol")
         self.ok("journal", "change", "--tz", TZ, "--now", f"{YESTERDAY}T20:00", "--kind", "not_applicable",
                 "--question", "alcohol")
-        swapped = self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"]
+        swapped = self.task(self.morning(), "journal_chat")["evidence"]["journal_ask"]
         self.assertNotIn("alcohol", [q["id"] for q in swapped["questions"]])
 
         # Muse asks the rest of that day one by one: the day keeps the card's set and digest.
@@ -104,32 +111,44 @@ class LateReplyTest(DailyChatCase):
         self.assertEqual(row["set_digest"], asked["set_digest"])
 
     def test_a_tap_from_the_old_card_lands_on_its_day_with_that_cards_digest(self):
-        asked = self.task(self.run_morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
+        asked = self.task(self.morning(YESTERDAY), "journal_chat")["evidence"]["journal_ask"]
         self.ok("journal", "change", "--tz", TZ, "--now", f"{YESTERDAY}T20:00", "--kind", "not_applicable",
                 "--question", "alcohol")
-        self.run_morning()
+        self.morning()
         out = self.ok("journal", "record", "--tz", TZ, "--now", f"{DAY}T21:00", "--reply", "2026-01-08:alcohol=none")
         self.assertEqual((out["for_date"], out["set_digest"]), ("2026-01-08", asked["set_digest"]))
 
 
+class CardCopyFirstTest(DailyChatCase):
+    def test_the_questions_come_with_the_cards_chat_copy(self):
+        garmin, bridge = FakeGarmin(), FakeBridge()
+        result = self.run_morning(garmin=garmin, bridge=bridge)
+        self.assertEqual(self.kinds(result), ["morning_card"])
+        after = self.ok("submit", "--task", self.task(result)["task_id"], "--now", f"{DAY}T08:01",
+                        stdin={"detail": "Easy run today.", "sub": "Easy 30min"}, garmin=garmin, bridge=bridge)
+        self.assertIn("Easy run today.", after["chat_mirror"])
+        self.assertEqual(self.kinds(after), ["journal_chat"])
+
+
 class FirstCardHintTest(DailyChatCase):
     def test_the_first_card_line_comes_until_a_question_card_went_out(self):
-        task = self.task(self.run_morning(YESTERDAY), "journal_chat")
+        task = self.task(self.morning(YESTERDAY), "journal_chat")
         self.assertTrue(task["evidence"]["journal_ask"]["first"])
         self.ok("submit", "--task", task["task_id"], "--now", f"{YESTERDAY}T08:05", stdin={})
         # Unanswered, the next card is still not the first one.
-        self.assertNotIn("first", self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"])
+        self.assertNotIn("first", self.task(self.morning(), "journal_chat")["evidence"]["journal_ask"])
 
 
 class RobustMorningTest(DailyChatCase):
     def test_a_malformed_change_history_leaves_the_card_and_skips_the_questions(self):
         saved = pathlib.Path(state.state_dir()) / "journal.json"
         saved.write_text(json.dumps(dict(journal.first_set("zht"), changes=[None])))
-        self.assertEqual(self.kinds(self.run_morning()), ["morning_card"])
+        self.assertEqual(self.kinds(self.morning()), ["morning_card"])
 
     def test_no_weekly_review_with_a_first_card_made_in_the_setup_chat(self):
-        result = self.ok("morning", "--refresh", "--tz", TZ, "--now", f"{MONDAY}T08:00",
-                         garmin=FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), bridge=FakeBridge())
+        garmin, bridge = FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), FakeBridge()
+        result = self.ok("morning", "--refresh", "--tz", TZ, "--now", f"{MONDAY}T08:00", garmin=garmin, bridge=bridge)
+        result = self.after_card(result, f"{MONDAY}T08:01", garmin=garmin, bridge=bridge)
         ask = self.task(result, "journal_chat")["evidence"]
         self.assertIn("journal_ask", ask)
         self.assertNotIn("weekly_review", ask)
@@ -140,7 +159,7 @@ class ConfiguredSetTest(DailyChatCase):
         path = pathlib.Path(self.tmp.name) / "workspace-journal.json"
         os.environ["GARMIN_BRIEF_JOURNAL"] = str(path)
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_JOURNAL", None)
-        ask = self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"]
+        ask = self.task(self.morning(), "journal_chat")["evidence"]["journal_ask"]
         self.assertEqual(len(ask["questions"]), 5)
         self.ok("journal", "change", "--tz", TZ, "--now", f"{DAY}T20:00", "--kind", "add", "--question", "stress")
         self.assertEqual(json.loads(path.read_text())["questions"][2], {"id": "stress"})
@@ -184,7 +203,7 @@ class WeeklyReviewTest(DailyChatCase):
         self.assertNotIn("journal_chat", self.kinds(self.monday()))
 
     def test_other_days_have_no_review(self):
-        self.assertNotIn("weekly_review", self.task(self.run_morning(), "journal_chat")["evidence"])
+        self.assertNotIn("weekly_review", self.task(self.morning(), "journal_chat")["evidence"])
 
     def test_the_review_comes_with_the_journal_service_off(self):
         task = self.task(self.monday(services=("morning", "bedtime", "activity")), "journal_chat")
@@ -194,7 +213,7 @@ class WeeklyReviewTest(DailyChatCase):
     def test_fewer_than_four_nights_send_nothing(self):
         sparse = [n for n in MONDAY_NIGHTS if n["calendarDate"] not in
                   ("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08")]
-        result = self.run_morning(MONDAY, FakeGarmin(nights=sparse, hrv=MONDAY_HRV),
+        result = self.morning(MONDAY, FakeGarmin(nights=sparse, hrv=MONDAY_HRV),
                                   services=("morning", "bedtime", "activity"))
         self.assertEqual(self.kinds(result), ["morning_card"])
 

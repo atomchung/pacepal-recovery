@@ -512,7 +512,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
     followups = []
     if kind == "morning_card":
-        followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))
+        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None)
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx)
     steps = [primary, *followups]

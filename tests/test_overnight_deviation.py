@@ -86,8 +86,10 @@ class WatchQuestionsTest(support.CliCase):
     def morning(self, garmin, bridge=None, *extra):
         """The scheduled morning run."""
         services = extra or ("--services", "morning", "bedtime", "activity", "journal")
-        return self.ok("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron", *AT_8, *services,
-                       garmin=garmin, bridge=bridge or FakeBridge())
+        bridge = bridge or FakeBridge()
+        result = self.ok("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron", *AT_8, *services,
+                         garmin=garmin, bridge=bridge)
+        return self.after_card(result, f"{DAY}T08:01", garmin=garmin, bridge=bridge)
 
     def test_two_readings_outside_the_range_open_the_daily_questions_with_the_numbers(self):
         result = self.morning(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))
@@ -165,7 +167,9 @@ class FirstCardFromChatTest(support.CliCase):
     """A card made from the chat before the morning run brings the daily questions as that run would."""
 
     def refresh(self, garmin):
-        return self.ok("morning", "--refresh", *AT_8, garmin=garmin, bridge=FakeBridge())
+        bridge = FakeBridge()
+        result = self.ok("morning", "--refresh", *AT_8, garmin=garmin, bridge=bridge)
+        return self.after_card(result, f"{DAY}T08:01", garmin=garmin, bridge=bridge)
 
     def test_the_first_card_brings_the_questions(self):
         result = self.refresh(FakeGarmin(rhr=FEVERISH_RHR, hrv=LOW_HRV))

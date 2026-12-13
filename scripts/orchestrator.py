@@ -228,7 +228,7 @@ def daily_chat(ctx, facts, *, first_card=False):
 
 def add_daily_chat(ctx, step, facts, *, first_card=False):
     """Add the chat that follows a morning card: a watch setup reaches the user only through a chat
-    task, so the weekly review and the daily questions come as journal_chat."""
+    task, so the weekly review and the daily questions come as journal_chat. facts: the card's evidence."""
     follow = daily_chat(ctx, facts, first_card=first_card)
     if not follow:
         return
@@ -336,8 +336,7 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
                 if ctx.options.trigger == "timer" and recheck:
                     step.retry_at = ctx.local(recheck[0])
                 return step
-    step, facts = morning_card_task(ctx, status, history, replace=force, unworn=unworn)
-    add_daily_chat(ctx, step, facts)
+    step, _ = morning_card_task(ctx, status, history, replace=force, unworn=unworn)
     return step
 
 
@@ -390,8 +389,9 @@ def morning_chat(ctx, *, force=False):
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False):
-    """The morning card task and its evidence; unworn: the card says last night has no data."""
+def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False, first_card=False):
+    """The morning card task and its evidence; unworn: the card says last night has no data.
+    first_card: made in the chat before the morning run, which then finds it published."""
     facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history,
                        apple_health_path=ctx.options.apple_health,
                        apple_health_status=ctx.options.apple_health_status)
@@ -403,7 +403,8 @@ def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False)
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
     journal_evidence(ctx, facts)
     task = ctx.task("morning_card", ctx.today, facts, expected_slot_ver=slot_revision(status, "morning"),
-                    card_lang=card_lang(ctx.options.lang, status), replace=replace)
+                    card_lang=card_lang(ctx.options.lang, status), replace=replace,
+                    **({"first_card": True} if first_card else {}))
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task]), facts
 
 
@@ -422,8 +423,7 @@ def refresh(ctx, *, first_card=False, on_face=False):
             history = ev.sleep_history(ctx.garmin, ctx.now.date())
             unworn = (ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"])
                       and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date(), status))
-            step, facts = morning_card_task(ctx, status, history, unworn=unworn)
-            add_daily_chat(ctx, step, facts, first_card=True)
+            step, _ = morning_card_task(ctx, status, history, unworn=unworn, first_card=True)
             return step
         return Step.stopped("morning_refresh", done("no_morning_card", f"no morning card for {today} to refresh"))
     garmin = ctx.garmin
@@ -696,8 +696,7 @@ def _ready_morning_catchup(ctx):
     history = ev.sleep_history(ctx.garmin, ctx.now.date())
     if ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"]):
         return []
-    step, facts = morning_card_task(ctx, status, history)
-    add_daily_chat(ctx, step, facts)
+    step, _ = morning_card_task(ctx, status, history)
     return [step]
 
 
@@ -740,11 +739,19 @@ def first_cards(ctx):
     return steps
 
 
-def after_morning_card(ctx, *, unworn=False):
-    """Follow-up of a submitted morning card: tonight's bedtime card."""
+def after_morning_card(ctx, task, *, stopped=False):
+    """Follow-ups of a submitted morning card: tonight's bedtime card, then the weekly review and the
+    daily questions. They come from the card's submit, so the chat gets the card's copy first. A card
+    that did not go out (stopped) leaves them to the submit of the card that did."""
+    steps = []
     if ctx.options.channel == "watch" and "bedtime" in ctx.options.services:
-        return [bedtime_watch(ctx, unworn=unworn)]
-    return []
+        steps.append(bedtime_watch(ctx, unworn=bool(task["evidence"].get("no_overnight_data"))))
+    if not stopped and ctx.today == task["for_date"]:
+        chat = Step([])
+        add_daily_chat(ctx, chat, task["evidence"], first_card=bool(task["snapshot"].get("first_card")))
+        if chat.tasks:
+            steps.append(chat)
+    return steps
 
 
 def after_activity_card(ctx):

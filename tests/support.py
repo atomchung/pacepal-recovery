@@ -344,6 +344,15 @@ class CliCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
         return out
 
+    def after_card(self, result, now, **kwargs):
+        """result with what its morning card's submit hands out added, the card skipped: the weekly
+        review and the daily questions follow the card, so they come from that submit."""
+        card = [t for t in result["tasks"] if t["kind"] == "morning_card"]
+        if not card:
+            return result
+        after = self.ok("submit", "--task", card[0]["task_id"], "--now", now, stdin={"decision": "skip"}, **kwargs)
+        return dict(result, tasks=result["tasks"] + after["tasks"])
+
     def pin_score(self, value):
         """Make the program's morning recovery score `value` (None: no score) for the rest of the test."""
         import evidence

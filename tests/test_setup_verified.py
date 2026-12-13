@@ -38,11 +38,11 @@ class SetupVerifiedTest(support.CliCase):
     def test_the_first_run_reports_after_its_card_task(self):
         result = self.run_job()
         kinds = [t["kind"] for t in result["tasks"]]
-        self.assertEqual(kinds, ["morning_card", "journal_chat", "setup_verified"])
+        self.assertEqual(kinds, ["morning_card", "setup_verified"])
         evidence = self.report(result)["evidence"]
         self.assertEqual(evidence["job"], "morning")
         self.assertEqual(evidence["ran_at"], "2026-01-10T09:00+08:00")
-        self.assertEqual(evidence["card_tasks"], [t["task_id"] for t in result["tasks"][:2]])
+        self.assertEqual(evidence["card_tasks"], [result["tasks"][0]["task_id"]])
         self.assertEqual(evidence["token"], {"read_from": "file", "kept": True})
         self.assertEqual(self.report(result)["guide"], "references/setup.md")
         self.assertEqual(self.bridge.status_calls, 1)  # the report reuses the run's status read
@@ -86,7 +86,7 @@ class SetupVerifiedTest(support.CliCase):
 
     def test_a_verified_setup_reports_nothing(self):
         self.bridge.setup_verified_at = 1767000000
-        self.assertEqual([t["kind"] for t in self.run_job()["tasks"]], ["morning_card", "journal_chat"])
+        self.assertEqual([t["kind"] for t in self.run_job()["tasks"]], ["morning_card"])
 
     def test_chat_channel_ping_and_a_disabled_service_do_not_report(self):
         chat = self.run_job(channel="chat")
