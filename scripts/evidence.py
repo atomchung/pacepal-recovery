@@ -818,11 +818,13 @@ def journal_answers_path(journal_path):
 
 
 def load_journal_set(explicit=None):
-    """The questions to ask: the personal file if set, otherwise the library defaults."""
+    """The questions to ask: the personal file if set, otherwise the library defaults. A file that
+    GARMIN_BRIEF_JOURNAL names but nobody wrote yet holds the defaults until the first change."""
     library = journal.load_library()
     path = journal_personal_path(explicit)
+    unwritten = path is not None and not (explicit or "").strip() and not path.exists()
     try:
-        personal = journal.load_personal(path) if path else journal.default_personal(library)
+        personal = journal.load_personal(path) if path and not unwritten else journal.default_personal(library)
     except journal.JournalError as err:
         raise errors.BriefError(errors.CONFIG, f"invalid journal: {err}") from None
     questions, problems = journal.validate_personal(personal, library)

@@ -272,7 +272,7 @@ def journal_change(args, path, personal, questions, by_date, log_path, today):
             in_set = {q["id"] for q in questions}
             if args.question and args.question not in library and args.question not in in_set:
                 raise journal.JournalError(f"{args.question} is not in the library; pass --custom")
-            if not (path or target.exists() or by_date):
+            if not (target.exists() or by_date):
                 # The onboarding answer: the first set holds it third, before the fill.
                 personal = journal.first_set(personal.get("lang"), named=item)
                 out["first_set"] = True

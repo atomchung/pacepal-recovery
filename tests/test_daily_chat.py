@@ -5,6 +5,7 @@ Every reading here is synthetic.
 """
 import datetime as dt
 import json
+import os
 import pathlib
 import unittest
 
@@ -74,6 +75,17 @@ class SwapTest(DailyChatCase):
         self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={"decision": "skip"})
         tomorrow = self.task(self.run_morning("2026-01-11", FakeGarmin(nights=MONDAY_NIGHTS)), "journal_chat")
         self.assertEqual([c["in"] for c in tomorrow["evidence"]["journal_ask"]["changes"]], ["screen_before_bed"])
+
+
+class ConfiguredSetTest(DailyChatCase):
+    def test_a_configured_set_not_written_yet_asks_the_first_set_and_takes_the_first_change(self):
+        path = pathlib.Path(self.tmp.name) / "workspace-journal.json"
+        os.environ["GARMIN_BRIEF_JOURNAL"] = str(path)
+        self.addCleanup(os.environ.pop, "GARMIN_BRIEF_JOURNAL", None)
+        ask = self.task(self.run_morning(), "journal_chat")["evidence"]["journal_ask"]
+        self.assertEqual(len(ask["questions"]), 5)
+        self.ok("journal", "change", "--tz", TZ, "--now", f"{DAY}T20:00", "--kind", "add", "--question", "stress")
+        self.assertEqual(json.loads(path.read_text())["questions"][2], {"id": "stress"})
 
 
 class ReadingsTest(DailyChatCase):
