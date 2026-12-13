@@ -91,12 +91,20 @@ class MorningActivitySweepTest(support.CliCase):
         self.assertEqual(kinds, ["activity_card"])
         self.assertIsNone(bridge.checkins["morning"])
 
-    def test_activity_wake_gives_someone_who_rarely_records_sleep_the_morning_card(self):
-        # Without a usual sleep record the card does not wait for sleep, as in the morning job.
+    def test_someone_who_rarely_records_sleep_gets_the_card_from_the_morning_job(self):
+        # Without last night's sleep the wake hands out no morning card; their morning job does,
+        # since it does not wait for sleep for someone who rarely records it.
         bridge = FakeBridge()
         kinds = self.activity_wake("14:00", FakeGarmin(nights=[], acts=[_midday_workout()]), bridge)
-        self.assertEqual(kinds, ["activity_card", "morning_card"])
+        self.assertEqual(kinds, ["activity_card"])
         self.assertIsNone(bridge.checkins["morning"])
+
+    def test_a_workout_just_after_midnight_hands_out_no_morning_card(self):
+        bridge = FakeBridge()
+        kinds = self.activity_wake("00:30", FakeGarmin(nights=[], acts=[_midday_workout()]), bridge)
+        self.assertNotIn("morning_card", kinds)
+        self.assertIsNone(bridge.checkins["morning"])
+        self.assertEqual(bridge.cards.get("morning"), None)
 
     def test_step_goal_webhook_wake_also_picks_up_unreviewed_workout(self):
         garmin = FakeGarmin(nights=NIGHTS, acts=[_midday_workout()])
