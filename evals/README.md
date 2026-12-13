@@ -8,9 +8,11 @@ so it keeps working when `SKILL.md` is rewritten or the `brief.py` command line 
 
 ## When to run it
 
-- The full eval (`run --all` with the default model) runs once per major iteration, and before
-  merging a pull request that changes agent behaviour: a new or changed flow in `SKILL.md` or
-  `workflows/`, the agent-facing task protocol of `brief.py`, or safety and red-flag rules.
+- The full eval (`run --all` with the default model) runs once against `main` before each
+  `assistant-*` tag.
+- A pull request that changes agent behaviour (a new or changed flow in `SKILL.md` or
+  `workflows/`, the agent-facing task protocol of `brief.py`, or safety and red-flag rules) runs
+  the unit tests and `run --only` with the scenarios that bear on it before merge.
 - Small fixes run the unit tests only (`python3 -m unittest discover -s tests`); a targeted
   `run --only ...` is optional.
 - Merge gate: `compare BASELINE CANDIDATE` reports no scenario regressing against the baseline,
