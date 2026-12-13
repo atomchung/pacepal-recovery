@@ -393,6 +393,20 @@ class CompareWindowTests(unittest.TestCase):
         self.assertEqual([w["type"] for w in block["external_workouts_7d"]], ["traditionalStrengthTraining"])
         self.assertEqual(block["workouts_not_compared"], 1)
 
+class PrivacyGuideTests(unittest.TestCase):
+    """Apple Health reasons stay in chat: card text goes through Wrist Bridge to the watch."""
+
+    REFS = pathlib.Path(__file__).resolve().parent.parent / "references"
+
+    def test_guides_keep_apple_health_reasons_off_the_card_and_delete_the_file(self):
+        guide = " ".join((self.REFS / "apple-health.md").read_text(encoding="utf-8").split())
+        cards = " ".join((self.REFS / "cards.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("explanation in `detail`", guide)
+        self.assertIn("stay in chat. No card field states them", guide)
+        self.assertIn("Delete the file once the run returns", guide)
+        self.assertIn("Apple Health values and the reasons drawn from them stay off the card", cards)
+
+
 HOSTILE_PAYLOADS = (
     {"workouts": [{"start": "2026-01-09T10:00:00", "duration_sec": 1e300}]},
     {"workouts": [{"start": "2026-01-09T10:00:00", "timezone": "../x"}]},
