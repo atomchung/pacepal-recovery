@@ -17,7 +17,6 @@ import errors
 import evidence as ev
 import face_update
 import services
-import private_context
 import state
 import limits
 from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
@@ -29,13 +28,9 @@ from protocol import Step, action, new_task, run_result
 
 NIGHT_ACTION_MINUTES = 30
 BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger once answered
-OUTDATED = "setup_outdated"  # the update notice task kind
+OUTDATED = "setup_outdated"  # the task kind, and its slot in the chat ledger
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 VERIFIED = "setup_verified"  # the task kind, and its slot in the chat ledger: the first scheduled run's report
-BLOCKED = "job_blocked"  # the task kind: a scheduled run stopped on something only the user can fix
-# The failure reports (errors.BriefError.report) a scheduled run cannot get past on its own, and the
-# client whose first use in a run shows each one fixed.
-BLOCKED_REASONS = {"garmin_key_rejected": "garmin", "garmin_key_missing": "garmin", "token_missing": "bridge"}
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 
@@ -116,49 +111,29 @@ class Context:
 
 
 def watch_status(ctx):
-    """Bridge status, refusing a Bridge older than this checkout's contract version.
+    """Bridge status, refusing a Bridge that does not speak this checkout's contract version.
 
-    A newer Bridge is accepted: it only adds to the contract, so a checkout released before a
-    Bridge deploy keeps writing cards until it updates.
+    One run reads it once: the steps of a sweep (morning, activity, bedtime) share the read. A step
+    that publishes a card clears ctx.status first, so the next read sees the published card.
     """
+    if isinstance(ctx.status, dict):
+        return ctx.status
     status = ctx.bridge.status()
-    version = status.get("contract_version")
-    if type(version) is not int or version < limits.CONTRACT_VERSION:
-        raise errors.BriefError(
-            errors.CONFIG,
-            f"Wrist Bridge reports contract version {version}; this assistant needs {limits.CONTRACT_VERSION} or later")
+    if status.get("contract_version") != limits.CONTRACT_VERSION:
+        raise errors.BriefError(errors.CONFIG, f"Wrist Bridge does not report contract version {limits.CONTRACT_VERSION}")
     ctx.status = status
     face_update.remember(status)
     return status
 
 
 def visible_card(card):
-    """The card as the face shows it; a morning card adds its recovery score, which caps the day's pose."""
-    shown = {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
-    score = (card.get("recovery_data") or {}).get("score")
-    return dict(shown, recovery_score=score) if score is not None else shown
+    return {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
 
 
 def journal_evidence(ctx, facts):
-    """Daily-question signals and the private notes: what the user told PacePal, for advice tasks."""
     signals = ev.optional_journal_signals(ctx.now.date())
     if signals is not None:
         facts["journal_signals"] = signals
-    return context_evidence(ctx, facts)
-
-
-def context_evidence(ctx, facts, chat=False, claim=False):
-    """The facts from the user's private notes still in force (private_context). chat: a chat task,
-    whose message asks once about the undated facts due for review; delivering it records the question.
-    claim: a reply with no submit (a --preview the agent answers in chat), so the question is recorded now."""
-    claimed = {f["id"]: dict(f, review=True) for f in private_context.claim_review(ctx.now)} if claim else {}
-    notes = private_context.evidence(ctx.now, review=chat)
-    # A claimed fact is shown as the claim recorded it, even if the notes changed or failed since.
-    shown = [claimed.pop(f["id"], f) for f in notes["facts"]] + list(claimed.values())
-    for fact in shown:
-        if fact.get("review"):
-            fact["question"] = review_questions([fact], card_lang(ctx.options.lang, None))
-    facts["private_context"] = dict(notes, facts=shown, status="ok" if shown else notes["status"])
     return facts
 
 
@@ -187,8 +162,7 @@ def add_journal_question(ctx, step, facts):
     question = ctx.task("journal_chat", ctx.today, {
         "date": ctx.today, "overnight_deviation": facts["overnight_deviation"], "journal_ask": ask,
         "yesterday_activities": facts["yesterday_activities"],
-        "personal_training_load": facts["personal_training_load"],
-        "private_context": facts.get("private_context") or private_context.evidence(ctx.now)})
+        "personal_training_load": facts["personal_training_load"]})
     step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
     step.tasks.append(question)
 
@@ -291,16 +265,6 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
     return step
 
 
-def chat_recheck_times(ctx):
-    """When a timer host runs the chat morning job again while last night's sleep is missing: the
-    watch path's rechecks around the usual wake time, without a wrist raise or Bridge wake."""
-    today = ctx.now.date()
-    history = ev.sleep_history(ctx.garmin, today)
-    anchor = ev.usual_wake_at(history["nights"], ctx.tz, today)
-    max_rechecks, _ = morning_wait_limits()
-    return ev.recheck_times(ctx.now_ts, ev.sleep_cutoff(today, ctx.tz), anchor, [], max_rechecks)
-
-
 def morning_chat(ctx, *, force=False):
     """Morning summary evidence for a chat message."""
     today = ctx.today
@@ -316,11 +280,7 @@ def morning_chat(ctx, *, force=False):
             return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
                                                 f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
         if not ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date()):
-            step = Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
-            if ctx.options.trigger == "timer":
-                recheck = chat_recheck_times(ctx)
-                step.retry_at = ctx.local(recheck[0]) if recheck else None
-            return step
+            return Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
         unworn = True
     # Readings withheld below still count as data having arrived.
     arrived = (facts["sleep"]["minutes"], facts["sleep"]["end"], facts["hrv"]["last_night"],
@@ -332,7 +292,6 @@ def morning_chat(ctx, *, force=False):
     if not any(v is not None for v in arrived) and not (facts["yesterday_activities"] or facts["planned_sessions"]):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
-    context_evidence(ctx, facts, chat=True)
     ask = journal_ask(ctx, facts)
     if ask is not None:
         facts["journal_ask"] = ask
@@ -422,6 +381,7 @@ def bedtime_watch(ctx, *, force=False, unworn=False):
     payload = dict(card, expected_slot_ver=slot_revision(status, "bedtime"),
                    **({"replace": True} if force else {}))
     outcome, ver = publish(ctx.bridge, "bedtime", payload)
+    ctx.status = None  # the published card is not in the status this run read
     if isinstance(outcome, errors.Stop):
         return Step.stopped("bedtime", outcome)
     step = Step([action("bedtime", outcome, ver=ver, in_bed_by=facts["in_bed_by"], remind_at=facts["remind_at"],
@@ -439,7 +399,6 @@ def bedtime_chat(ctx, *, force=False):
     facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead)
     if isinstance(facts, errors.Stop):
         return Step.stopped("bedtime", facts)
-    context_evidence(ctx, facts, chat=True)
     task = ctx.task("bedtime_chat", facts["night_of"], facts)
     return Step([action("bedtime", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -494,6 +453,7 @@ def record_only(ctx, today, item, key):
     if item.get("activity_end_at") is not None:
         payload["activity_end_at"] = item["activity_end_at"]
     outcome, _ = publish(ctx.bridge, "day", payload)
+    ctx.status = None  # the recorded card is not in the status this run read
     if isinstance(outcome, errors.Stop):
         return action("activity", outcome.status, activity_id=str(item["id"]), reason=outcome.reason)
     return action("activity", "recorded", activity_id=str(item["id"]),
@@ -513,7 +473,6 @@ def activity_context(ctx, status, facts, plan):
     night = tonight_bedtime_card(ctx, status) if status else None
     facts["bedtime_context"] = ({k: night[k] for k in ("ver", "headline", "sub", "detail") if k in night}
                                 if night else None)
-    context_evidence(ctx, facts)
     return morning, night
 
 
@@ -523,13 +482,13 @@ def tonight_bedtime_card(ctx, status):
     return night if night and night.get("state") == "bedtime" else None
 
 
-def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
+def activity_watch(ctx, *, activity_id=None, catch_up=False):
     """The oldest workout not handled yet goes to the agent; the rest follow as further tasks.
 
     The task also carries today's advice and tonight's bedtime card when Wrist Bridge has them, so
     the agent rewrites them together with the review. catch_up: after pairing or a submit, say
     nothing to Bridge when no workout is new."""
-    status = status if status is not None else watch_status(ctx)
+    status = watch_status(ctx)
     today = ctx.today
     handled = {r["delivery_key"] for r in status["activity_receipts"] if r["for_date"] == today}
     token = ctx.bridge.token
@@ -570,16 +529,15 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
                 [task])
 
 
-def activity_chat(ctx, *, activity_id=None, catch_up=False):
+def activity_chat(ctx, *, activity_id=None):
     """The next workout this machine has not reviewed in chat yet."""
     today = ctx.today
     handled = {i for i in (state.chat_ledger().get(today) or {}).get("activities") or []}
     facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, handled, requested_id=activity_id)
     if isinstance(facts, errors.Stop):
-        return Step([]) if catch_up else Step.stopped("activity", facts)
+        return Step.stopped("activity", facts)
     facts.pop("pending")
     activity_context(ctx, None, facts, ctx.plan())
-    context_evidence(ctx, facts, chat=True)
     task = ctx.task("activity_chat", today, facts)
     return Step([action("activity", "awaiting_agent", activity_id=str(facts["activity"]["id"]),
                         task_id=task["task_id"])], [task])
@@ -587,45 +545,41 @@ def activity_chat(ctx, *, activity_id=None, catch_up=False):
 
 # ---------- flows ----------
 
-def morning_flow(ctx, host_jobs=None):
-    """The morning job: the card (or chat summary), the bedtime card when the morning is settled,
-    and a catch-up check for today's completed workouts so midday workouts are reviewed on the next
-    check rather than waiting until evening (#102). Triggers decide when to check, not which enabled
-    service to ignore."""
+def sweep_flow(ctx, *, host_jobs=None, reason=None):
+    """One wake, every enabled service: the morning card, the workout review, then the bedtime card
+    when the morning is settled.
+
+    The trigger (a scheduled run, a webhook event, a hook poll) decides when to look, not what to
+    look at: a morning check also reviews a workout that ended since the last run, and an activity
+    wake also sends a morning card whose sleep has arrived. A service the options leave out is
+    skipped; a slot already published, reviewed or closed today stops on its own. For step_goal the
+    morning step is the quiet refresh of today's card instead of a new morning card.
+    """
     watch = ctx.options.channel == "watch"
-    if not watch:
-        steps = [morning_chat(ctx)]
-    else:
-        step = morning_watch(ctx, host_jobs=host_jobs)
-        steps = [step]
-        settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
-        if settled and "bedtime" in ctx.options.services:
-            steps.append(bedtime_watch(ctx))
+    steps = []
+    morning_step = None
+    if reason == "step_goal":
+        morning_step = refresh(ctx) if watch else Step([action("morning_refresh", "ignored",
+                                                               reason="a refresh revises the watch card")])
+        steps.append(morning_step)
+    elif "morning" in ctx.options.services:
+        morning_step = morning_watch(ctx, host_jobs=host_jobs) if watch else morning_chat(ctx)
+        steps.append(morning_step)
     if "activity" in ctx.options.services:
-        # Reuse the run's Bridge status when morning_watch read it and bedtime_watch did not write.
-        cached = ctx.status if watch and len(steps) == 1 else None
-        steps.append(activity_watch(ctx, catch_up=True, status=cached) if watch else activity_chat(ctx, catch_up=True))
+        steps.append(activity_watch(ctx) if watch else activity_chat(ctx))
+    # Bedtime stays a watch-only follow-up of a settled morning, as in the old morning flow: the
+    # chat bedtime reminder is the evening job's, not the morning run's.
+    settled = (watch and morning_step is not None and reason != "step_goal" and morning_step.stop is not None
+               and morning_step.stop.status in ("sleep_missing", "already_published", "already_done"))
+    if settled and "bedtime" in ctx.options.services:
+        steps.append(bedtime_watch(ctx))
     return steps
 
 
-def _ready_morning_catchup(ctx):
-    """During an activity wake, also hand out today's morning card when last night's sleep is ready
-    and no morning card or closed check-in exists yet (#102). Never sends an awaiting_sleep check-in
-    or forces a card before sleep arrives."""
-    if ctx.options.channel != "watch" or "morning" not in ctx.options.services:
-        return []
-    status = ctx.status if ctx.status is not None else watch_status(ctx)
-    today = ctx.today
-    if slot_card(status, "morning", today) or slot_checked_in(status, "morning", today):
-        return []
-    if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
-        return []
-    history = ev.sleep_history(ctx.garmin, ctx.now.date())
-    if ev.usual_wearer(history["recorded_prev_7"]) and not ev.sleep_arrived(history["last"]):
-        return []
-    step, facts = morning_card_task(ctx, status, history)
-    add_journal_question(ctx, step, facts)
-    return [step]
+def morning_flow(ctx, host_jobs=None):
+    """The morning job: the morning card (or chat summary), the workout review, and the bedtime card
+    when the morning is settled. See sweep_flow."""
+    return sweep_flow(ctx, host_jobs=host_jobs)
 
 
 def evening_flow(ctx):
@@ -681,22 +635,28 @@ def after_activity_card(ctx):
     return [activity_watch(ctx, catch_up=True)]
 
 
-def update_notice(ctx, slot, mismatch, choices):
-    """A host job whose command an older setup made still runs; once per job version, a chat task tells
-    the user what the update changed and offers to set the jobs up again. None when already told or
-    when no change reaches this user's channel.
+def setup_outdated(slot, mismatch, choices, *, tz_name=None, now=None):
+    """A host job whose command an older setup made: ask the user to set the jobs up again, once a day.
 
-    The run's options apply each change's default (a flag the old command lacks); setting the jobs up
-    again only keeps the commands current. This machine keeps the job version the user was told about;
-    a host whose runs start on fresh machines hands the task out again, and the conversation shows it
-    was sent. mismatch: services.job_mismatch; choices: the job's flags for setup."""
-    changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
-    if not changes or state.update_notice_version() == services.JOBS_VERSION:
-        return None  # nothing this user would notice, or already told
-    evidence = {"kind": OUTDATED, "date": ctx.today, "job": slot, **mismatch, "job_choices": choices,
-                "changes": changes}
-    task = new_task(OUTDATED, for_date=ctx.today, evidence=evidence, options={})
-    return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
+    Nothing else runs: no card flow, no Garmin read, no Wrist Bridge call. The local date follows
+    the user's timezone (evidence.timezone_name), else the host clock. Once the notice was delivered on
+    that date, the run ends quietly. mismatch: services.job_mismatch; choices: the job's flags for setup."""
+    try:
+        tz = ev.timezone(tz_name) if ev.timezone_name(tz_name) else None
+    except errors.BriefError:
+        tz = None
+    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
+    if state.chat_delivered(today, OUTDATED):
+        step = Step.stopped("setup", done("already_sent", f"this job's command is from an older PacePal; the user "
+                                          f"was asked on {today} to set the jobs up again"))
+    else:
+        evidence = {"kind": OUTDATED, "date": today, "job": slot, **mismatch, "job_choices": choices}
+        changes = services.job_changes(mismatch["jobs_version"], choices.get("--channel"))
+        if changes:
+            evidence["changes"] = changes
+        task = new_task(OUTDATED, for_date=today, evidence=evidence, options={})
+        step = Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
+    return run_result(f"run {slot}", [step])
 
 
 def pairing_replaced(slot, notice, options, *, now=None):
@@ -710,7 +670,11 @@ def pairing_replaced(slot, notice, options, *, now=None):
         step = Step.stopped("setup", done("pairing_replaced", "the watch is paired with another assistant and this "
                                           "assistant already told the user; this job no longer reaches it"))
         return run_result(f"run {slot}", [step])
-    tz, today = _run_day(options, now)
+    try:
+        tz = ev.timezone(options.tz) if ev.timezone_name(options.tz) else None
+    except errors.BriefError:
+        tz = None
+    today = ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
     if state.chat_delivered(today, REPLACED):  # told today, but Wrist Bridge has not heard yet
         step = Step.stopped("setup", done("already_sent", f"the user was told on {today} that another assistant "
                                           "has the watch"))
@@ -722,34 +686,6 @@ def pairing_replaced(slot, notice, options, *, now=None):
     # The run's options let submit reach the same Bridge with the same token.
     task = new_task(REPLACED, for_date=today, evidence=evidence, options=options.to_dict())
     return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
-
-
-def _run_day(options, now):
-    """The run's time zone (None when the options name none that works) and its local date."""
-    try:
-        tz = ev.timezone(options.tz) if ev.timezone_name(options.tz) else None
-    except errors.BriefError:
-        tz = None
-    return tz, ev.parse_now(now, tz or dt.datetime.now().astimezone().tzinfo).date().isoformat()
-
-
-def job_blocked(slot, reason, options, *, now=None):
-    """A job that stopped on something only the user can fix (BLOCKED_REASONS): a chat task until the
-    user was told, then quiet until a run shows the reason fixed (forget_blocked_notice)."""
-    if state.blocked_notice_sent(reason):
-        step = Step.stopped("setup", done("already_sent", f"the user was already told that scheduled runs stop "
-                                          f"on {reason}"))
-        return run_result(f"run {slot}", [step])
-    _, today = _run_day(options, now)
-    evidence = {"kind": BLOCKED, "date": today, "job": slot, "reason": reason}
-    task = new_task(BLOCKED, for_date=today, evidence=evidence, options=options.to_dict())
-    return run_result(f"run {slot}", [Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])])
-
-
-def forget_blocked_notice(ctx):
-    """After a completed run: each client it opened works, so the notice about that client is forgotten."""
-    opened = {"garmin": ctx._garmin is not None, "bridge": ctx._bridge is not None}
-    state.clear_blocked_notice({reason for reason, client in BLOCKED_REASONS.items() if opened[client]})
 
 
 def acknowledge_replaced(bridge):
@@ -794,18 +730,14 @@ def setup_report(ctx, slot, reason, steps):
     evidence = {"kind": VERIFIED, "date": ctx.today, "job": slot, **({"wake": reason} if reason else {}),
                 "ran_at": ctx.local(ctx.now_ts), **({"retry_at": retry_at} if retry_at else {}),
                 "token": {"read_from": source, "kept": token_kept(ctx.options.host or agent_host(), source)},
-                "private_context_kept": private_context.readable(),
                 "outcome": [a for s in steps for a in s.actions],
                 "card_tasks": [t["task_id"] for s in steps for t in s.tasks]}
     task = ctx.task(VERIFIED, ctx.today, evidence)
     return Step([action("setup", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
-    """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event.
-
-    outdated: (mismatch, choices) for a job an older setup made; it runs all the same and may add the
-    update notice (update_notice)."""
+def run_job(ctx, slot, event=None, host_jobs=None):
+    """A host job: `run morning`, `run evening`, or `run webhook` with Bridge's event."""
     reason = None
     if slot == "webhook":
         reason = event["reason"]
@@ -821,19 +753,16 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
     elif slot == "morning" or reason == "morning_awaiting_sleep":
         steps = morning_flow(ctx, host_jobs)
     elif reason == "step_goal":
-        steps = [refresh(ctx) if ctx.options.channel == "watch"
-                 else Step([action("morning_refresh", "ignored", reason="a refresh revises the watch card")])]
+        steps = sweep_flow(ctx, reason="step_goal")
     elif reason == "activity_completed":
-        steps = [activity_watch(ctx) if ctx.options.channel == "watch" else activity_chat(ctx)]
-        steps += _ready_morning_catchup(ctx)
+        steps = sweep_flow(ctx, reason="activity_completed")
     elif slot == "evening":
         steps = evening_flow(ctx)
     else:
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
     report = setup_report(ctx, slot, reason, steps)
-    notice = update_notice(ctx, slot, *outdated) if outdated else None
-    return run_result(f"run {slot}", steps + [s for s in (report, notice) if s], reason=reason)
+    return run_result(f"run {slot}", steps + [report] if report else steps, reason=reason)
 
 
 # ---------- chat mirror ----------
@@ -842,7 +771,7 @@ _MIRROR_TITLES = {"morning": {"en": "Today", "zht": "今日建議", "zhs": "今�
                   "day": {"en": "Workout review", "zht": "練後回顧", "zhs": "练后回顾"},
                   "bedtime": {"en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
 _MIRROR_PLAN = {"morning": {"en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
-                "day": {"en": "Up next", "zht": "接下來", "zhs": "接下来"}}
+                "day": {"en": "Today's schedule", "zht": "今日安排", "zhs": "今日安排"}}
 # The Recovery data page's labels as the watch shows them, then the word before the card version.
 _MIRROR_DATA = {"en": ("Recovery", "Resting HR", "Sleep", "Card"), "zht": ("恢復", "靜息心率", "睡眠", "卡片"),
                 "zhs": ("恢复", "静息心率", "睡眠", "卡片")}
@@ -873,27 +802,6 @@ def mirror_text(slot, card, ver, lang):
         lines.append(" · ".join(numbers))
     lines.append(f"{card_label} v{ver}")
     return "\n".join(line for line in lines if line)
-
-
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_REVIEW_QUESTION = {
-    "zht": "你 {said} 說「{words}」，現在還是這樣嗎？沒回覆的話，{ends} 起就不再參考。",
-    "zhs": "你 {said} 说“{words}”，现在还是这样吗？没回复的话，{ends} 起就不再参考。",
-    "en": 'On {said} you said "{words}". Is that still so? Without a reply it stops counting from {ends}.',
-}
-
-
-def review_questions(facts, lang):
-    """One line per undated fact due for review, asking once whether it still holds (the watch
-    path's daily chat is the morning card's chat copy)."""
-    lang = lang if lang in _REVIEW_QUESTION else "en"
-
-    def day(text):
-        d = dt.date.fromisoformat(text)
-        return f"{_MONTHS[d.month - 1]} {d.day}" if lang == "en" else f"{d.month}/{d.day}"
-
-    return "\n".join(_REVIEW_QUESTION[lang].format(said=day(f["said_on"]), words=f["words"], ends=day(f["expires_on"]))
-                     for f in facts)
 
 
 # (action step, result) of a card put on the watch -> the card's slot in the chat copy. A quiet
