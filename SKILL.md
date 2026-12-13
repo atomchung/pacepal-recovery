@@ -46,12 +46,12 @@ chat as it is. End a conversation's final reply with any `face_update`, in the u
 | Tonight's bedtime | `bedtime --preview` |
 | Today's watch advice revised after a symptom, fatigue or schedule change in chat | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
-| What is enabled, or whether the watch is syncing | `services status --jobs FILE`, `watch-status [--receipts]` |
+| A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
 Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
-  changing or stopping services, and status questions.
+  changing or stopping services, and status.
 - [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
   and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
