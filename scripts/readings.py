@@ -17,12 +17,14 @@ import pathlib
 import tempfile
 
 import journal
+import state
 
 FIELDS = ("hrv", "resting_hr", "sleep_minutes", "recovery_score")
 # Kept with the score: the formula version (an integer) and whether the score was calibrating.
 SCORE_FIELDS = ("score_version", "calibrating")
 KEEP_DAYS = 120
 SCHEMA_VERSION = 1
+LOCK_WAIT = 10  # seconds
 
 
 class ReadingsError(ValueError):
@@ -67,13 +69,13 @@ def _rows(path):
         try:
             row = json.loads(line)
         except ValueError:
-            raise ReadingsError(f"invalid readings row at line {number}") from None
+            continue  # a broken line costs that morning, not the whole log
         if number == 1 and row == {"schema_version": SCHEMA_VERSION}:
             continue
         if number == 1 and isinstance(row, dict) and set(row) == {"schema_version"}:
             raise ReadingsError(f"unsupported readings version in {path}")
         if not isinstance(row, dict) or journal._parse_date(row.get("date")) is None:
-            raise ReadingsError(f"invalid readings row at line {number}")
+            continue
         rows.append(row)
     return rows
 
@@ -109,10 +111,11 @@ def record(path, day, values):
         return False
     day = day if isinstance(day, dt.date) else dt.date.fromisoformat(day)
     first = (day - dt.timedelta(days=KEEP_DAYS - 1)).isoformat()
-    kept = [{"date": d, **v} for d, v in read(path).items() if first <= d != day.isoformat()]
-    previous = read(path, day, day).get(day.isoformat(), {})
-    if "recovery_score" in values:  # a new score replaces the old one with its version and flag
-        previous = {k: v for k, v in previous.items() if k not in SCORE_FIELDS}
-    kept.append({"date": day.isoformat(), **previous, **values})
-    _write(path, sorted(kept, key=lambda r: r["date"]))
+    with state.locked(path, wait=LOCK_WAIT):  # a morning run and a webhook run may record at once
+        kept = [{"date": d, **v} for d, v in read(path).items() if first <= d != day.isoformat()]
+        previous = read(path, day, day).get(day.isoformat(), {})
+        if "recovery_score" in values:  # a new score replaces the old one with its version and flag
+            previous = {k: v for k, v in previous.items() if k not in SCORE_FIELDS}
+        kept.append({"date": day.isoformat(), **previous, **values})
+        _write(path, sorted(kept, key=lambda r: r["date"]))
     return True

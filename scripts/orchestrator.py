@@ -213,7 +213,7 @@ def daily_chat(ctx, facts, *, first_card=False):
     try:
         review = weekly_review(ctx, facts) if ctx.options.trigger else None
     except errors.BriefError:
-        review = None  # Garmin failed: the next run today offers it again; the card goes out now
+        review = None  # best effort: a Garmin failure leaves this week's review out, not the questions
     if review is not None:
         out["weekly_review"] = review
     if "journal" in ctx.options.services and not state.chat_delivered(ctx.today, "journal"):
@@ -742,15 +742,18 @@ def first_cards(ctx):
 def after_morning_card(ctx, task, *, stopped=False):
     """Follow-ups of a submitted morning card: tonight's bedtime card, then the weekly review and the
     daily questions. They come from the card's submit, so the chat gets the card's copy first. A card
-    that did not go out (stopped) leaves them to the submit of the card that did."""
+    that did not go out (stopped) leaves them to the submit of the card that did. Each is a sweep: a
+    transient Garmin failure in one leaves the card's copy and the other in the result."""
     steps = []
     if ctx.options.channel == "watch" and "bedtime" in ctx.options.services:
-        steps.append(bedtime_watch(ctx, unworn=bool(task["evidence"].get("no_overnight_data"))))
+        unworn = bool(task["evidence"].get("no_overnight_data"))
+        sweep(steps, "bedtime", lambda: [bedtime_watch(ctx, unworn=unworn)])
     if not stopped and ctx.today == task["for_date"]:
-        chat = Step([])
-        add_daily_chat(ctx, chat, task["evidence"], first_card=bool(task["snapshot"].get("first_card")))
-        if chat.tasks:
-            steps.append(chat)
+        def chat():
+            step = Step([])
+            add_daily_chat(ctx, step, task["evidence"], first_card=bool(task["snapshot"].get("first_card")))
+            return [step] if step.tasks else []
+        sweep(steps, "journal", chat)
     return steps
 
 

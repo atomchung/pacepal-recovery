@@ -8,10 +8,12 @@ import json
 import os
 import pathlib
 import unittest
+from unittest import mock
 
 import support
 from support import DAY, TZ, FakeBridge, FakeGarmin, night
 
+import errors
 import journal
 import readings
 import recovery_score
@@ -185,6 +187,44 @@ class ReadingsTest(DailyChatCase):
         task = self.task(self.run_morning(services=("morning", "journal"), channel="chat"), "morning_chat")
         self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T08:05", stdin={})
         self.assertIn(DAY, readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl"))
+
+
+class FlakyGarmin(FakeGarmin):
+    """Answers the first sleep read and refuses the rest, as a rate-limited Garmin would."""
+
+    def sleep_nights(self, start, end):
+        if self.sleep_calls:
+            self.sleep_calls.append((start, end))
+            raise errors.BriefError(errors.RATE_LIMIT, "429")
+        return super().sleep_nights(start, end)
+
+
+class ReviewFailureTest(DailyChatCase):
+    def test_a_garmin_failure_in_the_review_leaves_the_card_and_the_questions(self):
+        garmin, bridge = FlakyGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), FakeBridge()
+        card = self.task(self.run_morning(MONDAY, garmin, bridge=bridge), "morning_card")
+        code, after = self.call("submit", "--task", card["task_id"], "--now", f"{MONDAY}T08:01",
+                                stdin={"detail": "Easy run today.", "sub": "Easy 30min"}, garmin=garmin, bridge=bridge)
+        self.assertEqual((code, after["actions_taken"][0]["result"]), (0, "published"), after)
+        self.assertIn("Easy run today.", after["chat_mirror"])
+        evidence = self.task(after, "journal_chat")["evidence"]
+        self.assertIn("journal_ask", evidence)
+        self.assertNotIn("weekly_review", evidence)
+        self.assertGreater(len(garmin.sleep_calls), 1)  # the review did try Garmin
+        self.assertIn({"step": "bedtime", "result": "error", "kind": "rate_limit", "reason": "429"},
+                      after["actions_taken"])
+
+
+class SetLockTest(DailyChatCase):
+    def test_a_change_from_the_chat_waits_for_the_mornings_write(self):
+        import evidence
+        with mock.patch.object(evidence, "JOURNAL_LOCK_WAIT", 0.1), evidence.journal_set_lock():
+            code, out = self.call("journal", "change", "--tz", TZ, "--now", f"{DAY}T20:00", "--kind", "add",
+                                  "--question", "stress")
+            # While the morning run holds the set, the questions it would ask are left for later too.
+            self.assertIsNone(evidence.daily_questions(dt.date.fromisoformat(DAY)))
+        self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.TRANSIENT), errors.TRANSIENT))
+        self.assertFalse((pathlib.Path(state.state_dir()) / "journal.json").exists())
 
 
 class ScoresListTest(DailyChatCase):

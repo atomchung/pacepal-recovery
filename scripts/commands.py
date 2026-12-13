@@ -26,7 +26,7 @@ import state
 import weekly_review
 from bridge_client import BridgeClient, agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
-from evidence import (hhmm, journal_answers_path, journal_saved_path, load_journal_set, parse_hhmm, parse_now,
+from evidence import (hhmm, journal_answers_path, journal_saved_path, journal_set_lock, load_journal_set, parse_hhmm, parse_now,
                       sleep_history, timezone, timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
 from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
@@ -279,7 +279,12 @@ def run_journal(args):
         }
 
     if args.journal_command == "change":
-        return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+        try:
+            with journal_set_lock():
+                path, personal, questions = load_journal_set(args.journal)  # again, under the lock
+                return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+        except OSError as err:
+            raise errors.BriefError(errors.TRANSIENT, f"the daily questions are being changed: {err}") from None
 
     if args.journal_command == "scores":
         days = max(1, min(int(args.days), readings.KEEP_DAYS))

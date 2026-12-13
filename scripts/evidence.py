@@ -891,6 +891,15 @@ def _save_set(path, personal):
     journal.save_personal(path or journal_saved_path(), personal)
 
 
+JOURNAL_LOCK_WAIT = 10  # seconds; a read-change-write of the set takes milliseconds
+
+
+def journal_set_lock():
+    """Held for one read-change-write of the daily-question set, so the morning's swaps and a change
+    from the chat cannot lose each other's write. OSError when another writer holds it too long."""
+    return state.locked(journal_saved_path(), wait=JOURNAL_LOCK_WAIT)
+
+
 def daily_questions(today, explicit=None):
     """The morning's daily questions, about yesterday: the swaps due this morning are made and saved
     first, then the open questions come with the changes the card announces. None when every question
@@ -900,15 +909,17 @@ def daily_questions(today, explicit=None):
     user can say in chat when a question does not fit."""
     for_date = today - dt.timedelta(days=1)
     try:
-        path, personal, questions = load_journal_set(explicit)
-        log_path = journal_answers_path(path)
-        by_date = journal.read_answers(log_path, questions)
-        metrics = readings.read(readings.path_for(log_path))
-        entries = journal.links(questions, by_date, metrics, for_date, journal_changes.NO_LINK_DAYS)
-        due = journal_changes.swap_due(personal, questions, by_date, today, entries)
-        if journal_changes.apply_due_swaps(personal, journal.load_library(), due, today, since=for_date.isoformat()):
-            _save_set(path, personal)
-            questions, _ = journal.validate_personal(personal, journal.load_library())
+        with journal_set_lock():
+            path, personal, questions = load_journal_set(explicit)
+            log_path = journal_answers_path(path)
+            by_date = journal.read_answers(log_path, questions)
+            metrics = readings.read(readings.path_for(log_path))
+            entries = journal.links(questions, by_date, metrics, for_date, journal_changes.NO_LINK_DAYS)
+            due = journal_changes.swap_due(personal, questions, by_date, today, entries)
+            if journal_changes.apply_due_swaps(personal, journal.load_library(), due, today,
+                                               since=for_date.isoformat()):
+                _save_set(path, personal)
+                questions, _ = journal.validate_personal(personal, journal.load_library())
         pending = journal.open_questions(questions, by_date, for_date.isoformat())
         changes = journal_changes.pending_changes(personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
@@ -916,7 +927,9 @@ def daily_questions(today, explicit=None):
     if not pending:
         return None
     try:
-        journal.record_asked(journal.asked_path(log_path), for_date.isoformat(), questions)
+        asked = journal.asked_path(log_path)
+        with state.locked(asked, wait=JOURNAL_LOCK_WAIT):
+            journal.record_asked(asked, for_date.isoformat(), questions)
     except OSError:
         pass  # a late reply is then read against the set of its day of recording
     ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
@@ -932,9 +945,10 @@ def announce_journal_changes(changes, explicit=None):
     """The question card that announced `changes` went out: they are not announced again. A change
     made after the card was prepared stays for the next card."""
     try:
-        path, personal, _ = load_journal_set(explicit)
-        if journal_changes.mark_announced(personal, changes):
-            _save_set(path, personal)
+        with journal_set_lock():
+            path, personal, _ = load_journal_set(explicit)
+            if journal_changes.mark_announced(personal, changes):
+                _save_set(path, personal)
     except (errors.BriefError, journal.JournalError, OSError, ValueError):
         pass
 
