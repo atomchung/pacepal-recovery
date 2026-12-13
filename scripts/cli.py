@@ -249,7 +249,7 @@ def parse_args(argv):
     j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True, parser_class=Parser)
     j_lib = j_sub.add_parser("library")
     j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
-    for name in ("validate", "today", "record", "review", "change"):
+    for name in ("validate", "today", "record", "review", "change", "scores"):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
         if name != "validate":
@@ -274,6 +274,8 @@ def parse_args(argv):
     j_change.add_argument("--usual", help="for rewrite: comma-separated values of an ordinary day")
     j_sub.choices["review"].add_argument("--days", type=int, default=journal.INSIGHT_WINDOW_DAYS,
                                          help="window in days (7-365, default 90)")
+    j_sub.choices["scores"].add_argument("--days", type=int, default=14,
+                                         help="the last days to list, today included (1-120, default 14)")
 
     context_cmd = sub.add_parser("context", help="the user's private notes: facts they said that affect recovery "
                                                  "or scheduling")

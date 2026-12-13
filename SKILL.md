@@ -44,7 +44,7 @@ chat as it is. End a conversation's final reply with any `face_update`, in the u
 | How recovery looks today | `morning --preview` |
 | Today's workouts reviewed in chat | `activity --channel chat` |
 | Tonight's bedtime | `bedtime --preview` |
-| Today's watch advice revised after a symptom, fatigue or schedule change in chat | `morning --refresh` |
+| Today's watch advice changed by a symptom, fatigue or plans | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
@@ -56,7 +56,7 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
   and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
-- [references/journal.md](references/journal.md): the private daily questions.
+- [references/journal.md](references/journal.md): the daily questions; answers against the score.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
 - [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 

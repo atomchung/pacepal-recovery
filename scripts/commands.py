@@ -23,6 +23,7 @@ import orchestrator as orch
 import readings
 import services
 import state
+import weekly_review
 from bridge_client import BridgeClient, agent_host, bridge_url, make_bridge, pairing_progress
 from errors import done
 from evidence import (hhmm, journal_answers_path, journal_saved_path, load_journal_set, parse_hhmm, parse_now,
@@ -141,7 +142,7 @@ def run_context(args):
 
 
 def run_journal(args):
-    """Daily journal bookkeeping: library, validate, today, record, review."""
+    """Daily journal bookkeeping: library, validate, today, record, review, change, scores."""
     if args.journal_command == "library":
         lang = journal.pick_lang(args.lang)
         library = journal.load_library()
@@ -279,6 +280,16 @@ def run_journal(args):
 
     if args.journal_command == "change":
         return journal_change(args, path, personal, questions, by_date, log_path, now.date())
+
+    if args.journal_command == "scores":
+        days = max(1, min(int(args.days), readings.KEEP_DAYS))
+        dates = [(now.date() - dt.timedelta(days=days - 1 - i)).isoformat() for i in range(days)]
+        try:
+            rows = readings.read(readings.path_for(log_path), dt.date.fromisoformat(dates[0]), now.date())
+        except (readings.ReadingsError, OSError, ValueError) as err:
+            raise config_error(f"cannot read the readings log: {err}") from None
+        return {"kind": "journal_scores", "from": dates[0], "to": dates[-1],
+                "days": weekly_review.score_and_feel(dates, rows, questions, by_date)}
 
     days = max(7, min(int(args.days), 365))
     return {"kind": "journal_review", "source": source, **journal.review(questions, by_date, now.date() - dt.timedelta(days=1), days=days)}

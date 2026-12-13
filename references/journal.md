@@ -65,6 +65,10 @@ Every option must be something the user can answer, such as a clock-time band: "
 than usual?" has no answer the user can give. Word prompts and options to the user's habits, and
 set `usual` to the options of an ordinary day. Keep the meaning of `none` in `symptoms`.
 
+When the user asks how the score matched how they felt, run `journal scores` (the last 14 days;
+`journal scores --days 30` for more) and list each day's date, score, `score_version`, whether it
+was `calibrating`, and their feel. It holds their answers, so it stays in the chat and goes on no card.
+
 During setup, record the onboarding answer with `journal change --kind add --question ID` (or
 `--custom`) before the first scheduled morning: it becomes the third question of the first set.
 
@@ -77,6 +81,8 @@ order, one or two sentences each, and leave out what the evidence leaves out:
 2. `body`: sleep, HRV and resting HR against the user's range and the week before; from
    `recovery`, the low-recovery days the user still trained hard on. With `calibrating`, say the
    score was still calibrating.
-3. `journal`: days with symptoms, and one sentence per comparison. A comparison shows an
-   association, never a cause.
+3. `journal`: days with symptoms. With `score_vs_feel`, one sentence on how many of its `days`
+   the score agreed with how the user felt, naming each `opposite` day, for example「7 天裡分數和你的
+   體感 5 天一致；週三分數 82，你說 1 很差」; say a `calibrating` score was still calibrating. Then one
+   sentence per comparison. A comparison shows an association, never a cause.
 4. `next_week`: one focus; with `plan`, the sessions completed and missed.

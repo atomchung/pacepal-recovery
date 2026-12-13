@@ -187,6 +187,21 @@ class ReadingsTest(DailyChatCase):
         self.assertIn(DAY, readings.read(pathlib.Path(state.state_dir()) / "readings.jsonl"))
 
 
+class ScoresListTest(DailyChatCase):
+    def test_the_last_days_list_the_score_next_to_the_feel(self):
+        log = pathlib.Path(state.state_dir()) / "readings.jsonl"
+        readings.record(log, "2026-01-08", {"hrv": 70, "recovery_score": 82, "score_version": 2, "calibrating": True})
+        readings.record(log, "2026-01-09", {"hrv": 60, "recovery_score": 40, "score_version": 2, "calibrating": False})
+        self.answer("2026-01-08", "feel_today=2")  # describes the 01-09 morning
+        self.answer("2026-01-09", "feel_today=5")  # this morning, before any score
+        out = self.ok("journal", "scores", "--tz", TZ, "--now", f"{DAY}T21:00", "--days", "3")
+        self.assertEqual((out["from"], out["to"]), ("2026-01-08", DAY))
+        self.assertEqual([(d["date"], d["recovery_score"], d["score_version"], d["calibrating"], d["feel"])
+                          for d in out["days"]],
+                         [("2026-01-08", 82, 2, True, None), ("2026-01-09", 40, 2, False, "2"),
+                          (DAY, None, None, None, "5")])
+
+
 class WeeklyReviewTest(DailyChatCase):
     def test_monday_brings_the_review_before_the_questions(self):
         task = self.task(self.monday(), "journal_chat")
