@@ -30,7 +30,7 @@ FIRST_SYNC_MINUTES = 10
 SYNC_OVERDUE_MINUTES = 12
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
-USER_REPORTS = ("face_installed",)
+USER_REPORTS = ("face_installed", "journal_skipped")
 
 # Stage states: done; current (the one to work on); unconfirmed (the user says it is done, the watch has
 # not reported yet: never shown as done); todo. Step states add waiting (someone other than the user's
@@ -58,6 +58,9 @@ HOW = {
     "chat_summary": "The assistant runs `brief.py morning --preview` and gives the first recovery summary in chat.",
     "schedule": "The assistant saves the user's wake time with `brief.py setup` and creates the host jobs it "
                 "lists.",
+    "journal_choice": "The assistant asks once whether there is one thing the user suspects affects their sleep "
+                      "or recovery and wants to note each day: a common one, one of their own, or none. It "
+                      "becomes the third of the daily questions.",
     "first_auto_run": "The first scheduled run completes on its own and the assistant tells the user its result; on "
                       "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
@@ -93,6 +96,18 @@ CARD_OPTIONS = (
     {"id": "seen", "label": "I see it", "command": "python3 scripts/brief.py pair --wait"},
     {"id": "not_yet", "label": "Not yet", "command": "python3 scripts/brief.py pair --wait"},
 )
+# The daily-question onboarding answer: a common choice (journal.ONBOARDING_CHOICES), one the assistant
+# adds with `journal change --kind add` after asking, or none.
+_ADD = "python3 scripts/brief.py journal change --kind add --question "
+JOURNAL_OPTIONS = (
+    {"id": "alcohol", "label": "Alcohol", "command": _ADD + "alcohol"},
+    {"id": "caffeine_last", "label": "Coffee", "command": _ADD + "caffeine_last"},
+    {"id": "late_meal", "label": "Late dinner or snack", "command": _ADD + "late_meal"},
+    {"id": "screen_before_bed", "label": "Phone before bed", "command": _ADD + "screen_before_bed"},
+    {"id": "stress", "label": "Stress", "command": _ADD + "stress"},
+    {"id": "own", "label": "Something else"},
+    {"id": "skip", "label": "Skip", "flags": "--user-reports journal_skipped"},
+)
 # A stage's user steps share one request: the user does them in a row and answers once.
 REPLY_OPTIONS = {
     "garmin_connect_app": INSTALL_OPTIONS, "connect_iq_app": INSTALL_OPTIONS, "install_face": INSTALL_OPTIONS,
@@ -100,6 +115,7 @@ REPLY_OPTIONS = {
     "open_key_page": KEY_OPTIONS, "create_key": KEY_OPTIONS, "save_secret": KEY_OPTIONS,
     "enter_code": CODE_OPTIONS,
     "first_card": CARD_OPTIONS,
+    "journal_choice": JOURNAL_OPTIONS,
 }
 
 
@@ -349,6 +365,11 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time, *
     read now. The chat path's first run is its own message: a completed run on this machine counts."""
     schedule = _step("schedule", "assistant", "todo", command="python3 scripts/brief.py setup")
     first_run = _step("first_auto_run", "watch", "todo")
+    # Asked while the first run is awaited, so the first morning's questions hold the answer.
+    choice = _step("journal_choice", "user", "todo")
+    asks = "journal" in ((selection or {}).get("services") or ("journal",))
+    if marks.get("journal_choice_at") or marks.get("journal_skipped_reported_at"):
+        choice["state"] = "done"
     if not watch:
         auto_run = bool(marks.get("auto_run_at"))
     elif isinstance(bridge_status, dict):
@@ -357,7 +378,7 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time, *
         auto_run = bool(marks.get("setup_verified_at"))
     next_run = next_scheduled_run(jobs, now_ts)
     if auto_run:
-        schedule["state"] = first_run["state"] = "done"
+        schedule["state"] = first_run["state"] = choice["state"] = "done"
     elif selection is None:
         # `setup` takes the wake time from Garmin when the user gave none, so nothing waits on the user.
         schedule["state"] = "current"
@@ -370,7 +391,10 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time, *
         first_run["state"] = "waiting"
         if next_run:
             first_run["when"] = fmt_time(next_run)
-    stage = _stage("daily", "done" if auto_run else "todo", [schedule, first_run])
+        if choice["state"] == "todo":
+            choice["state"] = "current"
+    steps = [schedule, choice, first_run] if asks else [schedule, first_run]
+    stage = _stage("daily", "done" if auto_run else "todo", steps)
     if next_run:
         stage["next_run"] = fmt_time(next_run)
     return stage

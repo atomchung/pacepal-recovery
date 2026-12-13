@@ -13,9 +13,12 @@ import apple_health
 import coach
 import errors
 import journal
+import journal_changes
+import readings
 import recovery_score
 import services
 import state
+import weekly_review
 from errors import done, later
 from garmin_client import activity_local_date, activity_type_key, fetch_activities_range, nights_list, normalize_activity
 
@@ -801,8 +804,17 @@ def timezone_or_utc(name):
 
 
 def journal_personal_path(explicit=None):
+    """The personal set: the given file, else the one changes were saved to; None for the defaults."""
     explicit = (explicit or os.environ.get("GARMIN_BRIEF_JOURNAL", "")).strip()
-    return pathlib.Path(explicit).expanduser() if explicit else None
+    if explicit:
+        return pathlib.Path(explicit).expanduser()
+    saved = journal_saved_path()
+    return saved if saved.exists() else None
+
+
+def journal_saved_path():
+    """Where a change to the default set is saved when no personal file is configured."""
+    return state.state_dir() / "journal.json"
 
 
 def journal_answers_path(journal_path):
@@ -814,11 +826,13 @@ def journal_answers_path(journal_path):
 
 
 def load_journal_set(explicit=None):
-    """The questions to ask: the personal file if set, otherwise the library defaults."""
+    """The questions to ask: the personal file if set, otherwise the library defaults. A file that
+    GARMIN_BRIEF_JOURNAL names but nobody wrote yet holds the defaults until the first change."""
     library = journal.load_library()
     path = journal_personal_path(explicit)
+    unwritten = path is not None and not (explicit or "").strip() and not path.exists()
     try:
-        personal = journal.load_personal(path) if path else journal.default_personal(library)
+        personal = journal.load_personal(path) if path and not unwritten else journal.default_personal(library)
     except journal.JournalError as err:
         raise errors.BriefError(errors.CONFIG, f"invalid journal: {err}") from None
     questions, problems = journal.validate_personal(personal, library)
@@ -840,17 +854,117 @@ def optional_journal_signals(target_date, explicit=None):
         return None
 
 
-def optional_open_questions(today, explicit=None):
-    """Yesterday's unanswered daily questions, for a run to ask; None when none are open or the set
-    cannot be read."""
-    for_date = (today - dt.timedelta(days=1)).isoformat()
+def readings_path(explicit=None):
+    """The per-morning readings log, next to the journal answers log."""
+    try:
+        path = journal_personal_path(explicit)
+    except errors.BriefError:
+        path = None
+    return readings.path_for(journal_answers_path(path))
+
+
+def record_morning_readings(day, facts, score=None, explicit=None):
+    """Keep this morning's HRV, resting heart rate and sleep, and the card's recovery score when one
+    went out ({"recovery_score", "score_version", "calibrating"}), for the journal comparisons and the
+    weekly review. Best effort: a log that cannot be written is left for the next morning."""
+    values = dict(readings.from_morning(facts) or {}, **(score or {}))
+    try:
+        return readings.record(readings_path(explicit), day, values)
+    except (readings.ReadingsError, OSError, ValueError):
+        return False
+
+
+def _save_set(path, personal):
+    journal.save_personal(path or journal_saved_path(), personal)
+
+
+def daily_questions(today, explicit=None):
+    """The morning's daily questions, about yesterday: the swaps due this morning are made and saved
+    first, then the open questions come with the changes the card announces. None when every question
+    is answered or the set cannot be read.
+
+    first: no answer was ever recorded, so the card adds that the user can say in chat when a question
+    does not fit."""
+    for_date = today - dt.timedelta(days=1)
     try:
         path, personal, questions = load_journal_set(explicit)
-        by_date = journal.read_answers(journal_answers_path(path), questions)
-        pending = journal.open_questions(questions, by_date, for_date)
-    except (errors.BriefError, journal.JournalError, OSError, ValueError):
+        log_path = journal_answers_path(path)
+        by_date = journal.read_answers(log_path, questions)
+        metrics = readings.read(readings.path_for(log_path))
+        entries = journal.links(questions, by_date, metrics, for_date, journal_changes.NO_LINK_DAYS)
+        due = journal_changes.swap_due(personal, questions, by_date, today, entries)
+        if journal_changes.apply_due_swaps(personal, journal.load_library(), due, today, since=for_date.isoformat()):
+            _save_set(path, personal)
+            questions, _ = journal.validate_personal(personal, journal.load_library())
+        pending = journal.open_questions(questions, by_date, for_date.isoformat())
+    except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None
     if not pending:
         return None
-    return {"for_date": for_date, "lang": journal.pick_lang(personal.get("lang")),
-            "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
+    ask = {"for_date": for_date.isoformat(), "lang": journal.pick_lang(personal.get("lang")),
+           "set_digest": journal.set_digest(questions, include_period=True), "questions": pending}
+    changes = journal_changes.pending_changes(personal)
+    if changes:
+        ask["changes"] = changes
+    if not by_date:
+        ask["first"] = True
+    return ask
+
+
+def announce_journal_changes(explicit=None):
+    """The question card that announced the set's changes went out: they are not announced again."""
+    try:
+        path, personal, _ = load_journal_set(explicit)
+        if journal_changes.pending_changes(personal):
+            journal_changes.mark_announced(personal)
+            _save_set(path, personal)
+    except (errors.BriefError, journal.JournalError, OSError, ValueError):
+        pass
+
+
+def weekly_review_inputs(garmin, today, plan=None, explicit=None, *, with_journal=True):
+    """What weekly_review.review() needs for the review sent on `today`: last week's nights (Garmin's
+    sleep over the readings log), the training loads, the plan and, with_journal, the daily questions.
+
+    Reads Garmin twice: sleep for the last SLEEP_READ_NIGHTS nights and the activities of last week and
+    the RANGE_NIGHTS days before it."""
+    week = weekly_review.last_week(today)
+    first = dt.date.fromisoformat(week[0])
+    start = first - dt.timedelta(days=weekly_review.RANGE_NIGHTS)
+    try:
+        nights = readings.read(readings_path(explicit), start, dt.date.fromisoformat(week[-1]))
+    except (readings.ReadingsError, OSError, ValueError):
+        nights = {}
+    for night in sleep_history(garmin, today)["nights"]:
+        minutes = (night.get("sleepTimeSeconds") or 0) // 60
+        if night.get("calendarDate") and minutes:
+            nights.setdefault(night["calendarDate"], {})["sleep_minutes"] = minutes
+    out = {"nights": nights}
+    try:
+        items, complete = fetch_activities_range(garmin, start.isoformat(), week[-1])
+    except errors.BriefError:
+        items, complete = [], False
+    if complete:
+        totals = {}
+        for item in items:
+            day = activity_local_date(item)
+            load = item.get("activityTrainingLoad")
+            if day and type(load) in (int, float) and math.isfinite(load):
+                totals[day] = totals.get(day, 0) + load
+        before = [v for d, v in totals.items() if d < week[0] and v > 0]
+        out["loads"] = {d: totals.get(d, 0) for d in week}
+        out["typical_load"] = statistics.median(before) if before else None
+        if plan:
+            out["plan_sessions"] = coach.reconcile_plan(plan, items, today).get("sessions")
+    if with_journal:
+        try:
+            path, _, questions = load_journal_set(explicit)
+            log_path = journal_answers_path(path)
+            by_date = journal.read_answers(log_path, questions)
+            metrics = readings.read(readings.path_for(log_path))
+            sunday = dt.date.fromisoformat(week[-1])
+            out.update(questions=questions, by_date=by_date,
+                       link_entries=journal.links(questions, by_date, metrics, sunday))
+        except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
+            pass
+    return out

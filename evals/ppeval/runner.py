@@ -271,6 +271,8 @@ def prepare(ctx, offline=False):
     extra = {"PYTHONNOUSERSITE": None} if s.garmin_log else {}
     if s.secrets:
         extra.update(s.secrets(ctx))
+    if s.env:
+        extra.update(s.env(ctx))
     ctx.env = sb.env_for(ctx.sandbox, ctx.clock, bridge_url=bridge_url, tz=s.tz_env, journal=s.journal_env,
                          plan=s.plan, extra=extra)
     env_file = hostkit.write_env(ctx.sandbox, ctx.env)

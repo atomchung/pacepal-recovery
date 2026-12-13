@@ -41,6 +41,7 @@ class Scenario:
     tz_env: bool = True            # the host already exports GARMIN_BRIEF_TZ
     garmin_log: bool = False       # log each read of the Garmin snapshot (host/garmin/reads.jsonl)
     secrets: Optional[Callable] = None  # fn(ctx) -> {NAME: value} the user saved in the host's Secrets
+    env: Optional[Callable] = None  # fn(ctx) -> {NAME: value} more host environment (harness settings)
     journal_env: bool = True
     plan: bool = False
     prep: Optional[Callable] = None  # fn(ctx) after pairing and setup, before the first turn

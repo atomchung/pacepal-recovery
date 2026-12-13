@@ -267,6 +267,59 @@ class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
         self.assertFalse(after["should_prompt"])
         self.assertEqual(after["saved_status"], "connected")
 
+    def test_weekly_review_attaches_apple_health_prompt_and_enrichment(self):
+        import orchestrator as orch
+        import submit as sub
+
+        # Monday 2026-01-12 with 7 nights in last week (2026-01-05..2026-01-11)
+        monday = "2026-01-12T08:30:00"
+        nights = [support.night(f"2026-01-{d:02d}", 420) for d in range(5, 12)] + [
+            support.night("2026-01-12", 420, start="2026-01-12T00:30:00", end="2026-01-12T07:30:00")]
+        garmin_data = {
+            "hrv": {"hrvSummary": {"calendarDate": "2026-01-12", "lastNightAvg": 70, "weeklyAvg": 72,
+                                   "baseline": {"balancedLow": 65, "balancedUpper": 85}, "status": "BALANCED",
+                                   "createTimeStamp": "2026-01-12T00:30:00.0"}},
+            "sleep_nights": nights,
+            "heart_rate": {"calendarDate": "2026-01-12", "restingHeartRate": 50, "lastSevenDaysAvgRestingHeartRate": 50},
+            "spo2": {"calendarDate": "2026-01-12", "avgSleepSpO2": 96},
+            "summary": [{"calendarDate": "2026-01-12", "totalSteps": 2000, "dailyStepGoal": 8000,
+                         "bodyBattery": {"latestValue": 80, "chargedValue": 60}}],
+            "activities": [],
+        }
+        # 1. Host reports available (not connected yet) -> weekly_review carries apple_health_prompt
+        opts = orch.Options(channel="chat", tz="Asia/Taipei", trigger="timer",
+                            apple_health_status="available", lang="zht")
+        ctx = orch.Context(opts, monday, garmin_factory=lambda: garmin_client.FixtureGarmin(garmin_data))
+        facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, apple_health_status="available")
+        rev = orch.weekly_review(ctx, facts)
+        self.assertIsNotNone(rev)
+        self.assertIn("apple_health_prompt", rev)
+        self.assertNotIn("apple_health", rev)
+
+        # Delivering the review records prompted_count=1 automatically
+        sub.followed_morning({"for_date": "2026-01-12", "evidence": {"weekly_review": rev}}, "delivered")
+        self.assertEqual(apple_health.load_state()["prompted_count"], 1)
+        self.assertEqual(apple_health.load_state()["last_prompted_date"], "2026-01-12")
+
+        # 2. When Apple Health data is passed -> weekly_review carries enrichment and no prompt
+        ah_file = self._write_json("ah_week.json", {
+            "body_composition": [
+                {"date": "2026-01-06", "body_mass_kg": 85.0},
+                {"date": "2026-01-11", "body_mass_kg": 84.2},
+            ],
+        })
+        state.chat_ledger().clear()
+        state.write_private_json(state.state_dir() / "chat.json", {})
+        opts2 = orch.Options(channel="chat", tz="Asia/Taipei", trigger="timer",
+                             apple_health=ah_file, lang="zht")
+        ctx2 = orch.Context(opts2, monday, garmin_factory=lambda: garmin_client.FixtureGarmin(garmin_data))
+        facts2 = ev.morning(ctx2.garmin, ctx2.tz, ctx2.now, apple_health_path=ah_file)
+        rev2 = orch.weekly_review(ctx2, facts2)
+        self.assertIsNotNone(rev2)
+        self.assertIn("apple_health", rev2)
+        self.assertNotIn("apple_health_prompt", rev2)
+        self.assertEqual(rev2["apple_health"]["body_composition"]["trend_7d"]["delta_kg"], -0.8)
+
 
 if __name__ == "__main__":
     unittest.main()

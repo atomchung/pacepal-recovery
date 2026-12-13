@@ -11,12 +11,15 @@ goes out after the last submit, the message comes with the submit and returns in
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import json
 import os
 import time
 
+import apple_health
 import coach
 import errors
+import evidence as ev
 import jsonschema_lite
 import orchestrator as orch
 import private_context
@@ -219,6 +222,20 @@ def morning_card(ctx, task, decision, data):
     return Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
 
 
+def published_score(task, step):
+    """The recovery score the morning card put on the watch, with the score's version and calibrating
+    flag, for the readings log; None when no card went out or it carried no score."""
+    computed = task["evidence"].get("recovery_score") or {}
+    for act in step.actions:
+        if act.get("step") != "morning" or act.get("result") != "published":
+            continue
+        score = ((act.get("card") or {}).get("recovery_data") or {}).get("score")
+        if score is not None and computed.get("version") is not None:
+            return {"recovery_score": score, "score_version": computed["version"],
+                    "calibrating": bool(computed.get("calibrating"))}
+    return None
+
+
 def morning_refresh(ctx, task, decision, data):
     snap = task["snapshot"]
     if decision == "skip":
@@ -358,16 +375,29 @@ def activity_review(ctx, task, decision, data):
                         card=card)])
 
 
+def followed_morning(task, decision):
+    """The weekly review and daily questions a morning chat or journal_chat carried are not offered
+    again today; the set's changes count as announced once the questions went out."""
+    facts = task["evidence"]
+    if facts.get("weekly_review"):
+        state.record_chat(task["for_date"], "weekly_review")
+        if decision == "delivered" and facts["weekly_review"].get("apple_health_prompt"):
+            apple_health.record_prompt_shown(dt.date.fromisoformat(task["for_date"]))
+    if facts.get("journal_ask"):
+        state.record_chat(task["for_date"], "journal")
+        if decision == "delivered" and facts["journal_ask"].get("changes"):
+            ev.announce_journal_changes()
+
+
 def chat(ctx, task, decision):
     kind, facts = task["kind"], task["evidence"]
     if kind == "morning_chat":
         state.record_chat(task["for_date"], "morning")
-        if facts.get("journal_ask"):
-            state.record_chat(task["for_date"], "journal")
+        followed_morning(task, decision)
     elif kind == "bedtime_chat":
         state.record_chat(task["for_date"], "bedtime")
     elif kind == "journal_chat":
-        state.record_chat(task["for_date"], "journal")
+        followed_morning(task, decision)
     else:
         state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
     step = kind.split("_")[0]
@@ -476,6 +506,8 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     if "message" in data:
         record.update(message=data["message"].strip(), replied=False, submitted_at=time.time())
     state.save_task(record)
+    if kind in ("morning_card", "morning_chat"):
+        ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
     followups = []
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx, unworn=bool(task["evidence"].get("no_overnight_data")))

@@ -63,7 +63,7 @@ scheduled run shows whether a later run finds it.
 
 For ongoing use, create the jobs as part of setup without asking whether the user wants a schedule
 or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
-PacePal never asks questions or sends reminders on its own: create no journal or question jobs.
+The morning job brings the daily questions: create no journal, question or reminder jobs.
 
 1. **Pick the highest trigger tier this host supports:**
    - `webhook` (watch path): an HTTPS request starts a job (a Grok Routine with a webhook).
