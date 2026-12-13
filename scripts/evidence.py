@@ -9,6 +9,7 @@ import re
 import statistics
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import apple_health
 import coach
 import errors
 import journal
@@ -167,7 +168,7 @@ def overnight_deviation(sleep, hrv, rhr, resp, usual_sleep_minutes):
             outside.append({"reading": "sleep", "value": sleep["minutes"], "usual": usual_sleep_minutes})
     return {"count": len(outside), "outside": outside, "checked": checked}
 
-def fetch_morning_activities(garmin, tz, now):
+def fetch_morning_activities(garmin, tz, now, *, return_raw=False):
     """One read of yesterday and today: yesterday's activities, and today's finished before now.
 
     A failed read returns no activities and complete False, so it never reads as a day without
@@ -179,7 +180,8 @@ def fetch_morning_activities(garmin, tz, now):
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
             raise
-        return [], None, False, []
+        empty = ([], None, False, [])
+        return (*empty, []) if return_raw else empty
     matched = [normalize_activity(item) for item in items if activity_local_date(item) in (yesterday, None)]
     total_minutes = sum(a["minutes"] for a in matched if a["minutes"] is not None)
     done_today = []
@@ -196,7 +198,8 @@ def fetch_morning_activities(garmin, tz, now):
         finished = start + dt.timedelta(seconds=elapsed) if type(elapsed) in (int, float) and elapsed > 0 else start
         if finished <= now:
             done_today.append({k: meta[k] for k in ("id", "type", "start_local", "minutes")})
-    return matched, total_minutes if complete or matched else None, complete, done_today
+    result = (matched, total_minutes if complete or matched else None, complete, done_today)
+    return (*result, items) if return_raw else result
 
 def personal_training_load(garmin, today, yesterday_activities, yesterday_complete):
     """Compare measured activity loads with the athlete's preceding 28 days."""
@@ -427,7 +430,7 @@ def morning_recovery_score(garmin, facts, nights, today):
     deviation = facts.get("overnight_deviation") or {}
     return recovery_score.compute(inputs, deviation.get("count", 0))
 
-def morning(garmin, tz, now, history=None, withhold=True):
+def morning(garmin, tz, now, history=None, withhold=True, *, apple_health_path=None, apple_health_status=None):
     """Dated morning evidence. With withhold, readings that are unreliable before last night's upload
     are nulled (see withhold_partial_readings); the caller applies it otherwise."""
     today = now.date()
@@ -461,8 +464,8 @@ def morning(garmin, tz, now, history=None, withhold=True):
     # Body Battery would be withheld before the overnight upload, so skip that read.
     daily = daily_summary_row(garmin.summary(today.isoformat()), today) if not (pending and withhold) else {}
     battery = daily.get("bodyBattery") or {}
-    yesterday_activities, yesterday_workout_minutes, activities_complete, today_activities = (
-        fetch_morning_activities(garmin, tz, now))
+    yesterday_activities, yesterday_workout_minutes, activities_complete, today_activities, raw_activities = (
+        fetch_morning_activities(garmin, tz, now, return_raw=True))
     arrived_naive = arrived.replace(tzinfo=None) if arrived else None  # sleep summaries carry no arrival time
     facts = {"kind": "morning", "status": "ready", "date": today.isoformat(), "timezone": str(tz),
              "coverage": recovery_coverage(sleep, hrv, rhr, resp), "sleep": sleep,
@@ -482,7 +485,12 @@ def morning(garmin, tz, now, history=None, withhold=True):
              "requests": garmin.requests}
     facts["recovery_score"] = morning_recovery_score(garmin, facts, nights, today)
     facts["requests"] = garmin.requests
-    return withhold_partial_readings(facts) if withhold else facts
+    if withhold:
+        withhold_partial_readings(facts)
+    if apple_health_path or apple_health_status:
+        apple_health.enrich_morning(facts, raw_activities, tz, now, path=apple_health_path,
+                                    host_status=apple_health_status)
+    return facts
 
 def sleep_cutoff(today, tz):
     """Local SLEEP_WAIT_HOUR:00 of the date as Unix seconds (DST-aware)."""

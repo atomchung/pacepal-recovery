@@ -58,6 +58,7 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
 - [references/journal.md](references/journal.md): the private daily questions.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 
 ## Replying in chat
 

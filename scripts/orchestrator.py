@@ -59,6 +59,8 @@ class Options:
     host: str = None  # the assistant kind from --host; submit names it to Bridge as the run did
     pairing: bool = False  # cards for the pairing in progress, held by Bridge until the watch claims it
     mirror_chat: bool = True  # a host job also sends each watch card it publishes to chat (chat_mirror)
+    apple_health: str = None  # optional host-supplied Apple Health JSON file (Garmin remains primary)
+    apple_health_status: str = None  # optional host-reported Apple Health connector status
 
     def to_dict(self):
         return {k: list(v) if isinstance(v, tuple) else v for k, v in dataclasses.asdict(self).items()}
@@ -306,7 +308,9 @@ def morning_chat(ctx, *, force=False):
     today = ctx.today
     if not force and state.chat_delivered(today, "morning"):
         return Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
-    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False)
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False,
+                       apple_health_path=ctx.options.apple_health,
+                       apple_health_status=ctx.options.apple_health_status)
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
     # Same wait as the watch card: a usual wearer gets no summary while last night's sleep may still come.
     unworn = False
@@ -342,7 +346,9 @@ def morning_chat(ctx, *, force=False):
 
 def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False):
     """The morning card task and its evidence; unworn: the card says last night has no data."""
-    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history)
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history,
+                       apple_health_path=ctx.options.apple_health,
+                       apple_health_status=ctx.options.apple_health_status)
     # A card carries no sync hint: a usual wearer waited for sleep or left the watch off, and someone
     # who rarely records sleep, or a card made from the chat, goes without it.
     facts.pop("overnight_upload_pending")
