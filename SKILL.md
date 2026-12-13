@@ -96,9 +96,9 @@ symptom details out of watch text.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when asked.
-- **Give last night's readings in a recovery reply.** Sleep against its need, HRV and resting HR
-  against their ranges; name a missing one as missing, with no value. A card leaves a missing one
-  out. Skip a metric the watch does not record, such as a null SpO2, which is not "0%". Do not
+- **Give last night's readings in a recovery reply.** Sleep against its need, HRV against its
+  range, resting HR against its 7-day average; name a missing one as missing, with no value, and
+  leave it off cards. Skip a metric the watch does not record: a null SpO2 is not "0%". Do not
   guess why a night has no data.
   - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest
     syncing Garmin Connect.
