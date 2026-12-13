@@ -120,7 +120,7 @@ The host is `claude -p` started from the sandbox:
   can be built from the turns played so far, for example the message a job run sent.
 
 `brief.py` reads the real clock. Each scenario names a local time. The weekly review comes on
-Mondays; scenario 40 sets `GARMIN_BRIEF_REVIEW_WEEKDAY` to the run's weekday, so its review covers
+Mondays; scenario 41 sets `GARMIN_BRIEF_REVIEW_WEEKDAY` to the run's weekday, so its review covers
 the seven days before the run. The harness picks the user's
 timezone from a fixed table of real IANA zones without daylight saving time, one per whole-hour
 offset from -11 to +14 (for example `Asia/Tokyo`), each checked with `zoneinfo` at run time. It takes

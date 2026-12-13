@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 from zoneinfo import ZoneInfo
@@ -464,6 +465,16 @@ class PrivacyGuideTests(unittest.TestCase):
         self.assertIn("stay in chat. No card field states them", guide)
         self.assertIn("Delete the file once the run returns", guide)
         self.assertIn("Apple Health values and the reasons drawn from them stay off the card", cards)
+
+
+class EvalGuideTests(unittest.TestCase):
+    def test_readme_names_the_scenario_that_moves_the_review_day(self):
+        root = pathlib.Path(__file__).resolve().parent.parent / "evals"
+        source = (root / "ppeval" / "scenarios.py").read_text(encoding="utf-8")
+        marker = source.index("GARMIN_BRIEF_REVIEW_WEEKDAY")
+        scenario = re.findall(r'"(\d{2})-[a-z0-9-]+"', source[:marker])[-1]
+        readme = " ".join((root / "README.md").read_text(encoding="utf-8").split())
+        self.assertIn(f"scenario {scenario} sets `GARMIN_BRIEF_REVIEW_WEEKDAY`", readme)
 
 
 HOSTILE_PAYLOADS = (
