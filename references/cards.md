@@ -21,7 +21,7 @@ Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SP
 
 ## Morning card
 
-You own today's suggestion; the program computes the recovery score from the user's readings.
+You own today's suggestion; PacePal computes the recovery score from the user's readings.
 
 - **The evidence's `recovery_score`.** A 0–100 score with the readings it `used` and those
   `missing`. Its pose (67+ push, 34–66 easy, 0–33 rest) is the highest the card can show, and the
