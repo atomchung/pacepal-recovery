@@ -11,9 +11,10 @@ conversation, where your final reply is the only way to the user, with the messa
 `skip` when nothing goes to the user. Either way the item is not offered again today.
 
 **A fact to check.** A fact in `private_context` marked `review: true` has had no end date for a
-week. End the reading with its `question`, in the language of the conversation. Submitting
-`delivered` records the question (a `--preview` records it when it hands the fact over), so it is
-never asked again; with no answer a fact simply expires.
+week. Put its `question` at the end of the message, before any weekly review or daily questions,
+in the language of the conversation. Submitting `delivered` records the question (a `--preview`
+records it when it hands the fact over), so it is never asked again; with no answer a fact simply
+expires.
 
 ## Another assistant took over the watch
 
