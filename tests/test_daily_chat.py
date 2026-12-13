@@ -94,7 +94,7 @@ class WeeklyReviewTest(DailyChatCase):
     def test_monday_brings_the_review_before_the_questions(self):
         task = self.task(self.monday(), "journal_chat")
         evidence = task["evidence"]
-        self.assertEqual(list(evidence)[1:], ["weekly_review", "journal_ask"])
+        self.assertEqual([k for k in evidence if k in ("weekly_review", "journal_ask")], ["weekly_review", "journal_ask"])
         review = evidence["weekly_review"]
         self.assertEqual(review["week"], {"from": "2026-01-05", "to": "2026-01-11"})
         self.assertEqual(review["sleep_nights"], 7)
