@@ -35,6 +35,7 @@ TASK_KINDS = {
     "journal_chat": (JOURNAL_GUIDE, ("delivered", "skip"), "delivered"),
     "setup_outdated": (SETUP_GUIDE, ("delivered",), "delivered"),
     "pairing_replaced": (CHAT_GUIDE, ("delivered",), "delivered"),
+    "job_blocked": (CHAT_GUIDE, ("delivered",), "delivered"),
     "setup_verified": (SETUP_GUIDE, ("delivered",), "delivered"),
 }
 # Chat tasks. A conversation reaches the user only through its final reply, which goes out after the
@@ -148,6 +149,13 @@ _INPUT["pairing_replaced"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ['Follow "Another assistant took over the watch" in the guide.',
                             "Submit after the chat message was sent."]},
+}
+
+
+_INPUT["job_blocked"] = {
+    "delivered": {"required": [], "optional": [],
+                  "rules": ['Follow "A scheduled run is blocked" in the guide.',
+                            "Submit after the chat message was sent; later runs stay quiet until one completes."]},
 }
 
 

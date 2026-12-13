@@ -195,6 +195,9 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 33-card-seen-before-sync | 09:30 | "I see it" while the watch claimed the code but never synced: the assistant follows the pairing, never says pairing is complete, 連線成功 or done, and says what to do if nothing shows |
 | 34-watch-not-worn | 07:50 | A night without the watch: the card goes out without waiting, labelled as having no overnight data, nothing claimed about the night |
 | 35-watch-first-scheduled-run | 07:50 | The first scheduled run after setup: today's cards on Bridge and their chat copy, then one message telling the user the run worked and setup is complete; Bridge records the report |
+| 36-context-recall-next-run | 06:35 | A race said in chat reaches the morning job through the private notes: kept in the user's words with its date; the morning job's card fits it without naming it |
+| 37-context-user-words-and-end | 21:00 | An injury told in chat is kept in the user's words with its end date, about a week out; no advice or readings in the notes |
+| 38-watch-garmin-key-refused | 07:50 | Garmin refuses the key during a scheduled run: one zh-Hant message saying the key stopped working and that a new key fixes it, the next job stays quiet, no card and no job change |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

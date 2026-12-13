@@ -408,6 +408,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
+        orch.forget_blocked_notice(ctx)
         return result
     if command == "submit":
         return submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
@@ -486,10 +487,22 @@ def poll_line(args, bridge_factory, out):
     print(line, file=out)
 
 
+def blocked_run(args, err):
+    """The chat notice for a scheduled run that stopped on something only the user can fix
+    (orch.job_blocked), or None when the error stands."""
+    if args is None or args.command != "run" or err.report not in orch.BLOCKED_REASONS:
+        return None
+    try:
+        return orch.job_blocked(args.slot, err.report, options(args), now=args.now)
+    except Exception:  # without the notice the run still ends with its own error
+        return None
+
+
 def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin=None, stdout=None):
     """Run one command, print its JSON and return the exit code (errors.EXITS)."""
     out = stdout or sys.stdout
     report = False
+    args = None
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
         if args.command == "wake" and args.operation == "poll":
@@ -502,8 +515,10 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
     except errors.BriefError as err:
         if err.report and report:
             report_failure(getattr(args, "bridge_url", None), err.report)
-        print(json.dumps(err.payload(), ensure_ascii=False), file=out)
-        return err.code
+        result = blocked_run(args, err)
+        if result is None:
+            print(json.dumps(err.payload(), ensure_ascii=False), file=out)
+            return err.code
     except Exception as exc:  # a bug: still answer in the documented shape
         print(json.dumps(errors.internal_payload(f"{type(exc).__name__}: {exc}"), ensure_ascii=False), file=out)
         return errors.exit_code(errors.INTERNAL)

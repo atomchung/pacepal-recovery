@@ -432,6 +432,12 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
         primary = Step([action("setup", decision)])
         state.save_task(dict(task, status="submitted", result=primary.actions))
         return run_result("submit", [primary], task_id=task_id)
+    if kind == orch.BLOCKED:
+        # Runs on this machine stay quiet about the same reason until one completes past it.
+        state.record_blocked_notice(task["evidence"]["reason"])
+        primary = Step([action("setup", decision)])
+        state.save_task(dict(task, status="submitted", result=primary.actions))
+        return run_result("submit", [primary], task_id=task_id)
     if kind == orch.VERIFIED:
         # The user heard how the first scheduled run went: Bridge records it, so runs on any machine
         # stay quiet, unless the run read a token that a fresh machine would not find.

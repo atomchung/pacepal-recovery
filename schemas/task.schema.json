@@ -30,6 +30,7 @@
         "journal_chat",
         "setup_outdated",
         "pairing_replaced",
+        "job_blocked",
         "setup_verified"
       ]
     },
@@ -160,6 +161,29 @@
         "properties": {
           "kind": {
             "const": "pairing_replaced"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "guide": {
+            "const": "references/chat.md"
+          },
+          "input": {
+            "properties": {
+              "default_decision": {
+                "const": "delivered"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "job_blocked"
           }
         }
       },

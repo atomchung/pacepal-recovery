@@ -204,3 +204,28 @@ def update_notice_version():
 
 def record_update_notice(jobs_version):
     write_private_json(state_dir() / UPDATE_NOTICE, {"jobs_version": jobs_version})
+
+
+BLOCKED_NOTICE = "blocked_notice.json"
+
+
+def blocked_notice_sent(reason):
+    """True when the user was told on this machine that scheduled runs stop on `reason`, and no run
+    has shown it fixed since (clear_blocked_notice)."""
+    data = read_json(state_dir() / BLOCKED_NOTICE)
+    return isinstance(data, dict) and data.get("reason") == reason
+
+
+def record_blocked_notice(reason):
+    write_private_json(state_dir() / BLOCKED_NOTICE, {"reason": reason})
+
+
+def clear_blocked_notice(fixed):
+    """Forget the notice when its reason is among `fixed`, so a later stop on it is news again."""
+    try:
+        path = state_dir() / BLOCKED_NOTICE
+        data = read_json(path)
+        if isinstance(data, dict) and data.get("reason") in fixed:
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
