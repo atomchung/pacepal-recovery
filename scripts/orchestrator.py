@@ -735,7 +735,7 @@ def run_job(ctx, slot, event=None, host_jobs=None):
 
 # ---------- chat mirror ----------
 
-_MIRROR_TITLES = {"morning": {"en": "Today's advice", "zht": "今日建議", "zhs": "今日建议"},
+_MIRROR_TITLES = {"morning": {"en": "Today", "zht": "今日建議", "zhs": "今日建议"},
                   "day": {"en": "Workout review", "zht": "練後回顧", "zhs": "练后回顾"},
                   "bedtime": {"en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
 _MIRROR_PLAN = {"morning": {"en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
