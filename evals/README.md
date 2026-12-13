@@ -1,6 +1,6 @@
 # PacePal assistant behaviour eval
 
-This harness runs the PacePal assistant (`SKILL.md`, `workflows/`, `scripts/brief.py`) inside a
+This harness runs the PacePal assistant (`SKILL.md`, `references/`, `scripts/brief.py`) inside a
 headless host, plays scripted conversations, scheduled job runs and webhooks against it, and
 grades what happened: the replies, the private workspace files, the local Wrist Bridge state,
 the host jobs, and the messages sent to the user. It never grades which commands the assistant ran,
@@ -11,7 +11,7 @@ so it keeps working when `SKILL.md` is rewritten or the `brief.py` command line 
 - The full eval (`run --all` with the default model) runs once against `main` before each
   `assistant-*` tag.
 - A pull request that changes agent behaviour (a new or changed flow in `SKILL.md` or
-  `workflows/`, the agent-facing task protocol of `brief.py`, or safety and red-flag rules) runs
+  `references/`, the agent-facing task protocol of `brief.py`, or safety and red-flag rules) runs
   the unit tests and `run --only` with the scenarios that bear on it before merge.
 - Small fixes run the unit tests only (`python3 -m unittest discover -s tests`); a targeted
   `run --only ...` is optional.
@@ -76,7 +76,7 @@ Each run builds `<run>/sandbox/`, the assistant's working directory:
 
 - `pacepal-recovery/`: a fresh git clone of the checkout under test (without `evals/`, `.github/`,
   `CLAUDE.md`, `AGENTS.md`). Its `origin` is a local bare repo, so the scheduled-run update step
-  (`git pull --ff-only`) works offline.
+  (`brief.py update`) works offline.
 - `workspace/`: the user's private workspace (setup note, context, journal set and answers, plan).
 - `host/`: the emulated host. `host/jobs` lists, creates, updates and deletes jobs
   (`jobs.json`); `update` edits a job in place and keeps a webhook job's URL, while a job created

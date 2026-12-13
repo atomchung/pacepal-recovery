@@ -74,11 +74,11 @@
     "max_until_ahead_seconds": 64800
   },
   "rate_limits": {
-    "agent_code_issue_per_ip": { "limit": 10, "window_seconds": 600 },
-    "agent_code_issue_global": { "limit": 120, "window_seconds": 600 },
-    "agent_pairing_status_per_ip": { "limit": 30, "window_seconds": 600 },
+    "agent_code_issue_per_ip": { "limit": 30, "window_seconds": 600 },
+    "agent_code_issue_global": { "limit": 600, "window_seconds": 600 },
+    "agent_pairing_status_per_ip": { "limit": 90, "window_seconds": 600 },
     "watch_code_claim_per_ip": { "limit": 10, "window_seconds": 600 },
-    "pairing_per_ip": { "limit": 60, "window_seconds": 600 },
+    "pairing_per_ip": { "limit": 120, "window_seconds": 600 },
     "watch_sync_per_credential": { "limit": 30, "window_seconds": 3600 },
     "agent_per_token": { "limit": 60, "window_seconds": 3600 },
     "agent_wake_poll_per_token": { "limit": 20, "window_seconds": 3600 },
