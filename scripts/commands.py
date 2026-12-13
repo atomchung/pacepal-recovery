@@ -10,6 +10,7 @@ import pathlib
 import re
 import time
 
+import apple_health
 import coach
 import errors
 import face_update
@@ -101,6 +102,26 @@ def run_coach(args, garmin_factory=None):
         "requests": garmin.requests,
         **reconciled,
     }
+
+def run_apple_health(args):
+    tz = timezone_or_utc(args.tz)
+    now = parse_now(args.now, tz)
+    cmd = args.apple_health_command
+    if cmd == "status":
+        return apple_health.status_summary(args.host_status, now.date(),
+                                           is_weekly_review=args.weekly_review, lang=args.lang or "zht")
+    if cmd == "set":
+        rec = apple_health.record_user_choice(args.status, today=now.date(), now_ts=int(now.timestamp()))
+        return {"kind": "apple_health_status", "saved_status": rec["status"],
+                "prompted_count": int(rec.get("prompted_count") or 0),
+                "last_prompted_date": rec.get("last_prompted_date")}
+    if cmd == "prompted":
+        rec = apple_health.record_prompt_shown(now.date(), now_ts=int(now.timestamp()))
+        return {"kind": "apple_health_status", "saved_status": rec["status"],
+                "prompted_count": int(rec.get("prompted_count") or 0),
+                "last_prompted_date": rec.get("last_prompted_date")}
+    raise config_error(f"unknown apple-health command: {cmd}")
+
 
 def run_context(args):
     """The user's private notes: list, add, replace, remove (private_context)."""

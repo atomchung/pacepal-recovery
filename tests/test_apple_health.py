@@ -1,0 +1,272 @@
+"""Tests for optional host-supplied Apple Health enrichment (#198)."""
+import datetime as dt
+import json
+import pathlib
+import tempfile
+import unittest
+from zoneinfo import ZoneInfo
+
+import support  # noqa: F401
+import apple_health
+import cli
+import evidence as ev
+import garmin_client
+import state
+
+TZ = ZoneInfo("Asia/Taipei")
+NOW = dt.datetime(2026, 1, 10, 8, 30, tzinfo=TZ)
+
+
+def _garmin_activity(start_local, minutes=45, kind="running", aid=101):
+    return {
+        "activityId": aid,
+        "activityName": kind,
+        "activityType": {"typeKey": kind},
+        "startTimeLocal": start_local,
+        "duration": minutes * 60,
+        "elapsedDuration": minutes * 60,
+        "averageHR": 140,
+        "activityTrainingLoad": 60.0,
+    }
+
+
+def _sample_garmin_fixture(activities=None):
+    return garmin_client.FixtureGarmin({
+        "hrv": support.READY_HRV,
+        "sleep_nights": support.NIGHTS,
+        "heart_rate": {"calendarDate": "2026-01-10", "restingHeartRate": 50, "lastSevenDaysAvgRestingHeartRate": 50},
+        "spo2": {"calendarDate": "2026-01-10", "avgSleepSpO2": 96},
+        "summary": [{"calendarDate": "2026-01-10", "totalSteps": 2000, "dailyStepGoal": 8000,
+                     "bodyBattery": {"latestValue": 80, "chargedValue": 60}}],
+        "activities": activities if activities is not None else [_garmin_activity("2026-01-09 17:30:00", 45, "running", 1)],
+    })
+
+
+class WorkoutDedupeTests(unittest.TestCase):
+    def test_drops_garmin_echo_within_15_min_and_keeps_non_garmin_strength(self):
+        garmin_items = [_garmin_activity("2026-01-09 17:33:50", 46, "running", 1)]
+        ah_workouts = [
+            # Garmin echo written to Apple Health (3 min drift, no source field like Muse)
+            {
+                "id": "healthkit_run",
+                "workout_type": "running",
+                "start_datetime": "2026-01-09 17:36:00",
+                "end_datetime": "2026-01-09 18:22:00",
+                "timezone": "Asia/Taipei",
+                "active_duration_sec": 2760,
+                "distance_meters": 6310.0,
+                "energy_burned_kcal": 436,
+                "hr_average_bpm": 136,
+                "hr_max_bpm": 168,
+            },
+            # Pure non-Garmin gym strength session (earlier the same day)
+            {
+                "id": "healthkit_strength",
+                "workout_type": "traditionalStrengthTraining",
+                "start_datetime": "2026-01-09 12:05:05",
+                "end_datetime": "2026-01-09 13:04:50",
+                "timezone": "Asia/Taipei",
+                "active_duration_sec": 3585.5,
+                "distance_meters": 0.0,
+                "energy_burned_kcal": 134,
+                "hr_average_bpm": 87.46,
+                "hr_max_bpm": 113,
+            },
+        ]
+        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
+        self.assertEqual(deduped, 1)
+        self.assertEqual(len(ext_card), 1)
+        self.assertEqual(ext_card[0]["type"], "traditionalStrengthTraining")
+        self.assertEqual(ext_card[0]["minutes"], 60)
+        self.assertEqual(ext_card[0]["avg_hr"], 87.5)
+        self.assertEqual(ext_card[0]["source"], "apple_health")
+        self.assertEqual(len(ext_7d), 1)
+
+    def test_drops_third_party_double_write_by_overlap_ratio(self):
+        # Garmin started 17:00-18:00 (60 min); Zwift/Strava in AH started 17:20-17:50 (30 min: 20 min drift, 100% overlap)
+        garmin_items = [_garmin_activity("2026-01-09 17:00:00", 60, "cycling", 2)]
+        ah_workouts = [{
+            "workout_type": "cycling",
+            "start_datetime": "2026-01-09 17:20:00",
+            "end_datetime": "2026-01-09 17:50:00",
+            "timezone": "Asia/Taipei",
+        }]
+        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, garmin_items, TZ, NOW)
+        self.assertEqual(deduped, 1)
+        self.assertEqual(ext_card, [])
+        self.assertEqual(ext_7d, [])
+
+    def test_drops_explicit_garmin_source_tag(self):
+        ah_workouts = [{
+            "workout_type": "running",
+            "source": "Garmin Connect",
+            "start_datetime": "2026-01-09 07:00:00",
+            "end_datetime": "2026-01-09 07:30:00",
+            "timezone": "Asia/Taipei",
+        }]
+        ext_card, _, deduped = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
+        self.assertEqual(deduped, 1)
+        self.assertEqual(ext_card, [])
+
+    def test_respects_48h_card_window_vs_7d_window_and_drops_unfinished(self):
+        ah_workouts = [
+            # 4 days ago: in 7d, NOT in 48h card window
+            {"workout_type": "yoga", "start_datetime": "2026-01-06 08:00:00", "end_datetime": "2026-01-06 08:45:00"},
+            # Future/unfinished: dropped
+            {"workout_type": "running", "start_datetime": "2026-01-10 08:00:00", "end_datetime": "2026-01-10 09:00:00"},
+        ]
+        ext_card, ext_7d, deduped = apple_health.dedupe_workouts(ah_workouts, [], TZ, NOW)
+        self.assertEqual(deduped, 0)
+        self.assertEqual(ext_card, [])
+        self.assertEqual(len(ext_7d), 1)
+        self.assertEqual(ext_7d[0]["type"], "yoga")
+
+
+class BodyAndGaitTests(unittest.TestCase):
+    def test_body_composition_aliases_staleness_and_trends(self):
+        payload = {
+            "daily_metrics": [
+                {"date": "2025-12-20", "body_mass_average": 86.0, "body_fat_percentage": 23.8},
+                {"date": "2026-01-04", "body_mass_average": 84.9, "body_fat_percentage": 23.1},
+                {"date": "2026-01-09", "body_mass_average": 84.2, "body_fat_percentage": 22.7},
+                {"date": "2026-01-15", "body_mass_average": 80.0},  # future date ignored
+            ]
+        }
+        summary = apple_health.summarize_body_composition(payload, NOW.date())
+        self.assertEqual(summary["latest"]["date"], "2026-01-09")
+        self.assertEqual(summary["latest"]["stale_days"], 1)
+        self.assertTrue(summary["fresh_for_card"])
+        self.assertEqual(summary["trend_7d"]["delta_kg"], -0.7)
+        self.assertEqual(summary["trend_7d"]["delta_fat_pct"], -0.4)
+        self.assertEqual(summary["trend_28d"]["delta_kg"], -1.8)
+
+    def test_gait_asymmetry_baseline_and_staleness(self):
+        payload = {
+            "gait": [
+                {"date": "2026-01-01", "walking_asymmetry_pct": 1.8},
+                {"date": "2026-01-03", "walking_asymmetry_pct": 2.0},
+                {"date": "2026-01-05", "walking_asymmetry_pct": 2.2},
+                {"date": "2026-01-09", "walking_asymmetry_pct": 6.4, "walking_steadiness_pct": 88.0},
+            ]
+        }
+        summary = apple_health.summarize_gait(payload, NOW.date())
+        self.assertEqual(summary["latest"]["walking_asymmetry_pct"], 6.4)
+        self.assertEqual(summary["latest"]["stale_days"], 1)
+        self.assertTrue(summary["fresh_for_card"])
+        self.assertEqual(summary["asymmetry_baseline_28d_pct"], 2.0)
+
+
+class GarminPrimarySafetyAndOnboardingTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="pacepal-ah-")
+        self._old_state = state.os.environ.get("GARMIN_BRIEF_STATE_DIR")
+        state.os.environ["GARMIN_BRIEF_STATE_DIR"] = self._tmp.name
+
+    def tearDown(self):
+        if self._old_state is None:
+            state.os.environ.pop("GARMIN_BRIEF_STATE_DIR", None)
+        else:
+            state.os.environ["GARMIN_BRIEF_STATE_DIR"] = self._old_state
+        self._tmp.cleanup()
+
+    def _write_json(self, name, obj):
+        p = pathlib.Path(self._tmp.name) / name
+        p.write_text(json.dumps(obj), encoding="utf-8")
+        return str(p)
+
+    def test_garmin_recovery_score_and_deviation_unchanged_by_apple_health(self):
+        ah_file = self._write_json("ah.json", {
+            "workouts": [{
+                "workout_type": "traditionalStrengthTraining",
+                "start_datetime": "2026-01-09 12:00:00",
+                "end_datetime": "2026-01-09 13:00:00",
+                "timezone": "Asia/Taipei",
+            }],
+            "body_composition": [{"date": "2026-01-09", "body_mass_kg": 84.5, "body_fat_pct": 22.7}],
+        })
+        base = ev.morning(_sample_garmin_fixture(), TZ, NOW)
+        enriched = ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=ah_file)
+
+        self.assertEqual(base["overnight_deviation"], enriched["overnight_deviation"])
+        self.assertEqual(base["recovery_score"], enriched["recovery_score"])
+        self.assertEqual(base["yesterday_activities"], enriched["yesterday_activities"])
+        self.assertIn("apple_health", enriched)
+        self.assertEqual(enriched["apple_health"]["role"], "secondary")
+        self.assertEqual(len(enriched["apple_health"]["external_activities"]), 1)
+        # Auto-marks connected in onboarding.json
+        self.assertEqual(apple_health.load_state()["status"], "connected")
+
+    def test_missing_or_corrupt_apple_health_file_degrades_silently(self):
+        bad_file = pathlib.Path(self._tmp.name) / "bad.json"
+        bad_file.write_text("{not-json", encoding="utf-8")
+        missing = str(pathlib.Path(self._tmp.name) / "nope.json")
+
+        for path in (str(bad_file), missing):
+            facts = ev.morning(_sample_garmin_fixture(), TZ, NOW, apple_health_path=path)
+            self.assertEqual(facts["status"], "ready")
+            self.assertNotIn("apple_health", facts)
+
+    def test_progressive_onboarding_state_machine(self):
+        today = dt.date(2026, 1, 10)
+        # Never prompt outside weekly review (e.g. Day 0)
+        self.assertFalse(apple_health.should_prompt("available", today, is_weekly_review=False))
+        # Never prompt when host does not support Apple Health
+        self.assertFalse(apple_health.should_prompt("unavailable", today, is_weekly_review=True))
+        self.assertFalse(apple_health.should_prompt(None, today, is_weekly_review=True))
+        # Prompt once at first weekly review when host reports available
+        self.assertTrue(apple_health.should_prompt("available", today, is_weekly_review=True))
+
+        # Record first prompt shown -> cooldown blocks for 14 days
+        apple_health.record_prompt_shown(today)
+        self.assertFalse(apple_health.should_prompt("available", today + dt.timedelta(days=7), is_weekly_review=True))
+        self.assertTrue(apple_health.should_prompt("available", today + dt.timedelta(days=14), is_weekly_review=True))
+
+        # Second prompt hits MAX_PROMPTS cap -> permanently silent
+        apple_health.record_prompt_shown(today + dt.timedelta(days=14))
+        self.assertFalse(apple_health.should_prompt("available", today + dt.timedelta(days=60), is_weekly_review=True))
+
+        # Explicit decline -> permanently silent even with 0 prompts
+        state.mark_onboarding(reset=("apple_health",), apple_health={})
+        apple_health.record_user_choice("declined")
+        self.assertFalse(apple_health.should_prompt("available", today + dt.timedelta(days=60), is_weekly_review=True))
+
+    def test_cli_morning_preview_and_apple_health_subcommands(self):
+        ah_file = self._write_json("ah_cli.json", {
+            "workouts": [{
+                "workout_type": "traditionalStrengthTraining",
+                "start_datetime": "2026-01-09 12:00:00",
+                "end_datetime": "2026-01-09 13:00:00",
+                "timezone": "Asia/Taipei",
+            }],
+            "body_composition": [{"date": "2026-01-09", "body_mass_kg": 84.5, "body_fat_pct": 22.7}],
+        })
+        # Before connecting: weekly review invites connection when host reports available
+        res = cli.dispatch(cli.parse_args([
+            "apple-health", "status", "--host-status", "available", "--weekly-review",
+            "--tz", "Asia/Taipei", "--now", "2026-01-10T08:30:00",
+        ]))
+        self.assertTrue(res["should_prompt"])
+        self.assertIn("Apple Health", res["prompt"])
+
+        # Passing --apple-health in morning --preview attaches enrichment and marks connected
+        preview = cli.dispatch(
+            cli.parse_args([
+                "morning", "--preview", "--tz", "Asia/Taipei", "--now", "2026-01-10T08:30:00",
+                "--apple-health", ah_file,
+            ]),
+            garmin_factory=lambda: _sample_garmin_fixture(),
+        )
+        self.assertIn("apple_health", preview)
+        self.assertEqual(len(preview["apple_health"]["external_activities"]), 1)
+
+        # After auto-connect, weekly review no longer prompts
+        after = cli.dispatch(cli.parse_args([
+            "apple-health", "status", "--host-status", "available", "--weekly-review",
+            "--tz", "Asia/Taipei", "--now", "2026-01-10T08:30:00",
+        ]))
+        self.assertFalse(after["should_prompt"])
+        self.assertEqual(after["saved_status"], "connected")
+
+
+if __name__ == "__main__":
+    unittest.main()

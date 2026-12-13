@@ -12,6 +12,7 @@ import re
 import sys
 import time
 
+import apple_health
 import coach
 import errors
 import evidence as ev
@@ -26,8 +27,8 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_coach, run_context, run_journal,
-                      run_onboarding, run_setup, run_teardown, watch_status)
+from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_apple_health,
+                      run_coach, run_context, run_journal, run_onboarding, run_setup, run_teardown, watch_status)
 from protocol import run_result
 
 
@@ -123,6 +124,10 @@ def parse_args(argv):
     run.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this job")
     run.add_argument("--no-mirror-chat", dest="mirror_chat", action="store_false",
                      help="keep the watch cards this job publishes off chat (no chat_mirror)")
+    run.add_argument("--apple-health", metavar="FILE",
+                     help="optional host-supplied Apple Health JSON (Garmin remains primary)")
+    run.add_argument("--apple-health-status", choices=apple_health.HOST_STATUSES,
+                     help="optional host-reported Apple Health connector status")
     _garmin_options(run)
     _bridge_options(run)
 
@@ -140,6 +145,10 @@ def parse_args(argv):
     mode.add_argument("--refresh", action="store_true", help="prepare a rewrite of today's card for the face, or its first card when there is none")
     mode.add_argument("--withdraw", action="store_true", help="withdraw today's morning card")
     morning.add_argument("--force", action="store_true", help="with --channel: prepare again although done today")
+    morning.add_argument("--apple-health", metavar="FILE",
+                         help="optional host-supplied Apple Health JSON (Garmin remains primary)")
+    morning.add_argument("--apple-health-status", choices=apple_health.HOST_STATUSES,
+                         help="optional host-reported Apple Health connector status")
     _card_options(morning)
 
     bedtime = sub.add_parser("bedtime", help="tonight's bedtime card or chat reminder")
@@ -277,6 +286,21 @@ def parse_args(argv):
     for kc in k_sub.choices.values():
         kc.add_argument("--tz", help=TZ_HELP)
         kc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
+
+    ah_cmd = sub.add_parser("apple-health", help="optional Apple Health enrichment status and progressive onboarding")
+    ah_sub = ah_cmd.add_subparsers(dest="apple_health_command", required=True, parser_class=Parser)
+    ah_status = ah_sub.add_parser("status", help="check saved Apple Health state and whether to invite connection")
+    ah_status.add_argument("--host-status", choices=apple_health.HOST_STATUSES,
+                           help="host-reported Apple Health connector status")
+    ah_status.add_argument("--weekly-review", action="store_true",
+                           help="check invitation eligibility at the end of a weekly review")
+    ah_status.add_argument("--lang", choices=services.CARD_LANGS, help="language for the invitation copy")
+    ah_set = ah_sub.add_parser("set", help="record the user's Apple Health connection choice")
+    ah_set.add_argument("--status", required=True, choices=apple_health.USER_STATUSES)
+    ah_sub.add_parser("prompted", help="record that the weekly-review invitation was shown")
+    for ahc in ah_sub.choices.values():
+        ahc.add_argument("--tz", help=TZ_HELP)
+        ahc.add_argument("--now", help="pretend the local time is this ISO datetime (testing)")
     args, unknown = parser.parse_known_args(argv)
     # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
@@ -313,7 +337,9 @@ def options(args):
         lead=services.DEFAULT_LEAD_MIN if getattr(args, "lead", None) is None else args.lead,
         plan=getattr(args, "plan", None), lang=getattr(args, "lang", None), key_file=getattr(args, "key_file", None),
         bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None),
-        host=getattr(args, "host", None), mirror_chat=getattr(args, "mirror_chat", None) is not False)
+        host=getattr(args, "host", None), mirror_chat=getattr(args, "mirror_chat", None) is not False,
+        apple_health=getattr(args, "apple_health", None),
+        apple_health_status=getattr(args, "apple_health_status", None))
 
 
 def single(command, step):
@@ -338,7 +364,9 @@ def run_morning(args, ctx):
     if args.force and not args.channel:
         raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
     if args.preview:
-        facts = ev.morning(ctx.garmin, ctx.tz, ctx.now)
+        facts = ev.morning(ctx.garmin, ctx.tz, ctx.now,
+                           apple_health_path=ctx.options.apple_health,
+                           apple_health_status=ctx.options.apple_health_status)
         if (facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"])
                 and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date())):
             ev.mark_no_overnight_data(facts)
@@ -459,6 +487,8 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             return run_context(args)
         except (private_context.ContextError, OSError, UnicodeError) as err:
             raise errors.BriefError(errors.CONFIG, f"context: {err}") from None
+    if command == "apple-health":
+        return run_apple_health(args)
     ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     if command == "morning":
         return run_morning(args, ctx)
