@@ -285,13 +285,13 @@ class MorningEvidenceTest(Case):
 
 class BedtimeTest(Case):
     def test_chat_bedtime_waits_then_is_due(self):
-        code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:19")
-        self.assertEqual((code, out["status"], out["remind_at"]), (NOT_READY, "not_due", "22:20"))
+        code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:29")
+        self.assertEqual((code, out["status"], out["remind_at"]), (NOT_READY, "not_due", "22:30"))
         task = self.prepared("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:40")
         facts = task["evidence"]
         self.assertEqual((task["kind"], facts["need_minutes"], facts["in_bed_by"], facts["remind_at"]),
-                         ("bedtime_chat", 460, "23:20", "22:20"))
-        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered", "message": "In bed by 23:20."})
+                         ("bedtime_chat", 460, "23:30", "22:30"))  # capped 60min before the 00:30 habit
+        self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered", "message": "In bed by 23:30."})
         code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:45")
         self.assertEqual((code, out["status"]), (NOTHING, "already_sent"))
 
@@ -300,7 +300,9 @@ class BedtimeTest(Case):
         self.assertEqual((task["for_date"], task["evidence"]["night_of"]), (DAY, DAY))
 
     def test_bedtime_defaults_to_garmin_optimal_window(self):
-        out = self.ok("bedtime", "--preview", "--tz", TZ, "--now", f"{DAY}T23:00")
+        # No recorded night has an end time, so there is no usual wake to use.
+        garmin = FakeGarmin(nights=[night(f"2026-01-{d:02d}", 420) for d in range(3, 11)])
+        out = self.ok("bedtime", "--preview", "--tz", TZ, "--now", f"{DAY}T23:00", garmin=garmin)
         self.assertEqual((out["wake"], out["wake_source"]), ("07:30", "garmin_optimal_window"))
 
     def test_bedtime_waits_for_a_stale_night_only_until_the_morning_cutoff(self):
@@ -358,13 +360,13 @@ class BedtimeTest(Case):
         result = self.ok("bedtime", "--channel", "watch", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T08:30")
         card = self.sent("bedtime")
         self.assertEqual(result["actions_taken"], [{"step": "bedtime", "result": "published", "ver": 2,
-                                                    "in_bed_by": "23:20", "remind_at": "22:20",
-                                                    "show_at_local": f"{DAY}T22:20+08:00",
+                                                    "in_bed_by": "23:30", "remind_at": "22:30",
+                                                    "show_at_local": f"{DAY}T22:30+08:00",
                                                     "card": {k: v for k, v in card.items()
                                                              if k != "expected_slot_ver"}}])
         self.assertEqual((card["for_date"], card["state"]), (DAY, "bedtime"))
         self.assertNotIn("workout_quiet_min", card)
-        self.assertEqual(card["show_at"], int(dt.datetime(2026, 1, 10, 22, 20, tzinfo=tz).timestamp()))
+        self.assertEqual(card["show_at"], int(dt.datetime(2026, 1, 10, 22, 30, tzinfo=tz).timestamp()))
         self.assertEqual(card["expires_at"] - card["show_at"], 3600)
         self.assertNotIn("notify", card)
         assert_card_valid(self, "bedtime", card, now_ts=support.epoch(f"{DAY}T08:30"))

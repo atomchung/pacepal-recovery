@@ -401,13 +401,20 @@ def run_morning(args, ctx):
 def run_bedtime(args, ctx):
     if args.force and not args.channel:
         raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
+    if args.wake:
+        wake_time = ev.parse_hhmm(args.wake, "--wake")
     if args.preview:
-        if args.wake:
-            ev.parse_hhmm(args.wake, "--wake")
-        return ev.bedtime(ctx.garmin, ctx.tz, ctx.now, args.wake, ctx.options.buffer, ctx.options.lead, watch=True)
+        # A time typed here is a one-off for tonight; the preview keeps nothing.
+        return ev.bedtime(ctx.garmin, ctx.tz, ctx.now, args.wake, ctx.options.buffer, ctx.options.lead, watch=True,
+                          wake_override=wake_time if args.wake and not ev.saved_wake_is_users(args.wake) else None)
     if args.withdraw:
         return single("bedtime --withdraw", orch.withdraw(ctx, "bedtime"))
-    step = orch.bedtime_watch(ctx, force=args.force) if args.channel == "watch" else orch.bedtime_chat(ctx, force=args.force)
+    watch = args.channel == "watch"
+    if args.wake:
+        # The wake time the user gave for tonight only: kept for this night, and the card sized again with it.
+        ev.store_wake_override(ev.bedtime_anchor(ctx.now, watch=watch).isoformat(), args.wake)
+    step = (orch.bedtime_watch(ctx, force=args.force, resize=bool(args.wake)) if watch
+            else orch.bedtime_chat(ctx, force=args.force))
     return single(f"bedtime --channel {args.channel}", step)
 
 

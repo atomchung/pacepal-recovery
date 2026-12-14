@@ -125,8 +125,9 @@ not synced. A wrong `today` or `bedtime` refuses the whole answer before anythin
 ## Bedtime card
 
 `brief.py` publishes tonight's bedtime card from Garmin's sleep need and the wake time. The evening
-run then hands it to you once a night as a `bedtime_card` task, with the day's workouts, load and
-morning advice.
+run sizes it again and hands it to you once a night as a `bedtime_card` task, with the day's workouts,
+load and morning advice. After a workout the review task carries the resized card; wake sources are in
+[chat.md](chat.md).
 
 Choose `publish` with `detail` when today's context changes the night: a hard day, a short night
 behind, an early start. Keep the in-bed time the card already shows; `headline` and `sub` stay

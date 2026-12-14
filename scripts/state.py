@@ -222,6 +222,14 @@ def record_chat(day, slot, item=None):
                            {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
 
 
+def forget_chat(day, slot):
+    """Drop a delivered mark, so the chat slot is handed out again for the day."""
+    with locked(state_dir() / CHAT_LEDGER):
+        days = chat_ledger()
+        if (days.get(day) or {}).pop(slot, None) is not None:
+            write_private_json(state_dir() / CHAT_LEDGER, {"schema_version": CHAT_LEDGER_VERSION, "days": days})
+
+
 UPDATE_NOTICE = "update_notice.json"
 
 

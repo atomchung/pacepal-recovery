@@ -19,6 +19,8 @@ from limits import MAX_CARD_TTL_SECONDS, MAX_DETAIL, MAX_HEADLINE, MAX_SUB
 SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
 SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
 MORNING_STATES = ("push", "easy", "rest")
+# How long the card that says to go to bed now stays up.
+BEDTIME_NOW_MINUTES = 30
 # A card made without last night's data says so: this is the face's second line and opens the detail.
 NO_OVERNIGHT_DATA = {"en": "No overnight data", "zht": "昨晚無數據", "zhs": "昨晚无数据"}
 NO_OVERNIGHT_OPENING = {"en": "No overnight data. ", "zht": "昨晚無數據。", "zhs": "昨晚无数据。"}
@@ -87,15 +89,53 @@ def card_lang(explicit, status):
     return coach.normalize_lang((status or {}).get("watch_lang"), strict=False)
 
 
+def bedtime_now_copy(lang, shortfall):
+    """(headline, sub, detail) of the card that says to go to bed at once; shortfall: minutes of sleep short."""
+    if lang == "zht":
+        return "現在就寢", f"今晚少睡 {shortfall}分", f"已過就寢時間，今晚少睡 {shortfall}分，明晚再補。"
+    if lang == "zhs":
+        return "现在就寝", f"今晚少睡 {shortfall}分", f"已过就寝时间，今晚少睡 {shortfall}分，明晚再补。"
+    return ("IN BED NOW", f"{shortfall}min short tonight",
+            f"Past bedtime. Lights out now: {shortfall}min short tonight, make it up tomorrow night.")
+
+
+def bedtime_capped_detail(lang, facts):
+    """The detail of a card whose in-bed time stops at the habit cap: the sleep it cannot cover."""
+    shortfall = facts["shortfall_minutes"]
+    if lang == "zht":
+        return f"{facts['in_bed_by']} 前關燈，起床 {facts['wake']}。今晚補不完的 {shortfall}分，明晚再補。"
+    if lang == "zhs":
+        return f"{facts['in_bed_by']} 前关灯，起床 {facts['wake']}。今晚补不完的 {shortfall}分，明晚再补。"
+    return (f"In bed by {facts['in_bed_by']} for {facts['wake']} wake. "
+            f"Make up the last {shortfall}min tomorrow night.")
+
+
 def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
+    """Tonight's bedtime card. A night whose in-bed time has passed but is not over (before local
+    midnight) gets a card that says to go to bed now, from now for BEDTIME_NOW_MINUTES."""
     lang = coach.normalize_lang(lang)
     for_date = facts["night_of"]
     need = facts["need_minutes"]
     earlier = facts.get("earlier_than_habit_minutes")
     delta_need = facts.get("delta_need_minutes")
+    shortfall = facts.get("shortfall_minutes") or 0
     tone = "caution" if ((earlier is not None and earlier >= 40) or (delta_need is not None and delta_need >= 30)) else "calm"
+    now_ts = int(now.timestamp())
+    show_dt = remind_at if remind_at.tzinfo is not None else remind_at.replace(tzinfo=tz)
+    expires_dt = in_bed_by if in_bed_by.tzinfo is not None else in_bed_by.replace(tzinfo=tz)
+    show_at = int(show_dt.timestamp())
+    raw_expires_at = int(expires_dt.timestamp())
+    now_card = raw_expires_at <= now_ts
+    if now_card and now.astimezone(tz).date().isoformat() != for_date:
+        return done("expired", "tonight's bedtime reminder has ended", checkin_reason="ended")
 
-    if lang == "zht":
+    if now_card:
+        missed = max(1, -(-(now_ts - (raw_expires_at - shortfall * 60)) // 60))
+        headline, sub, detail_text = bedtime_now_copy(lang, missed)
+        headline, sub = face_text(headline, MAX_HEADLINE, uppercase=True), face_text(sub, MAX_SUB)
+        tone = "caution"
+        show_at, raw_expires_at = now_ts, now_ts + BEDTIME_NOW_MINUTES * 60
+    elif lang == "zht":
         headline = face_text(f"{facts['in_bed_by']} 前就寢", MAX_HEADLINE, uppercase=True)
         if earlier is not None and earlier >= 15:
             sub = face_text(f"今晚提早 {earlier}分", MAX_SUB)
@@ -122,16 +162,11 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         else:
             sub = face_text(f"Need {coach.watch_duration(need, lang)} tonight", MAX_SUB)
         detail_text = f"Need {coach.watch_duration(need, lang)} tonight. Lights out by {facts['in_bed_by']} for {facts['wake']} wake."
+    if shortfall and not now_card:
+        detail_text = bedtime_capped_detail(lang, facts)
 
     detail = reader_detail(detail_text)
 
-    now_ts = int(now.timestamp())
-    show_dt = remind_at if remind_at.tzinfo is not None else remind_at.replace(tzinfo=tz)
-    expires_dt = in_bed_by if in_bed_by.tzinfo is not None else in_bed_by.replace(tzinfo=tz)
-    show_at = int(show_dt.timestamp())
-    raw_expires_at = int(expires_dt.timestamp())
-    if raw_expires_at <= now_ts:
-        return done("expired", "tonight's bedtime reminder has ended", checkin_reason="ended")
     if show_at >= raw_expires_at:
         raise errors.BriefError(errors.CONFIG, "bedtime card has zero visible window; increase --lead")
     expires_at = min(raw_expires_at, now_ts + MAX_CARD_TTL_SECONDS)

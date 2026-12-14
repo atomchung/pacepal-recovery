@@ -817,7 +817,8 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         wake, wake_source = (inferred, "garmin_median_14d") if inferred else (services.DEFAULT_WAKE, "default")
     buffer_min = args.buffer if args.buffer is not None else saved_sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else saved_sched.get("lead_min", services.DEFAULT_LEAD_MIN)
-    evening_at = (args.evening_at or saved_sched.get("evening_at") or services.DEFAULT_EVENING_AT).strip()
+    evening_at = (args.evening_at or saved_sched.get("evening_at")
+                  or services.default_evening_at(wake, buffer_min, lead_min)).strip()
     parse_hhmm(evening_at, "--evening-at")
     enabled = list(dict.fromkeys(args.services or (
         services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES)))

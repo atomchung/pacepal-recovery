@@ -260,13 +260,13 @@ class ActivityDeliveryTest(support.CliCase):
 
     def test_the_answer_rewrites_tonights_bedtime_card_keeping_its_window(self):
         self.rows.pop(0)
-        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 22:30",
-                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("21:30")),
-                 "expires_at": support.epoch(at("22:30"))}
+        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 23:30",
+                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("22:30")),
+                 "expires_at": support.epoch(at("23:30"))}  # the in-bed time the run sizes again, so it stays
         self.bridge.cards["bedtime"] = night
         _, task = self.prepare("19:40")
         self.assertEqual(task["evidence"]["bedtime_context"],
-                         {"ver": 7, "headline": "BED 22:30", "sub": "Lights out", "detail": "Wind down."})
+                         {"ver": 7, "headline": "BED 23:30", "sub": "Lights out", "detail": "Wind down."})
         code, result = self.submit(task, {"detail": "Run done.", "bedtime": {"detail": "Hard run: in bed on time."}},
                                    now=at("19:41"))
         self.assertEqual(code, 0, result)
@@ -274,15 +274,15 @@ class ActivityDeliveryTest(support.CliCase):
                          [("activity", "published"), ("bedtime", "rewritten")])
         sent = self.sent("bedtime")
         self.assertEqual((sent["detail"], sent["headline"], sent["sub"], sent["show_at"], sent["expires_at"]),
-                         ("Hard run: in bed on time.", "BED 22:30", "Lights out", night["show_at"],
+                         ("Hard run: in bed on time.", "BED 23:30", "Lights out", night["show_at"],
                           night["expires_at"]))
 
     def test_a_retried_answer_keeps_today_quiet_next_to_the_review(self):
         self.rows.pop(0)
         self.bridge.cards["morning"] = self.morning_card()
-        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 22:30",
-                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("21:30")),
-                 "expires_at": support.epoch(at("22:30"))}
+        night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 23:30",
+                 "sub": "Lights out", "detail": "Wind down.", "show_at": support.epoch(at("22:30")),
+                 "expires_at": support.epoch(at("23:30"))}  # the in-bed time the run sizes again, so it stays
         self.bridge.cards["bedtime"] = night
         _, task = self.prepare("19:40")
         today = {"detail": "Run done; rest now.", "sub": "Rest"}

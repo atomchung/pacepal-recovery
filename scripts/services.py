@@ -39,6 +39,11 @@ DEFAULT_WAKE = "07:30"
 DEFAULT_BUFFER_MIN = 30
 DEFAULT_LEAD_MIN = 60
 DEFAULT_EVENING_AT = "20:00"
+# The evening run is early enough to size the bedtime card for the usual 9 hours of sleep and the
+# reminder lead, with EVENING_RUN_MARGIN_MIN to spare, and never before EARLIEST_EVENING_AT.
+EVENING_SLEEP_MIN = 9 * 60
+EVENING_RUN_MARGIN_MIN = 30
+EARLIEST_EVENING_AT = 17 * 60
 LAST_MORNING_CHECK_MIN = 17 * 60 + 45
 CRON_MORNING_MAX_GAP_MIN = 120
 WATCH_DEFAULT_SERVICES = ("morning", "bedtime", "activity", "journal")
@@ -61,6 +66,14 @@ def _parse_hhmm(text):
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         raise ValueError(f"invalid HH:MM time: {text!r}")
     return hour, minute
+
+
+def default_evening_at(wake, buffer_min=DEFAULT_BUFFER_MIN, lead_min=DEFAULT_LEAD_MIN):
+    """The evening run's time when the user named none: DEFAULT_EVENING_AT, or earlier for an early wake."""
+    hour, minute = _parse_hhmm(wake)
+    latest = (hour * 60 + minute - EVENING_SLEEP_MIN - buffer_min - lead_min - EVENING_RUN_MARGIN_MIN) % 1440
+    start = max(EARLIEST_EVENING_AT, min(_parse_hhmm(DEFAULT_EVENING_AT)[0] * 60, latest))
+    return _format_hhmm(start)
 
 
 def _format_hhmm(total_minutes):

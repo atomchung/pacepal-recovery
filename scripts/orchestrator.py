@@ -24,12 +24,15 @@ import limits
 import weekly_review as wr
 from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
                            token_source)
-from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
+from cards import (BEDTIME_NOW_MINUTES, build_activity_card, build_bedtime_card, card_lang,
+                   morning_wait_limits)
 from errors import done, later
 from garmin_client import make_garmin
 from protocol import Step, action, new_task, run_result
 
 NIGHT_ACTION_MINUTES = 30
+BEDTIME_RESIZE_MINUTES = 15  # a bedtime card is sized again when the in-bed time moves by this much
+BEDTIME_NOW_SECONDS = BEDTIME_NOW_MINUTES * 60
 BEDTIME_COACH = "bedtime_card"  # the task kind, and its slot in the chat ledger once answered
 OUTDATED = "setup_outdated"  # the update notice task kind
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
@@ -449,40 +452,77 @@ def withdraw(ctx, slot):
 
 # ---------- bedtime ----------
 
-def bedtime_watch(ctx, *, force=False, unworn=False):
-    """Publish tonight's bedtime card; it needs no words from the agent."""
-    status = watch_status(ctx)
+def bedtime_watch(ctx, *, force=False, unworn=False, resize=False, status=None):
+    """Publish tonight's bedtime card; it needs no words from the agent.
+
+    resize: size tonight again from today's readings. A card on Wrist Bridge whose in-bed time is
+    still ahead stays unless the new in-bed time is BEDTIME_RESIZE_MINUTES or more away from it, then
+    it is replaced; a night without a card gets one. A card whose in-bed time has passed stays.
+    status: the Bridge status this run already read."""
+    status = status if status is not None else watch_status(ctx)
     night = ev.bedtime_anchor(ctx.now, watch=True).isoformat()
+    current = slot_card(status, "bedtime", night)
+    open_card = slot_card(status, "bedtime", night, ctx.now_ts) if resize else None
     if not force:
-        if slot_card(status, "bedtime", night):
+        if current and (open_card is None or not resize):
             return Step.stopped("bedtime", done("already_published", f"the bedtime card for {night} is on Wrist Bridge"))
-        if slot_checked_in(status, "bedtime", night):
+        if not current and slot_checked_in(status, "bedtime", night):
             return Step.stopped("bedtime", done("already_done", f"the bedtime slot for {night} is closed"))
     if ctx.options.wake:
         ev.parse_hhmm(ctx.options.wake, "--wake")
     opts = ctx.options
-    facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True, unworn=unworn)
+    try:
+        facts = ev.bedtime(ctx.garmin, ctx.tz, ctx.now, opts.wake, opts.buffer, opts.lead, watch=True, unworn=unworn)
+    except errors.BriefError as err:
+        if open_card is None or err.kind not in SWEEP_DROPPED_KINDS or err.report in BLOCKED_REASONS:
+            raise
+        return Step([action("bedtime", "error", kind=err.kind, reason=err.message)])  # the card on the watch stays
     card, lang = None, card_lang(opts.lang, status)
     if not isinstance(facts, errors.Stop):
-        anchor = dt.date.fromisoformat(facts["night_of"])
-        _, in_bed_by, remind_at = ev.bedtime_schedule(anchor, ev.parse_hhmm(facts["wake"], "wake"),
-                                                      facts["need_minutes"], facts["fall_asleep_buffer_minutes"],
-                                                      opts.lead, tz=ctx.tz)
-        card = build_bedtime_card(facts, ctx.tz, ctx.now, in_bed_by, remind_at, lang=lang)
+        card = build_bedtime_card(facts, ctx.tz, ctx.now, dt.datetime.fromtimestamp(facts["in_bed_ts"], ctx.tz),
+                                  dt.datetime.fromtimestamp(facts["remind_ts"], ctx.tz), lang=lang)
     stop = facts if isinstance(facts, errors.Stop) else card if isinstance(card, errors.Stop) else None
     if stop is not None:
+        if open_card is not None:
+            return Step.stopped("bedtime", done("already_published", f"the bedtime card for {night} stays: {stop.reason}"))
         ctx.bridge.check_in("bedtime", night, "not_synced" if stop.kind == errors.NOT_READY else "quiet",
                             stop.checkin_reason)
         return Step.stopped("bedtime", stop)
-    payload = dict(card, expected_slot_ver=slot_revision(status, "bedtime"),
-                   **({"replace": True} if force else {}))
+    replace = force
+    if open_card is not None and not force:
+        if abs(card["expires_at"] - open_card["expires_at"]) < BEDTIME_RESIZE_MINUTES * 60:
+            return Step.stopped("bedtime", done("already_published", f"the bedtime card for {night} still fits"))
+        replace = True
+    payload = dict(card, expected_slot_ver=slot_revision(status, "bedtime"), **({"replace": True} if replace else {}))
     outcome, ver = publish(ctx.bridge, "bedtime", payload)
     if isinstance(outcome, errors.Stop):
         return Step.stopped("bedtime", outcome)
+    if replace and open_card is not None:
+        state.forget_chat(night, BEDTIME_COACH)  # the agent writes the new card's words
     step = Step([action("bedtime", outcome, ver=ver, in_bed_by=facts["in_bed_by"], remind_at=facts["remind_at"],
                         show_at_local=ctx.local(card["show_at"]), card=card)])
     step.mirror = chat_mirror(ctx, step.actions, lang)
     return step
+
+
+def resize_bedtime(ctx, status):
+    """Size tonight's bedtime card again before a workout review, when one is on Wrist Bridge
+    (bedtime_watch with resize): the agent rewrites the card as sized now.
+
+    Returns (the step or None, the Bridge status after it): the status is read again when the card
+    changed. A failure that is not about credentials or another assistant's watch is recorded as an
+    error action and leaves the card as it is: a workout review never waits on the bedtime card."""
+    if tonight_bedtime_card(ctx, status) is None:
+        return None, status
+    try:
+        step = bedtime_watch(ctx, resize=True, status=status)
+    except errors.BriefError as err:
+        if err.kind == errors.AUTH or err.report in BLOCKED_REASONS or err.details.get("replaced") is not None:
+            raise
+        return Step([action("bedtime", "error", kind=err.kind, reason=err.message)]), status
+    if any(a["result"] == "published" for a in step.actions):
+        status = watch_status(ctx)
+    return step, status
 
 
 def bedtime_chat(ctx, *, force=False):
@@ -516,7 +556,9 @@ def bedtime_coach(ctx):
     morning = slot_card(status, "morning", today, ctx.now_ts)
     facts = {"kind": "bedtime_card", "date": today, "night_of": night["for_date"], "timezone": str(ctx.tz),
              "checked_at": ev.hhmm(ctx.now), "current_card": visible_card(night),
-             "in_bed_by": ev.hhmm(dt.datetime.fromtimestamp(night["expires_at"], ctx.tz)),
+             "in_bed_by": ev.hhmm(dt.datetime.fromtimestamp(
+                 night["show_at"] if night["expires_at"] - night["show_at"] == BEDTIME_NOW_SECONDS
+                 else night["expires_at"], ctx.tz)),
              "shows_at": ev.hhmm(dt.datetime.fromtimestamp(night["show_at"], ctx.tz)),
              "today_activities": done_today, "activities_complete": complete,
              "today_load": ev.read_today_load(garmin, ctx.now.date()),
@@ -608,6 +650,9 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
     item["ended_minutes_ago"] = None if end is None else max(0, (ctx.now_ts - int(end)) // 60)
     facts.update(activity=item, remaining_activities=len(pending) - 1)
     plan = ctx.plan()
+    resized = None
+    if "bedtime" in ctx.options.services:
+        resized, status = resize_bedtime(ctx, status)  # the agent rewrites the card as sized now
     morning, night = activity_context(ctx, status, facts, plan)
     lang = card_lang(ctx.options.lang, status)
     # The answer rewrites only the cards of services this job runs.
@@ -621,8 +666,10 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
                     expected_bedtime_ver=slot_revision(status, "bedtime"),
                     activity_key=key(item["id"]),
                     default_card=build_activity_card(facts, lang=lang))
-    return Step([action("activity", "awaiting_agent", activity_id=str(item["id"]), task_id=task["task_id"])],
-                [task])
+    actions = [action("activity", "awaiting_agent", activity_id=str(item["id"]), task_id=task["task_id"])]
+    if resized is not None and any(a["result"] in ("published", "error") for a in resized.actions):
+        return Step(resized.actions + actions, [task], mirror=resized.mirror)
+    return Step(actions, [task])
 
 
 def activity_chat(ctx, *, activity_id=None, catch_up=False):
@@ -710,7 +757,7 @@ def evening_flow(ctx):
     steps, failure = [], None
     if "bedtime" in ctx.options.services:
         try:
-            steps.append(bedtime_watch(ctx) if watch else bedtime_chat(ctx))
+            steps.append(bedtime_watch(ctx, resize=True) if watch else bedtime_chat(ctx))
             if watch:
                 steps.append(bedtime_coach(ctx))
         except errors.BriefError as err:

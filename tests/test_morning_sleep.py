@@ -699,16 +699,17 @@ class MorningWaitTest(support.CliCase):
         bridge, runs, bedtime = self.simulate(sleep_at="08:30", webhook=True, bedtime_job="07:30")
         published = next(clock for clock, status in runs if status == "published")
         self.assertEqual(bedtime, [("07:30", "not_synced"), (published, "published")])
-        # The job options stay: wake 06:30, need 460 + 30 min buffer, 45 min lead.
+        # The job options stay: wake 06:30, need 460 + 30 min buffer, 45 min lead. The habit is to sleep
+        # at 00:00, so in-bed stops 60 min before it (23:00) instead of 22:20.
         card = bridge.cards["bedtime"]
-        self.assertEqual((card["for_date"], card["show_at"]), ("2026-01-10", ts("21:35")))
+        self.assertEqual((card["for_date"], card["show_at"]), ("2026-01-10", ts("22:15")))
         self.assertIn("for 06:30 wake", card["detail"])
         # Sleep never arrives: the 18:00 wake ends the morning and sizes tonight from the usual values.
         bridge, runs, bedtime = self.simulate(sleep_at=None, webhook=True, bedtime_job="07:30")
         self.assertIn(("18:00", "sleep_missing"), runs)
         self.assertEqual(bedtime, [("07:30", "not_synced"), ("18:00", "published")])
         card = bridge.cards["bedtime"]
-        self.assertEqual((bridge.cards["morning"], card["for_date"], card["show_at"]), (None, "2026-01-10", ts("21:45")))
+        self.assertEqual((bridge.cards["morning"], card["for_date"], card["show_at"]), (None, "2026-01-10", ts("22:15")))
         # An evening job that already published leaves the morning runs nothing to do for bedtime.
         bridge, runs, bedtime = self.simulate(sleep_at="05:30", webhook=True, bedtime_job="06:00")
         self.assertEqual(bedtime, [("06:00", "published"), ("06:50", "already_published"),
@@ -729,12 +730,14 @@ class MorningWaitTest(support.CliCase):
         self.assertEqual((code, out["status"], out["sleep_basis"]), (0, "due", "usual"))
         # Most recent recorded night's baseline need; median usual sleep end as the wake time.
         self.assertEqual((out["need_minutes"], out["actual_need_minutes"], out["delta_need_minutes"]), (480, None, None))
-        self.assertEqual((out["wake"], out["wake_source"], out["in_bed_by"]), ("06:40", "usual_wake", "22:10"))
+        self.assertEqual((out["wake"], out["wake_source"], out["in_bed_by"]), ("06:40", "usual_wake", "22:40"))
+        # 22:10 would be 90 min before the 23:40 habit: in bed 60 min before it, 30 min short.
+        self.assertEqual((out["uncapped_in_bed_by"], out["shortfall_minutes"]), ("22:10", 30))
         code, out = self.bedtime(bridge, garmin, "18:00")
         self.assertEqual((code, out["actions_taken"][0]["result"], out["actions_taken"][0]["in_bed_by"]),
-                         (0, "published", "22:10"))
+                         (0, "published", "22:40"))
         card = self.sent("bedtime", bridge)
-        self.assertEqual(card["detail"], "Need 8h tonight. Lights out by 22:10 for 06:40 wake.")
+        self.assertEqual(card["detail"], "In bed by 22:40 for 06:40 wake. Make up the last 30min tomorrow night.")
         support.assert_card_valid(self, "bedtime", card)
         # --wake still wins.
         code, out = self.bedtime_facts(garmin, "18:00", "--wake", "07:30")
