@@ -142,6 +142,51 @@ class OnboardingTest(unittest.TestCase):
         self.assertNotIn("note", self.progress("--channel", "watch", "--source", "site", garmin=False))
         self.assertNotIn("note", self.progress("--channel", "chat", garmin=False))
 
+    STORE_MESSAGES = (
+        "I saw the PacePal watch face in the Connect IQ Store and have not installed it yet, so follow this guide "
+        "to install it, connect my Garmin and send Today's advice to my PacePal watch face every day.\n"
+        "https://github.com/atomchung/pacepal-recovery",
+        "我在 Connect IQ 商店看到 PacePal 錶面但還沒安裝，請依這份指南帶我裝好、連上我的 Garmin，並每天把今日建議"
+        "送到我的 PacePal 錶面。\nhttps://github.com/atomchung/pacepal-recovery",
+        "我在 Connect IQ 商店看到 PacePal 表盘但还没安装，请按这份指南带我装好、连上我的 Garmin，并每天把今日建议"
+        "发到我的 PacePal 表盘。\nhttps://github.com/atomchung/pacepal-recovery",
+    )
+    SETTINGS_MESSAGES = (
+        "Follow this guide to connect my Garmin and send Today's advice to my PacePal watch face every day. "
+        "https://github.com/atomchung/pacepal-recovery",
+        "請依這份指南連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。https://github.com/atomchung/pacepal-recovery",
+        "请按这份指南连上我的 Garmin，并每天把今日建议发到我的 PacePal 表盘。https://github.com/atomchung/pacepal-recovery",
+    )
+
+    def test_start_origin_tells_the_store_message_from_the_settings_message(self):
+        for message in self.STORE_MESSAGES:
+            with self.subTest(message=message[:20]):
+                self.assertEqual(onboarding.start_origin(message), "store")
+        for message in self.SETTINGS_MESSAGES:
+            with self.subTest(message=message[:20]):
+                self.assertEqual(onboarding.start_origin(message), "settings")
+        self.assertEqual(onboarding.start_origin("see https://github.com/atomchung/pacepal-recovery?from=site"), "site")
+        self.assertIsNone(onboarding.start_origin("hello"))
+        self.assertIsNone(onboarding.start_origin(None))
+
+    def test_a_store_start_message_keeps_the_install_question(self):
+        for message in self.STORE_MESSAGES:
+            with self.subTest(message=message[:20]):
+                result = self.progress("--channel", "watch", "--start-message", message, garmin=False)
+                self.assertEqual(result["current_stage"], "install")
+                self.assertEqual(self.stages(result)["install"], "current")
+                self.assertEqual(result["start_origin"], "store")
+                self.assertIn("not installed", result["note"])
+
+    def test_a_settings_start_message_acts_as_source_watch(self):
+        for message in self.SETTINGS_MESSAGES:
+            with self.subTest(message=message[:20]):
+                result = self.progress("--start-message", message, garmin=False)
+                self.assertEqual(result["channel"], "watch")
+                self.assertEqual(self.stages(result)["install"], "unconfirmed")
+                self.assertEqual(result["current_stage"], "garmin_api")
+                self.assertNotIn("note", result)
+
     def test_a_saved_setup_or_a_pairing_settles_the_path(self):
         self.paired()
         self.assertEqual(self.progress(garmin=False, bridge=StatusBridge())["channel"], "watch")

@@ -211,6 +211,9 @@ def parse_args(argv):
     ob.add_argument("--source", choices=PAIRING_SOURCES,
                     help="where the user started, as for pair; watch (PacePal's settings message) means the "
                          "watch path with the face installed")
+    ob.add_argument("--start-message", metavar="TEXT",
+                    help="the user's start message; a store message (saw PacePal in the Connect IQ store, not "
+                         "installed yet) keeps the install stage, a settings message acts as --source watch")
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did; unconfirmed until the watch reports")

@@ -46,8 +46,9 @@ path: while the watch pairs). A user who wanted one reading is done.
 The watch path needs the PacePal face with AI Assistant Mode. Without it, offer the chat path.
 
 1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
-   `site` if the start message's link has `from=site`, `watch` for PacePal's settings message (it
-   links to this repo). `next.say` says where to type it.
+   `site` if the link has `from=site`; `watch` for PacePal's settings message; none for the
+   store's (not installed yet): confirm the install (`onboarding --start-message MSG`).
+   `next.say` says where to type it.
 2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow it two
    minutes. Each result's `next` gives what to tell the user and the command to run next: now, or
    after the user answers its `reply_options`. Repeat until `stage` is `test_card_seen`. Say pairing
