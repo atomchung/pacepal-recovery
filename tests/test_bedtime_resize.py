@@ -7,13 +7,16 @@ import io
 import json
 import unittest
 import urllib.error
+from unittest import mock
 
 import support
 import cards
+import cli
 import errors
 import evidence
 import garmin_client
 import services
+import state
 from support import DAY, TZ, FakeBridge, FakeGarmin, night, workout
 
 SETTINGS_0700 = {"userSleep": {"sleepTime": 82800, "defaultSleepTime": False, "wakeTime": 25200,
@@ -171,14 +174,20 @@ class WakeSourceTest(Case):
                 self.assertEqual((out["wake"], out["wake_source"]), ("06:45", "usual_wake"))
 
     def test_a_refused_settings_read_is_not_reported_as_a_refused_key(self):
+        # The saved wake time came from Garmin's median, so every scheduled run reads the settings.
+        self.save_setup("garmin_median_14d", wake="07:00")
         self.garmin = SettingsGarmin(error=errors.BriefError(errors.AUTH, "refused", http_status=403,
                                                               report="garmin_key_rejected"),
                                      nights=nights_to(DAY_DATE, wake="06:45"))
-        code, out = self.evening(f"{DAY}T20:00", "--wake", "07:00", garmin=self.garmin)
+        with mock.patch.object(cli, "report_failure") as report:
+            code, out = self.evening(f"{DAY}T20:00", "--wake", "07:00", garmin=self.garmin)
         self.assertEqual(code, 0, out)
+        self.assertEqual(self.garmin.settings_calls, 1)
         self.assertEqual(out["actions_taken"][0]["result"], "published")
-        self.assertNotIn("garmin_key_rejected", json.dumps(out))
+        self.assertIn("for 06:45 wake", self.sent("bedtime")["detail"])
         self.assertEqual([a for a in out["actions_taken"] if a["result"] == "error"], [])
+        self.assertNotIn("garmin_key_rejected", json.dumps(out))
+        report.assert_not_called()
 
     def test_the_real_client_answers_none_for_any_http_failure_and_counts_one_request(self):
         payload_token = support_jwt()
@@ -346,11 +355,13 @@ class InBedPastTest(Case):
         self.assertEqual(self.bridge.put_calls, [])
 
     def test_an_existing_card_whose_in_bed_time_has_passed_is_not_sized_again(self):
-        bridge = FakeBridge(cards={"bedtime": self.card(f"{DAY}T23:00")})
+        # Bridge drops the ended card and keeps the night's check-in.
+        bridge = FakeBridge(cards={"bedtime": self.card(f"{DAY}T23:00")},
+                            checkins={"bedtime": {"for_date": DAY, "result": "card"}})
         garmin = FakeGarmin(nights=nights_to(DAY_DATE, sleep_hours=8))
         code, out = self.evening(f"{DAY}T23:30", "--wake", "07:00", bridge=bridge, garmin=garmin)
         self.assertEqual(code, 0, out)
-        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_published"])
+        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_done"])
         self.assertEqual(bridge.put_calls, [])
 
     def card(self, in_bed):
@@ -454,6 +465,199 @@ class SetupEveningTest(Case):
     def test_a_saved_evening_time_is_kept(self):
         self.assertEqual(self.evening_at("08:30", "--evening-at", "21:15"), "21:15")
         self.assertEqual(self.evening_at("06:00"), "21:15")
+
+
+class ResizeThresholdTest(Case):
+    def account(self):
+        # Wake 07:00 and need 460 + 30 is 22:50; the habit is 23:00.
+        return FakeGarmin(nights=nights_to(DAY_DATE, sleep_hours=8))
+
+    def test_a_go_to_bed_now_card_is_compared_by_the_time_it_was_sized_to(self):
+        bridge, garmin = FakeBridge(), self.account()
+        self.ok("bedtime", "--channel", "watch", "--tz", TZ, "--wake", "07:00", "--now", f"{DAY}T23:04",
+                garmin=garmin, bridge=bridge)
+        self.assertEqual(bridge.cards["bedtime"]["headline"], "IN BED NOW")
+        puts = len(bridge.put_calls)
+        # The card ends at 23:34, 44 minutes after the 22:50 it was sized to: the same sizing keeps it.
+        code, out = self.evening(f"{DAY}T23:20", "--wake", "07:00", bridge=bridge, garmin=garmin)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(bridge.put_calls), puts)
+        record = state.bedtime_record(DAY)
+        self.assertEqual((record["in_bed_ts"], record["now"]), (support.epoch(f"{DAY}T22:50"), True))
+
+    def test_a_card_that_ended_is_not_published_again_when_bridge_dropped_it(self):
+        bridge, garmin = FakeBridge(), self.account()
+        self.ok("bedtime", "--channel", "watch", "--tz", TZ, "--wake", "07:00", "--now", f"{DAY}T21:00",
+                garmin=garmin, bridge=bridge)
+        self.assertEqual(len(bridge.put_calls), 1)
+        code, out = self.evening(f"{DAY}T23:40", "--wake", "07:00", bridge=bridge, garmin=garmin)
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(bridge.cards["bedtime"])  # Bridge dropped the ended card
+        self.assertEqual(len(bridge.put_calls), 1)
+        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_done"])
+
+    def test_the_coach_task_names_the_sized_time_and_a_go_to_bed_now_card(self):
+        bridge, garmin = FakeBridge(), self.account()
+        self.ok("bedtime", "--channel", "watch", "--tz", TZ, "--wake", "07:00", "--now", f"{DAY}T23:04",
+                garmin=garmin, bridge=bridge)
+        code, out = self.evening(f"{DAY}T23:10", "--wake", "07:00", bridge=bridge, garmin=garmin)
+        evidence_ = self.task(out, "bedtime_card")["evidence"]
+        self.assertEqual((evidence_["in_bed_by"], evidence_.get("go_to_bed_now")), ("22:50", True))
+
+    def test_the_coach_task_falls_back_to_the_cards_end_without_a_record(self):
+        garmin = FakeGarmin(nights=nights_to(DAY_DATE, wake="09:00", need=480, next_need=480, sleep_hours=8))
+        bridge = FakeBridge(cards={"bedtime": self.card("2026-01-11T00:30")})
+        code, out = self.evening(f"{DAY}T20:00", "--wake", "09:00", bridge=bridge, garmin=garmin)
+        evidence_ = self.task(out, "bedtime_card")["evidence"]
+        self.assertEqual((evidence_["in_bed_by"], evidence_.get("go_to_bed_now")), ("00:30", None))
+
+
+class CoachMarkerTest(Case):
+    def account(self, wake="09:00"):
+        return FakeGarmin(nights=nights_to(DAY_DATE, wake=wake, need=480, next_need=480, sleep_hours=8))
+
+    def run_evening(self, clock, wake, bridge, garmin):
+        code, out = self.evening(f"{DAY}T{clock}", "--wake", wake, bridge=bridge, garmin=garmin)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_a_task_for_a_replaced_card_does_not_finish_the_night(self):
+        for answer in ({"decision": "skip"}, {"detail": "Easy night."}):
+            with self.subTest(answer=answer):
+                self.setUp()
+                bridge, garmin = FakeBridge(), self.account()
+                first = self.task(self.run_evening("20:00", "09:00", bridge, garmin), "bedtime_card")
+                # A later wake time moves the in-bed time: the card is replaced before the task is answered.
+                second = self.task(self.run_evening("20:30", "08:00", bridge, garmin), "bedtime_card")
+                self.assertNotEqual(first["task_id"], second["task_id"])
+                bridge.put_answers = [{"disposition": "superseded"}] if "detail" in answer else []
+                self.call("submit", "--task", first["task_id"], "--now", f"{DAY}T20:31", stdin=answer, bridge=bridge)
+                again = self.task(self.run_evening("20:40", "08:00", bridge, garmin), "bedtime_card")
+                self.assertEqual(again["evidence"]["current_card"]["ver"], bridge.cards["bedtime"]["ver"])
+
+    def test_answering_the_current_card_finishes_the_night_until_it_is_replaced(self):
+        bridge, garmin = FakeBridge(), self.account()
+        task = self.task(self.run_evening("20:00", "09:00", bridge, garmin), "bedtime_card")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T20:01", stdin={"detail": "Easy night."},
+                bridge=bridge)
+        out = self.run_evening("20:10", "09:00", bridge, garmin)
+        self.assertEqual([t["kind"] for t in out["tasks"]], [])
+        # A resize replaces the card: the agent writes its words too.
+        out = self.run_evening("20:20", "08:00", bridge, garmin)
+        self.assertEqual([t["kind"] for t in out["tasks"]], ["bedtime_card"])
+
+    def test_skipping_the_current_card_finishes_the_night(self):
+        bridge, garmin = FakeBridge(), self.account()
+        task = self.task(self.run_evening("20:00", "09:00", bridge, garmin), "bedtime_card")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{DAY}T20:01", stdin={"decision": "skip"}, bridge=bridge)
+        self.assertEqual(self.run_evening("20:10", "09:00", bridge, garmin)["tasks"], [])
+
+
+class OneRewriteTest(Case):
+    def test_a_workout_review_that_carries_the_card_is_the_only_bedtime_task(self):
+        garmin = FakeGarmin(nights=nights_to(DAY_DATE, wake="09:00", need=480, next_need=480, sleep_hours=8),
+                            acts=[workout(77, "17:00", "running")])
+        bridge = FakeBridge(cards={"bedtime": self.card("2026-01-11T00:30")})
+        code, out = self.evening(f"{DAY}T20:00", "--wake", "09:00", services_=("bedtime", "activity"),
+                                 bridge=bridge, garmin=garmin)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([t["kind"] for t in out["tasks"]], ["activity_card"])
+        self.assertIsNotNone(out["tasks"][0]["evidence"]["bedtime_context"])
+        self.assertEqual([a for a in out["actions_taken"] if a.get("task_id") and a["step"] == "bedtime"], [])
+        # Without a workout the bedtime task stays.
+        garmin = FakeGarmin(nights=nights_to(DAY_DATE, wake="09:00", need=480, next_need=480, sleep_hours=8))
+        code, out = self.evening(f"{DAY}T20:00", "--wake", "09:00", services_=("bedtime", "activity"),
+                                 bridge=FakeBridge(cards={"bedtime": self.card("2026-01-11T00:30")}), garmin=garmin)
+        self.assertEqual([t["kind"] for t in out["tasks"]], ["bedtime_card"])
+
+
+class SavedChoicesTest(Case):
+    def test_every_entry_point_uses_the_saved_explicit_wake_buffer_and_lead(self):
+        self.save_setup("explicit", wake="08:30")
+        services.save_setup(dict(services.saved_setup(), schedule={
+            "wake": "08:30", "wake_source": "explicit", "buffer_min": 20, "lead_min": 45, "evening_at": "20:00"}))
+        garmin = SettingsGarmin(SETTINGS_0700, nights=nights_to(DAY_DATE, need=450, next_need=450))
+        out = self.ok("bedtime", "--preview", "--tz", TZ, "--now", f"{DAY}T09:00", garmin=garmin)
+        self.assertEqual((out["wake"], out["wake_source"], out["fall_asleep_buffer_minutes"]), ("08:30", "user", 20))
+        self.assertEqual(out["remind_at"], ev_hhmm(out["in_bed_ts"] - 45 * 60))
+        self.assertEqual(garmin.settings_calls, 0)
+        # A workout review's resize uses them too.
+        garmin = SettingsGarmin(SETTINGS_0700, nights=nights_to(DAY_DATE, wake="08:30", need=450, next_need=450,
+                                                              sleep_hours=8),
+                                acts=[workout(77, "17:00", "running")])
+        bridge = FakeBridge(cards={"bedtime": self.card("2026-01-11T03:00")})
+        self.ok("activity", "--channel", "watch", "--tz", TZ, "--now", f"{DAY}T17:40", garmin=garmin, bridge=bridge)
+        self.assertEqual(bridge.put_calls[0][1]["expires_at"], support.epoch("2026-01-11T00:40"))
+        self.assertEqual(garmin.settings_calls, 0)
+
+
+def ev_hhmm(ts):
+    return dt.datetime.fromtimestamp(ts, evidence.timezone(TZ)).strftime("%H:%M")
+
+
+class TonightOverrideTest(Case):
+    def test_a_chat_wake_time_said_in_the_morning_applies_to_tonight(self):
+        garmin = FakeGarmin(nights=nights_to(DAY_DATE, sleep_hours=8))
+        code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "06:00", "--now", f"{DAY}T09:00",
+                              garmin=garmin)
+        self.assertEqual((code, out["status"]), (errors.exit_code(errors.NOT_READY), "not_due"))
+        self.assertEqual(evidence.stored_wake_override(DAY_DATE), dt.time(6, 0))
+        task = self.task(self.ok("bedtime", "--channel", "chat", "--tz", TZ, "--now", f"{DAY}T22:30", garmin=garmin))
+        self.assertEqual((task["evidence"]["wake"], task["evidence"]["wake_source"]), ("06:00", "tonight_override"))
+
+
+class DstTest(Case):
+    NY = "America/New_York"
+
+    def facts_ny(self, day, wake, now):
+        nights = nights_to(dt.date.fromisoformat(day), wake=wake, need=540, next_need=540, sleep_hours=8)
+        tz = evidence.timezone(self.NY)
+        return evidence.bedtime(FakeGarmin(nights=nights), tz, evidence.parse_now(now, tz), wake, 30, 60, watch=True)
+
+    def test_the_cap_stays_60_minutes_before_the_habit_across_the_spring_change(self):
+        # Sunday 2026-03-08: 02:00 -> 03:00. Wake 12:00 EDT, need 9h + 30 min: 01:30 EST. Habit 04:00 EDT.
+        out = self.facts_ny("2026-03-07", "12:00", "2026-03-07T10:00-05:00")
+        self.assertEqual((out["in_bed_by"], out["uncapped_in_bed_by"], out["shortfall_minutes"],
+                          out["usual_sleep_start"]), ("03:00", "01:30", 30, "04:00"))
+        self.assertEqual(out["in_bed_ts"], int(dt.datetime(2026, 3, 8, 7, 0, tzinfo=dt.timezone.utc).timestamp()))
+
+    def test_the_cap_stays_60_minutes_before_the_habit_across_the_autumn_change(self):
+        # Sunday 2026-11-01: 02:00 -> 01:00. Wake 12:00 EST, need 9h + 30 min: 02:30 EST. Habit 04:00 EST.
+        out = self.facts_ny("2026-10-31", "12:00", "2026-10-31T10:00-04:00")
+        self.assertEqual((out["in_bed_by"], out["uncapped_in_bed_by"], out["shortfall_minutes"]),
+                         ("03:00", "02:30", 30))
+
+    def test_a_habit_after_midnight_is_placed_on_the_next_day(self):
+        out = self.facts_ny("2026-01-10", "09:00", "2026-01-10T10:00-05:00")  # habit 01:00, ideal 23:30
+        self.assertEqual((out["in_bed_by"], out["uncapped_in_bed_by"], out["shortfall_minutes"]),
+                         ("00:00", "23:30", 30))
+
+
+class MedianNeedTest(Case):
+    def test_the_median_is_compared_unrounded(self):
+        nights = nights_to(DAY_DATE, need=480, next_need=435)
+        for i, item in enumerate(nights):
+            for key in ("actual", "baseline"):
+                item["sleepNeed"][key] = 481 if i % 2 else 480
+        out = Case.facts(self, FakeGarmin(nights=nights), wake_arg="07:00")
+        self.assertEqual(out["need_source"], "median_14d")  # 435 is 45.5 below 480.5
+        self.assertEqual(out["garmin_need_minutes"], 435)
+
+
+class SetupEveningSourceTest(Case):
+    def setup_at(self, wake, *extra):
+        return self.ok("setup", "--channel", "watch", "--tz", TZ, "--trigger", "webhook", "--wake", wake,
+                       *extra)["config"]["schedule"]
+
+    def test_a_derived_evening_time_follows_the_wake_time_and_a_chosen_one_stays(self):
+        first = self.setup_at("06:00")
+        self.assertEqual((first["evening_at"], first["evening_at_source"]), ("19:00", "auto"))
+        second = self.setup_at("08:30")
+        self.assertEqual((second["evening_at"], second["evening_at_source"]), ("20:00", "auto"))
+        chosen = self.setup_at("08:30", "--evening-at", "21:15")
+        self.assertEqual((chosen["evening_at"], chosen["evening_at_source"]), ("21:15", "user"))
+        kept = self.setup_at("06:00")
+        self.assertEqual((kept["evening_at"], kept["evening_at_source"]), ("21:15", "user"))
 
 
 if __name__ == "__main__":

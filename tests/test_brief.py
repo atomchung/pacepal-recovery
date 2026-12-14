@@ -292,8 +292,11 @@ class BedtimeTest(Case):
         self.assertEqual((task["kind"], facts["need_minutes"], facts["in_bed_by"], facts["remind_at"]),
                          ("bedtime_chat", 460, "23:30", "22:30"))  # capped 60min before the 00:30 habit
         self.ok("submit", "--task", task["task_id"], stdin={"decision": "delivered", "message": "In bed by 23:30."})
-        code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", f"{DAY}T22:45")
+        code, out = self.call("bedtime", "--channel", "chat", "--tz", TZ, "--now", f"{DAY}T22:45")
         self.assertEqual((code, out["status"]), (NOTHING, "already_sent"))
+        # A new wake time for tonight sizes the reminder again and delivers it again.
+        again = self.prepared("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "06:30", "--now", f"{DAY}T22:50")
+        self.assertEqual((again["evidence"]["wake"], again["evidence"]["wake_source"]), ("06:30", "tonight_override"))
 
     def test_chat_bedtime_after_midnight_belongs_to_previous_evening(self):
         task = self.prepared("bedtime", "--channel", "chat", "--tz", TZ, "--wake", "07:30", "--now", "2026-01-11T00:10")

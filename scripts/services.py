@@ -121,6 +121,8 @@ def preference(data):
         if sched.get("evening_at") is not None:
             _parse_hhmm(sched["evening_at"])
             cleaned["evening_at"] = sched["evening_at"].strip()
+        if sched.get("evening_at_source") in ("auto", "user"):
+            cleaned["evening_at_source"] = sched["evening_at_source"]
         if cleaned:
             result["schedule"] = cleaned
     if "plan_path" in data and data["plan_path"] is not None:

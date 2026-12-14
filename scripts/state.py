@@ -222,12 +222,23 @@ def record_chat(day, slot, item=None):
                            {"schema_version": CHAT_LEDGER_VERSION, "days": {d: days[d] for d in keep}})
 
 
-def forget_chat(day, slot):
-    """Drop a delivered mark, so the chat slot is handed out again for the day."""
-    with locked(state_dir() / CHAT_LEDGER):
-        days = chat_ledger()
-        if (days.get(day) or {}).pop(slot, None) is not None:
-            write_private_json(state_dir() / CHAT_LEDGER, {"schema_version": CHAT_LEDGER_VERSION, "days": days})
+BEDTIME_RECORD = "bedtime-card.json"
+
+
+def bedtime_record(night_of):
+    """What this machine knows of the bedtime card it put on Wrist Bridge for the night: its version
+    (ver), the in-bed time it recommends (in_bed_ts; a go-to-bed-now card shows now instead, now true)
+    and the version the agent last finished (coached_ver). {} for another night or none."""
+    data = read_json(state_dir() / BEDTIME_RECORD)
+    return data if isinstance(data, dict) and data.get("night_of") == night_of else {}
+
+
+def save_bedtime_record(night_of, **fields):
+    """Change fields of the night's record; a record of another night starts again."""
+    with locked(state_dir() / BEDTIME_RECORD):
+        record = dict(bedtime_record(night_of), night_of=night_of, **fields)
+        write_private_json(state_dir() / BEDTIME_RECORD, record)
+        return record
 
 
 UPDATE_NOTICE = "update_notice.json"

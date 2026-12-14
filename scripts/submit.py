@@ -28,7 +28,7 @@ from cards import (MORNING_STATES, NO_OVERNIGHT_DATA, NO_OVERNIGHT_OPENING, SUGG
                    build_morning_card, check_sync_size, default_morning_headline,
                    fit_plan_to_watch, morning_recovery_data, name_activities, resolve_morning_card_style,
                    suggestion_sub)
-from bridge_client import make_bridge
+from bridge_client import make_bridge, slot_card
 from errors import done
 from limits import MAX_DETAIL, MAX_HEADLINE, MAX_PLAN, MAX_SUB
 from protocol import CHAT_KINDS, TASK_KINDS, Step, action, in_conversation, run_result
@@ -280,7 +280,10 @@ def bedtime_rewrite(night_of, data, current):
 
 
 def rewrite_bedtime(ctx, night_of, data, snap):
-    """Replace tonight's bedtime card with the agent's words; its in-bed time and window stay."""
+    """Replace tonight's bedtime card with the agent's words; its in-bed time and window stay.
+
+    The night's record then holds the new version as finished; a rewrite that did not land (the card
+    ended, Bridge kept a newer one) leaves it as it was."""
     current = snap["current"]
     card = bedtime_rewrite(night_of, data, current)
     if current["expires_at"] <= ctx.now_ts:
@@ -289,14 +292,22 @@ def rewrite_bedtime(ctx, night_of, data, snap):
                                                             replace=True))
     if isinstance(outcome, errors.Stop):
         return Step.stopped("bedtime", outcome)
+    if outcome == "published":
+        known = state.bedtime_record(night_of).get("ver") == current.get("ver")
+        state.save_bedtime_record(night_of, ver=ver, coached_ver=ver, **({} if known else {"in_bed_ts": None,
+                                                                                              "now": False}))
     return Step([action("bedtime", "rewritten" if outcome == "published" else outcome, ver=ver, card=card)])
 
 
 def bedtime_card(ctx, task, decision, data):
-    state.record_chat(task["for_date"], orch.BEDTIME_COACH)
+    night_of, snap = task["for_date"], task["snapshot"]
     if decision == "skip":
+        # Finished only while the card the agent read is still the one on Wrist Bridge.
+        live = slot_card(ctx.bridge.status(), "bedtime", night_of, ctx.now_ts)
+        if live is not None and live.get("ver") == snap["current"].get("ver"):
+            state.save_bedtime_record(night_of, coached_ver=live["ver"])
         return Step([action("bedtime", "unchanged")])
-    return rewrite_bedtime(ctx, task["for_date"], data, task["snapshot"])
+    return rewrite_bedtime(ctx, night_of, data, snap)
 
 
 def activity_card(ctx, task, decision, data):

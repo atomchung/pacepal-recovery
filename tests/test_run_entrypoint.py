@@ -177,7 +177,7 @@ class RunEntrypointTest(support.CliCase):
         again = self.setup_jobs("watch", "cron", wake="07:15")
         self.assertEqual(again["config"]["schedule"],
                          {"wake": "07:15", "wake_source": "explicit", "buffer_min": 20, "lead_min": 45,
-                          "evening_at": "21:00"})
+                          "evening_at": "21:00", "evening_at_source": "user"})
         self.assertEqual(again["required_triggers"][-1]["time_local"], "21:00")
         self.assertIn("--buffer 20 --lead 45", again["required_triggers"][0]["command"])
 

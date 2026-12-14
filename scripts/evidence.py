@@ -676,15 +676,27 @@ def stored_wake_override(anchor):
         return None
 
 
-def saved_wake_is_users(wake_arg):
-    """The --wake of a run is the user's own time: no saved setup to tell otherwise, or the saved one is
-    not a time Garmin or a default supplied."""
-    if not wake_arg:
-        return False
+def saved_schedule():
+    """The saved setup's schedule ({} without one)."""
+    return (services.saved_setup() or {}).get("schedule") or {}
+
+
+def explicit_wake(wake_arg):
+    """The wake time the user gave (HH:MM), or None: the --wake of the command, or the saved setup's time,
+    unless the saved setup took it from Garmin's median or a default. Without a saved setup the
+    --wake of the command is the user's. Every entry point sizes the night with this."""
     saved = services.saved_setup()
     if saved is None:
-        return True
-    return (saved.get("schedule") or {}).get("wake_source") not in UNCONFIRMED_WAKE_SOURCES
+        return wake_arg or None
+    schedule = saved.get("schedule") or {}
+    if schedule.get("wake_source") in UNCONFIRMED_WAKE_SOURCES:
+        return None
+    return wake_arg or schedule.get("wake") or None
+
+
+def saved_wake_is_users(wake_arg):
+    """The --wake of a command is the user's own time (see explicit_wake)."""
+    return bool(wake_arg) and explicit_wake(wake_arg) is not None
 
 
 def seconds_to_time(value):
@@ -743,10 +755,18 @@ def sized_need(garmin_need, nights, today):
     """(need to size by, source, median need): Garmin's for tonight, unless it is far below what it gave
     for the recent nights."""
     needs = night_needs(nights, today)
-    median = int(round(statistics.median(needs))) if len(needs) >= NEED_MEDIAN_MIN_NIGHTS else None
+    median = statistics.median(needs) if len(needs) >= NEED_MEDIAN_MIN_NIGHTS else None
     if median is not None and garmin_need < median - NEED_DROP_MINUTES:
-        return median, "median_14d", median
-    return garmin_need, "garmin", median
+        return int(round(median)), "median_14d", int(round(median))
+    return garmin_need, "garmin", None if median is None else int(round(median))
+
+
+def habit_on_night(anchor, minutes, near, tz):
+    """The usual sleep start (minutes after midnight) as a local time on the night starting on `anchor`:
+    the date, among the day before it, that day and the next, that puts it nearest to `near`."""
+    clock = dt.time(int(minutes) // 60, int(minutes) % 60)
+    options = [dt.datetime.combine(anchor + dt.timedelta(days=d), clock, tzinfo=tz) for d in (-1, 0, 1)]
+    return min(options, key=lambda option: abs(option.timestamp() - near.timestamp()))
 
 
 def bedtime_wake(garmin, nights, anchor, wake_arg, wake_override, latest):
@@ -757,8 +777,9 @@ def bedtime_wake(garmin, nights, anchor, wake_arg, wake_override, latest):
     stored = wake_override or stored_wake_override(anchor)
     if stored is not None:
         return stored, "tonight_override"
-    if saved_wake_is_users(wake_arg):
-        return parse_hhmm(wake_arg, "--wake"), "user"
+    given = explicit_wake(wake_arg)
+    if given:
+        return parse_hhmm(given, "--wake"), "user"
     scheduled = garmin_wake_schedule(garmin, wake_date)
     if scheduled is not None:
         return scheduled, "garmin_sleep_schedule"
@@ -771,10 +792,12 @@ def bedtime_wake(garmin, nights, anchor, wake_arg, wake_override, latest):
     return (dt.datetime.min + dt.timedelta(minutes=end % 1440)).time(), "garmin_optimal_window"
 
 
-def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False, unworn=False, wake_override=None):
+def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False, unworn=False, wake_override=None,
+            for_tonight=False):
     """Tonight's schedule from Garmin's sleep need, or a Stop when it cannot be sized yet.
 
-    wake_arg: the --wake of the run, which counts only when it is the user's own (saved_wake_is_users).
+    wake_arg: the --wake of the run, which counts only when it is the user's own (explicit_wake).
+    for_tonight: the night is the one the watch card is for (from 06:00), also in chat.
     wake_override: a one-off wake time (dt.time) the user just gave for tonight; it is not stored here.
     watch: the card is published ahead of the reminder time; in chat the reminder waits until it is due.
     unworn: last night has no data to wait for (see no_overnight_data)."""
@@ -783,7 +806,7 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False, unworn
                                 "(zero lead leaves no visible window)")
     if not 0 <= buffer_min <= 240:
         raise errors.BriefError(errors.CONFIG, "--buffer must be between 0 and 240 minutes")
-    anchor = bedtime_anchor(now, watch=watch)
+    anchor = bedtime_anchor(now, watch=watch or for_tonight)
     start_day = anchor - dt.timedelta(days=13)
     raw = garmin.sleep_nights(start_day.isoformat(), anchor.isoformat())
     nights = nights_list(raw)
@@ -824,12 +847,15 @@ def bedtime(garmin, tz, now, wake_arg, buffer_min, lead_min, watch=False, unworn
             habit_starts.append(started.hour * 60 + started.minute + started.second / 60.0)
     usual_min = circular_median_minutes(habit_starts)
     usual_sleep_start = format_minutes_hhmm(usual_min) if usual_min is not None else None
-    earlier_than_habit = circular_earlier_minutes(usual_min, ideal_in_bed.hour * 60 + ideal_in_bed.minute) if usual_min is not None else None
-    in_bed_by, shortfall = ideal_in_bed, 0
-    if earlier_than_habit is not None and earlier_than_habit > HABIT_CAP_MINUTES:
-        shortfall = earlier_than_habit - HABIT_CAP_MINUTES
-        in_bed_by = (ideal_in_bed.astimezone(dt.timezone.utc) + dt.timedelta(minutes=shortfall)).astimezone(tz)
-        earlier_than_habit = HABIT_CAP_MINUTES
+    in_bed_by, shortfall, earlier_than_habit = ideal_in_bed, 0, None
+    if usual_min is not None:
+        habit = habit_on_night(anchor, usual_min, ideal_in_bed, tz)
+        earlier_than_habit = int(round((habit.timestamp() - ideal_in_bed.timestamp()) / 60))
+        if earlier_than_habit > HABIT_CAP_MINUTES:
+            capped = (habit.replace(tzinfo=None) - dt.timedelta(minutes=HABIT_CAP_MINUTES)).replace(tzinfo=tz)
+            if capped > ideal_in_bed:
+                shortfall = int(round((capped.timestamp() - ideal_in_bed.timestamp()) / 60))
+                in_bed_by, earlier_than_habit = capped.astimezone(tz), HABIT_CAP_MINUTES
     remind_at = (in_bed_by.astimezone(dt.timezone.utc) - dt.timedelta(minutes=lead_min)).astimezone(tz)
     if not watch and now < remind_at:
         return later("not_due", f"bedtime reminder is due at {hhmm(remind_at)}", remind_at=hhmm(remind_at),
