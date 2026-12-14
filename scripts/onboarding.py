@@ -71,8 +71,9 @@ INSTALL_SOURCE_NOTE = (
     "Before asking about installing the face: a start message that says the user saw PacePal in the Connect IQ "
     "Store and has not installed it yet came from the store, so the face is not installed. Confirm the install "
     "and that PacePal is the current face before pairing, and pass no --source to `pair`. Any other start "
-    "message that links to this repo without from=site was copied from PacePal's settings on the phone, so "
-    "the face is installed. Then run `onboarding` again with --source watch, and pass --source watch to `pair`. "
+    "message that links to this repo (pacepal-recovery) without from=site and is not the store message was "
+    "copied from PacePal's settings on the phone, so the face is installed. A request that only mentions a "
+    "guide, with no such link, says nothing about the face. Then run `onboarding` again with --source watch, and pass --source watch to `pair`. "
     "Pass the message with --start-message to have this decided for you.")
 # The store listing's start message names the store and says the face is not installed yet; PacePal's settings
 # message does neither. Matched case-insensitively, in English, Traditional and Simplified Chinese.
@@ -89,7 +90,7 @@ def start_origin(message):
         return "site"
     if any(p in text for p in _STORE_PLACE) and any(p in text for p in _NOT_INSTALLED):
         return "store"
-    if "pacepal-recovery" in text or "指南" in text or "guide" in text:
+    if "pacepal-recovery" in text:
         return "settings"
     return None
 

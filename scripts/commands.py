@@ -702,7 +702,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     now = parse_now(args.now, tz)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
-    channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" else None)
+    channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" or origin == "store" else None)
     has_token = bool(os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
                      or state.bridge_token_file(args.token_file).exists() or pairing or marks.get("paired_at"))
     if channel is None and not has_token and not args.once:

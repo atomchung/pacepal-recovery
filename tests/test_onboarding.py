@@ -167,6 +167,9 @@ class OnboardingTest(unittest.TestCase):
                 self.assertEqual(onboarding.start_origin(message), "settings")
         self.assertEqual(onboarding.start_origin("see https://github.com/atomchung/pacepal-recovery?from=site"), "site")
         self.assertIsNone(onboarding.start_origin("hello"))
+        for message in ("Can you guide me through installing PacePal?", "能帶我用指南安裝 PacePal 嗎？"):
+            with self.subTest(message=message[:20]):
+                self.assertIsNone(onboarding.start_origin(message))
         self.assertIsNone(onboarding.start_origin(None))
 
     def test_a_store_start_message_keeps_the_install_question(self):
@@ -177,6 +180,21 @@ class OnboardingTest(unittest.TestCase):
                 self.assertEqual(self.stages(result)["install"], "current")
                 self.assertEqual(result["start_origin"], "store")
                 self.assertIn("not installed", result["note"])
+
+    def test_a_store_start_message_without_channel_defaults_to_the_watch_and_keeps_install_pending(self):
+        for message in self.STORE_MESSAGES:
+            with self.subTest(message=message[:20]):
+                result = self.progress("--start-message", message, garmin=False)
+                self.assertEqual(result["current_stage"], "install")
+                self.assertEqual(result["start_origin"], "store")
+                self.assertEqual(result["channel"], "watch")
+
+    def test_a_generic_guide_request_is_not_taken_as_the_settings_message(self):
+        for message in ("Can you guide me through installing PacePal?", "能帶我用指南安裝 PacePal 嗎？"):
+            with self.subTest(message=message[:20]):
+                result = self.progress("--start-message", message, garmin=False)
+                self.assertNotEqual(self.stages(result).get("install"), "unconfirmed")
+                self.assertNotIn("start_origin", result)
 
     def test_a_settings_start_message_acts_as_source_watch(self):
         for message in self.SETTINGS_MESSAGES:
