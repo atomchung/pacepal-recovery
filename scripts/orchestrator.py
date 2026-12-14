@@ -556,8 +556,10 @@ def bedtime_coach(ctx):
     morning = slot_card(status, "morning", today, ctx.now_ts)
     facts = {"kind": "bedtime_card", "date": today, "night_of": night["for_date"], "timezone": str(ctx.tz),
              "checked_at": ev.hhmm(ctx.now), "current_card": visible_card(night),
+             # A go-to-bed-now card is the only one whose window is shorter than the lead; with
+             # --lead 30 or less the two look alike and expires_at is reported.
              "in_bed_by": ev.hhmm(dt.datetime.fromtimestamp(
-                 night["show_at"] if night["expires_at"] - night["show_at"] == BEDTIME_NOW_SECONDS
+                 night["show_at"] if night["expires_at"] - night["show_at"] < min(BEDTIME_NOW_SECONDS + 1, ctx.options.lead * 60)
                  else night["expires_at"], ctx.tz)),
              "shows_at": ev.hhmm(dt.datetime.fromtimestamp(night["show_at"], ctx.tz)),
              "today_activities": done_today, "activities_complete": complete,
