@@ -817,7 +817,10 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         wake, wake_source = (inferred, "garmin_median_14d") if inferred else (services.DEFAULT_WAKE, "default")
     buffer_min = args.buffer if args.buffer is not None else saved_sched.get("buffer_min", services.DEFAULT_BUFFER_MIN)
     lead_min = args.lead if args.lead is not None else saved_sched.get("lead_min", services.DEFAULT_LEAD_MIN)
-    evening_at = (args.evening_at or saved_sched.get("evening_at") or services.DEFAULT_EVENING_AT).strip()
+    # A time the user chose stays; one derived from the wake time follows it when the wake time changes.
+    kept = saved_sched.get("evening_at") if saved_sched.get("evening_at_source") != "auto" else None
+    evening_at = (args.evening_at or kept or services.default_evening_at(wake, buffer_min, lead_min)).strip()
+    evening_at_source = "user" if args.evening_at or kept else "auto"
     parse_hhmm(evening_at, "--evening-at")
     enabled = list(dict.fromkeys(args.services or (
         services.WATCH_DEFAULT_SERVICES if args.channel == "watch" else services.CHAT_DEFAULT_SERVICES)))
@@ -831,7 +834,8 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     config = {"schema_version": services.SCHEMA_VERSION, "channel": args.channel, "timezone": str(tz),
               "services": enabled, "trigger_tier": args.trigger,
               "schedule": {"wake": wake, "wake_source": wake_source, "buffer_min": buffer_min,
-                           "lead_min": lead_min, "evening_at": evening_at},
+                           "lead_min": lead_min, "evening_at": evening_at,
+                           "evening_at_source": evening_at_source},
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {}),
               **({"lang": lang} if lang else {}), **({"mirror_chat": mirror} if args.channel == "watch" else {})}
     local_fs_ok = True

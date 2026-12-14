@@ -47,6 +47,23 @@ first, then give today's advice from training load, yesterday's workouts and the
 Give tonight's in-bed time and when the reminder appears. The bedtime card leaves the watch face at
 the recommended in-bed time. If the user's sleep need or wake time changed, say why the time moved.
 
+`brief.py` sizes the time again in the evening run and after a workout, and replaces the card on the
+watch when the in-bed time moves by 15 minutes or more. It takes the wake time from the first source
+that has one, named in `wake_source`:
+
+1. `tonight_override`: a time the user gave for tonight only.
+2. `user`: the time the user gave at setup.
+3. `garmin_sleep_schedule`: the time set in Garmin Connect.
+4. `usual_wake`: the median of the last 14 nights, for the same kind of day (weekday or weekend).
+5. `garmin_optimal_window`: Garmin's suggested sleep window.
+
+When the user says when they wake tomorrow, run `python3 scripts/brief.py bedtime --channel watch
+--wake HH:MM` (`--channel chat` in chat); it keeps that time for this night only and sizes the card
+again. The time follows `need_source` (a need far below the recent median is replaced by the
+median) and stops 60 minutes before the usual sleep start: `shortfall_minutes` is the sleep that
+leaves out, made up the next night. A card sized after its in-bed time says to go to bed now. The
+rules are in the product spec, section 6.
+
 ## Journal answers
 
 When the user's message is journal answers, confirm what was recorded, for which day (yesterday, or

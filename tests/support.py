@@ -168,6 +168,10 @@ class FakeBridge:
 
     def status(self):
         self.status_calls += 1
+        if self.clock is not None:  # Bridge drops a card once it has ended
+            for slot, card in self.cards.items():
+                if card is not None and card.get("expires_at") is not None and card["expires_at"] <= self.clock:
+                    self.cards[slot] = None
         out = {"paired": self.paired, "contract_version": 3, "last_sync_at": self.last_sync_at,
                "app_version": self.app_version, "latest_face_version": self.latest_face_version,
                "watch_lang": self.watch_lang, "cards": dict(self.cards),

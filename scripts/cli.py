@@ -72,10 +72,11 @@ def _card_options(cmd, *, plan=True):
 
 def _schedule_options(cmd):
     cmd.add_argument("--wake", help="usual wake time HH:MM")
-    cmd.add_argument("--buffer", type=int, default=services.DEFAULT_BUFFER_MIN,
-                     help=f"minutes to fall asleep (default {services.DEFAULT_BUFFER_MIN})")
-    cmd.add_argument("--lead", type=int, default=services.DEFAULT_LEAD_MIN,
-                     help=f"minutes before the in-bed time to show the reminder (default {services.DEFAULT_LEAD_MIN})")
+    cmd.add_argument("--buffer", type=int,
+                     help=f"minutes to fall asleep (default: the saved setup's, else {services.DEFAULT_BUFFER_MIN})")
+    cmd.add_argument("--lead", type=int,
+                     help=f"minutes before the in-bed time to show the reminder (default: the saved setup's, "
+                          f"else {services.DEFAULT_LEAD_MIN})")
 
 
 def parse_args(argv):
@@ -342,14 +343,23 @@ def job_choices(args):
     return {flag: value for flag, value in carried.items() if value is not None}
 
 
+def schedule_choice(args, name, saved_name, default):
+    """A schedule choice: the command's flag, else the saved setup's, else the default."""
+    value = getattr(args, name, None)
+    if value is not None:
+        return value
+    saved = ev.saved_schedule().get(saved_name)
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) else default
+
+
 def options(args):
     """The run options from a command's arguments."""
     return orch.Options(
         channel=getattr(args, "channel", None) or "watch", tz=getattr(args, "tz", None),
         services=tuple(getattr(args, "services", None) or services.WATCH_DEFAULT_SERVICES),
         trigger=getattr(args, "trigger", None), wake=getattr(args, "wake", None),
-        buffer=services.DEFAULT_BUFFER_MIN if getattr(args, "buffer", None) is None else args.buffer,
-        lead=services.DEFAULT_LEAD_MIN if getattr(args, "lead", None) is None else args.lead,
+        buffer=schedule_choice(args, "buffer", "buffer_min", services.DEFAULT_BUFFER_MIN),
+        lead=schedule_choice(args, "lead", "lead_min", services.DEFAULT_LEAD_MIN),
         plan=getattr(args, "plan", None), lang=getattr(args, "lang", None), key_file=getattr(args, "key_file", None),
         bridge_url=getattr(args, "bridge_url", None), token_file=getattr(args, "token_file", None),
         host=getattr(args, "host", None), mirror_chat=getattr(args, "mirror_chat", None) is not False,
@@ -401,13 +411,25 @@ def run_morning(args, ctx):
 def run_bedtime(args, ctx):
     if args.force and not args.channel:
         raise errors.BriefError(errors.CONFIG, "--force goes with --channel")
+    if args.wake:
+        wake_time = ev.parse_hhmm(args.wake, "--wake")
     if args.preview:
-        if args.wake:
-            ev.parse_hhmm(args.wake, "--wake")
-        return ev.bedtime(ctx.garmin, ctx.tz, ctx.now, args.wake, ctx.options.buffer, ctx.options.lead, watch=True)
+        # A time typed here is a one-off for tonight; the preview keeps nothing.
+        return ev.bedtime(ctx.garmin, ctx.tz, ctx.now, args.wake, ctx.options.buffer, ctx.options.lead, watch=True,
+                          wake_override=wake_time if args.wake and not ev.saved_wake_is_users(args.wake) else None)
     if args.withdraw:
         return single("bedtime --withdraw", orch.withdraw(ctx, "bedtime"))
-    step = orch.bedtime_watch(ctx, force=args.force) if args.channel == "watch" else orch.bedtime_chat(ctx, force=args.force)
+    watch = args.channel == "watch"
+    night = ev.bedtime_anchor(ctx.now, watch=True).isoformat()
+    if args.wake:
+        # The wake time the user gave for tonight only: kept for this night, and the card or reminder
+        # sized again with it, even when tonight's reminder was already delivered in chat.
+        ev.store_wake_override(night, args.wake)
+    if watch:
+        step = orch.bedtime_watch(ctx, force=args.force, resize=bool(args.wake))
+    else:
+        again = bool(args.wake) and state.chat_delivered(night, "bedtime")
+        step = orch.bedtime_chat(ctx, force=args.force or again, for_tonight=bool(args.wake))
     return single(f"bedtime --channel {args.channel}", step)
 
 

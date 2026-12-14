@@ -177,7 +177,7 @@ class RunEntrypointTest(support.CliCase):
         again = self.setup_jobs("watch", "cron", wake="07:15")
         self.assertEqual(again["config"]["schedule"],
                          {"wake": "07:15", "wake_source": "explicit", "buffer_min": 20, "lead_min": 45,
-                          "evening_at": "21:00"})
+                          "evening_at": "21:00", "evening_at_source": "user"})
         self.assertEqual(again["required_triggers"][-1]["time_local"], "21:00")
         self.assertIn("--buffer 20 --lead 45", again["required_triggers"][0]["command"])
 
@@ -345,7 +345,7 @@ class RunEntrypointTest(support.CliCase):
         steps = {a["step"]: a for a in result["actions_taken"]}
         self.assertEqual(steps["morning"]["result"], "published")
         self.assertEqual((steps["bedtime"]["result"], steps["bedtime"]["in_bed_by"], steps["bedtime"]["remind_at"]),
-                         ("published", "22:30", "21:45"))
+                         ("published", "23:00", "22:15"))  # 22:30 is 90 min before the 00:00 habit: capped at 23:00
 
     def test_a_fresh_host_keeps_the_tier_and_services_from_the_command(self):
         timer = self.setup_jobs("watch", "timer", "--services", "morning", "journal")["required_triggers"]

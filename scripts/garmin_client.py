@@ -103,7 +103,7 @@ def key_refused(http_status):
 
 
 class Garmin:
-    """The six read-only Personal API endpoints this skill uses."""
+    """The read-only Personal API endpoints this skill uses."""
 
     def __init__(self, key=None, *, access_token=None, opener=urllib.request.urlopen, sleep=time.sleep, cache=True):
         if key is None and access_token is None:
@@ -207,6 +207,11 @@ class Garmin:
     def sleep_nights(self, start, end):
         return self.get("/sleep-service/sleep/dailySleepSummariesByDate", {"startDate": start, "endDate": end})
 
+    def user_settings(self):
+        """The user's Garmin Connect settings, with the sleep and wake times they set. The Personal API
+        may not expose this endpoint: callers treat any failure as no answer."""
+        return self.get("/userprofile-service/userprofile/user-settings")
+
     def heart_rate(self, day):
         return self.get("/wellness-service/wellness/dailyHeartRate", {"date": day})
 
@@ -259,6 +264,9 @@ class FixtureGarmin:
     def sleep_nights(self, start, end):
         nights = nights_list(self._data.get("sleep_nights"))
         return self._count([n for n in nights if start <= n["calendarDate"] <= end])
+
+    def user_settings(self):
+        return self._count(self._data.get("user_settings"))
 
     def heart_rate(self, day):
         return self._count(self._by_day("heart_rate", day, direct_marker="restingHeartRate"))
