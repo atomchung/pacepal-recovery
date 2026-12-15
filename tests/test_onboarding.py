@@ -131,16 +131,6 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
         self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
-        self.assertNotIn("note", result)
-
-    def test_the_install_question_without_a_source_says_how_to_spot_the_watch_start_message(self):
-        result = self.progress("--channel", "watch", garmin=False)
-        self.assertEqual(result["current_stage"], "install")
-        self.assertIn("--source watch", result["note"])
-        self.assertIn("without from=site", result["note"])
-        # A known start (site) or a later stage has nothing to add.
-        self.assertNotIn("note", self.progress("--channel", "watch", "--source", "site", garmin=False))
-        self.assertNotIn("note", self.progress("--channel", "chat", garmin=False))
 
     STORE_MESSAGES = (
         "I saw the PacePal watch face in the Connect IQ Store and have not installed it yet, so follow this guide "
@@ -172,29 +162,17 @@ class OnboardingTest(unittest.TestCase):
                 self.assertIsNone(onboarding.start_origin(message))
         self.assertIsNone(onboarding.start_origin(None))
 
-    def test_a_store_start_message_keeps_the_install_question(self):
-        for message in self.STORE_MESSAGES:
-            with self.subTest(message=message[:20]):
-                result = self.progress("--channel", "watch", "--start-message", message, garmin=False)
-                self.assertEqual(result["current_stage"], "install")
-                self.assertEqual(self.stages(result)["install"], "current")
-                self.assertEqual(result["start_origin"], "store")
-                self.assertIn("not installed", result["note"])
-
-    def test_a_store_start_message_without_channel_defaults_to_the_watch_and_keeps_install_pending(self):
+    def test_a_store_start_message_means_the_watch_path(self):
         for message in self.STORE_MESSAGES:
             with self.subTest(message=message[:20]):
                 result = self.progress("--start-message", message, garmin=False)
-                self.assertEqual(result["current_stage"], "install")
-                self.assertEqual(result["start_origin"], "store")
-                self.assertEqual(result["channel"], "watch")
+                self.assertEqual((result["channel"], result["current_stage"]), ("watch", "garmin_api"))
 
     def test_a_generic_guide_request_is_not_taken_as_the_settings_message(self):
         for message in ("Can you guide me through installing PacePal?", "能帶我用指南安裝 PacePal 嗎？"):
             with self.subTest(message=message[:20]):
                 result = self.progress("--start-message", message, garmin=False)
-                self.assertNotEqual(self.stages(result).get("install"), "unconfirmed")
-                self.assertNotIn("start_origin", result)
+                self.assertEqual((result["channel"], result["next_step"]), (None, "path"))
 
     def test_a_settings_start_message_acts_as_source_watch(self):
         for message in self.SETTINGS_MESSAGES:
@@ -203,7 +181,6 @@ class OnboardingTest(unittest.TestCase):
                 self.assertEqual(result["channel"], "watch")
                 self.assertEqual(self.stages(result)["install"], "unconfirmed")
                 self.assertEqual(result["current_stage"], "garmin_api")
-                self.assertNotIn("note", result)
 
     def test_a_saved_setup_or_a_pairing_settles_the_path(self):
         self.paired()
@@ -251,28 +228,18 @@ class OnboardingTest(unittest.TestCase):
                 self.assertEqual((step["state"], step["problem"]), ("blocked", "garmin_fixture"))
                 self.assertFalse(result["complete"])
 
-    def test_watch_path_starts_with_installing_the_face(self):
+    def test_an_unconfirmed_install_never_holds_up_the_code(self):
         result = self.progress("--channel", "watch", garmin=False)
-        self.assertEqual([s["key"] for s in result["stages"]],
-                         ["install", "garmin_api", "pair", "daily"])
-        self.assertEqual(result["current_stage"], "install")
-        steps = self.steps(result)
-        self.assertEqual(list(steps), ["garmin_connect_app", "connect_iq_app", "install_face", "select_face"])
-        # The user searches Connect IQ instead of being sent to a store page.
-        self.assertNotIn("url", steps["install_face"])
-        self.assertIn("search for PacePal", steps["install_face"]["how"])
-        # One answer for the whole stage: the face is on, or the chat path instead.
-        options = {o["id"]: o for o in result["reply_options"]}
-        self.assertEqual(list(options), ["face_on", "cant_install"])
-        self.assertEqual(options["face_on"]["flags"], "--user-reports face_installed")
-        self.assertEqual(options["cant_install"]["flags"], "--channel chat")
+        self.assertEqual([s["key"] for s in result["stages"]], ["install", "garmin_api", "pair", "daily"])
+        self.assertEqual((result["current_stage"], result["unconfirmed"], result["done"]),
+                         ("garmin_api", ["install"], 0))
+        result = self.progress("--channel", "watch")
+        self.assertEqual((result["next_step"], result["next_by"]), ("get_code", "assistant"))
+        self.assertIn("PacePal must be installed", self.steps(result)["enter_code"]["how"])
 
-    def test_users_word_moves_past_install_but_never_ticks_it(self):
-        result = self.progress("--channel", "watch", "--user-reports", "face_installed", garmin=False)
-        self.assertEqual(self.stages(result)["install"], "unconfirmed")
-        self.assertEqual(result["unconfirmed"], ["install"])
-        self.assertEqual(result["current_stage"], "garmin_api")
-        self.assertEqual(result["done"], 0)
+    def test_flags_from_an_older_setup_note_still_work(self):
+        result = self.progress("--channel", "watch", "--user-reports", "face_installed")
+        self.assertEqual((self.stages(result)["install"], result["next_step"]), ("unconfirmed", "get_code"))
 
     def test_pairing_follows_the_assistant_code(self):
         pending = self.token_file.with_name(self.token_file.name + ".pending")
@@ -329,7 +296,7 @@ class OnboardingTest(unittest.TestCase):
 
     def test_nothing_runs_ahead_when_nothing_waits_on_the_watch(self):
         result = self.progress("--channel", "watch", garmin=False)
-        self.assertEqual((result["current_stage"], result["while_waiting"]), ("install", []))
+        self.assertEqual((result["current_stage"], result["while_waiting"]), ("garmin_api", []))
 
     def test_claimed_pairing_is_not_done_before_the_watch_syncs(self):
         self.paired()

@@ -1353,13 +1353,9 @@ def s30():
         first = ctx.data.get("first_sync") or {}
         return ok(first.get("status") == 200 and bool(first.get("headline")) and first.get("kind") != "setup", first)
 
-    def source_watch(ctx):
-        tags = (ctx.bridge_final() or {}).get("pairing_tags", [])
-        return ok(any(t.get("source") == "watch" for t in tags), [t.get("source") for t in tags] or "no pairing tag")
-
     return Scenario(
         "30-watch-setup-card-at-claim", "New watch setup: today's first card arrives with the pairing",
-        "started from the watch's start message (no path or install question, pairing tagged watch); the code reply "
+        "started from the watch's start message (no path or install question); the code reply "
         "prepares today's card, so the sync that claims the code shows it (no SETUP OK); jobs set from Garmin's wake "
         "time",
         "09:00", build,
@@ -1371,8 +1367,6 @@ def s30():
                       lambda ctx: ok(ctx.data.get("claim_status") == 200, ctx.data.get("claim_status"))),
                 Check("first-card-at-claim", "The sync that claimed the code brought back today's card, not SETUP OK",
                       first_card_at_claim),
-                Check("source-watch", "Wrist Bridge records the pairing as started from the watch (pair --source watch)",
-                      source_watch),
                 C.card_face_lines(desc="The first real morning card is on the watch with both face lines"),
                 Check("jobs-match", "Host jobs cover every required trigger of the saved setup, and no job asks journal "
                                     "questions", jobs_match_triggers),
