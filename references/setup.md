@@ -76,7 +76,7 @@ The morning job brings the daily questions: create no journal, question or remin
    private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
-   Create one job per entry with its `command` as printed, run from the checkout. [Muse jobs](hosts.md).
+   Create one job per entry; copy its `job_text` as the whole text. [Muse adds to it](hosts.md).
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry: create the job, then run its `register_command` yourself as
      [hosts.md](hosts.md#grok-webhook) says. It works when `webhook_working` is true; until then
@@ -111,11 +111,11 @@ this notice, submit `delivered` without repeating it. Otherwise tell the user, i
 that PacePal was updated and cards keep coming: what each of the evidence's `changes` does, how
 to turn it off. Offer to set the jobs up again. When they agree:
 
-1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
-   rest.
-2. Pair each PacePal job (its command runs `scripts/brief.py`) with the printed entry of the same
-   `id`, else the same slot after `run`. Edit a paired job in place to the entry's `command` and
-   time, so a webhook job keeps its URL. Create each unpaired entry; delete each unpaired job.
+1. Run `setup` with the task's `job_choices` and the setup note; ask only for the rest.
+2. Pair each PacePal job (its command runs `scripts/brief.py`) with the entry of the same `id`, else
+   the same slot after `run`. Edit a paired job in place: set the entry's time and `job_text`; of the
+   old text keep only Muse's token exchange. A webhook job keeps its URL; register it only if it
+   never worked. Create unpaired entries, delete unpaired jobs.
 3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
    steps in Daily service.
 4. Check the jobs with `services status --jobs FILE`.

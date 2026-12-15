@@ -18,14 +18,14 @@ On Grok and Dot each run can start on a fresh machine, so issue the code with
 
 ## Grok webhook
 
-Register the Routine yourself (observed 2026-12-15, undocumented), in one command:
+Register the Routine yourself (Grok Bot's account, 2026-12-15):
 
 ```sh
-PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $KEY" python3 scripts/brief.py wake register
+PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $ROUTINE_WEBHOOK_SECRET_AB12CD34EF56" python3 scripts/brief.py wake register
 ```
 
-`URL` is the one Grok returned for this Routine, `KEY` the name of the variable holding its key. The
-shell fills in the key: do not look it up or print it.
+`AB12CD34EF56` stands for the first 12 characters of the Routine's ID, in capitals. Never print
+the key. Editing a Routine keeps its URL and key.
 
 ## Meta Muse
 
@@ -68,7 +68,7 @@ out of command lines, environment files and logs. A token lasts about 24 hours. 
 returns `key_source: host_token`. A token that expired or that Garmin refused stops the run with
 exit `config` or `auth`; exchange a new one and run again. A scheduled run does not read this file:
 when you create a Muse job, write the exchange, naming the connector, and the token file into the
-job's own instructions, before its `command`. To stop PacePal on Muse, also delete the hook, every
+job's own instructions, before its `job_text`. To stop PacePal on Muse, also delete the hook, every
 Garmin connector PacePal created and that file.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge
