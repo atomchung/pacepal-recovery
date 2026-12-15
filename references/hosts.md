@@ -16,6 +16,17 @@ pass its kind to `pair --host KIND` and `setup`.
 On Grok and Dot each run can start on a fresh machine, so issue the code with
 `pair --host KIND --print-token` and store its token in Secrets in that turn.
 
+## Grok webhook
+
+Register the Routine yourself (observed 2026-12-15, undocumented), in one command:
+
+```sh
+PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $KEY" python3 scripts/brief.py wake register
+```
+
+`URL` is the one Grok returned for this Routine, `KEY` the name of the variable holding its key. The
+shell fills in the key: do not look it up or print it.
+
 ## Meta Muse
 
 These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
