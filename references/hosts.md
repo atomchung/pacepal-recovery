@@ -18,10 +18,14 @@ On Grok and Dot each run can start on a fresh machine, so issue the code with
 
 ## Grok webhook
 
-Register the Routine yourself. For the `wake register` command only, set `PACEPAL_WAKE_URL` to the
-URL Grok returned for it and `PACEPAL_WAKE_AUTHORIZATION` to `Bearer ` plus the environment variable
-holding its key (observed 2026-12-15, undocumented). Use the variable's name, so the key stays out
-of chat and output. Saved Secrets with these names may belong to an older Routine.
+Register the Routine yourself (observed 2026-12-15, undocumented), in one command:
+
+```sh
+PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $KEY" python3 scripts/brief.py wake register
+```
+
+`URL` is the one Grok returned for this Routine, `KEY` the name of the variable holding its key. The
+shell fills in the key: do not look it up or print it.
 
 ## Meta Muse
 

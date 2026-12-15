@@ -431,11 +431,13 @@ PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", 
 
 # What a push registration without a working webhook says to do: the assistant first, the user last.
 WAKE_RETRY_STEPS = (
-    "Check that PACEPAL_WAKE_URL is the webhook job's URL and PACEPAL_WAKE_AUTHORIZATION its header, `Bearer KEY`. "
-    "A new job's key can take a few minutes to reach the host's environment: wait two minutes and register again, "
-    "up to three times. Only if that fails, or the host gives you no variable with the key, ask the user to open the "
-    "job, copy the URL and the full Authorization header from its Webhook section, and save them in Secrets under "
-    "those two names, never in chat; then register again with the saved values.")
+    "Check that PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION (`Bearer KEY`) are both from the current webhook job, "
+    "not values saved for an older one. A new job's key can take a few minutes to reach the host's environment: wait "
+    "two minutes and register again, up to three times. Only if that fails, or the host gives you no variable with "
+    "the key, ask the user to open that job by name, copy the URL and the full Authorization header from its Webhook "
+    "section, and save them in Secrets under those two names, replacing any older values, never in chat; then run "
+    "`wake register` once with the saved values. If that fails too, tell the user that cards come only from the "
+    "scheduled jobs for now.")
 
 
 def configure_wake(args, bridge_factory=None):
@@ -483,7 +485,7 @@ def configure_wake(args, bridge_factory=None):
         return output
     test = result.get("test")
     if not isinstance(test, dict) or test.get("result") not in PUSH_TEST_RESULTS:
-        raise errors.BriefError(errors.TRANSIENT, "wake registered but Wrist Bridge sent no test result",
+        raise errors.BriefError(errors.TRANSIENT, "wake registered but Wrist Bridge sent no test result; register again once",
                                 details={"webhook_configured": True})
     public = {"result": test["result"]}
     if type(test.get("http_status")) is int:
@@ -492,7 +494,7 @@ def configure_wake(args, bridge_factory=None):
     output.update(delivery="push", test=public, webhook_working=working)
     if not working:
         output["next"] = nxt("Wrist Bridge's test wake did not reach the webhook job (see test). "
-                             + WAKE_RETRY_STEPS + " Until it works, the scheduled jobs are the only runs.")
+                             + WAKE_RETRY_STEPS)
     signing_path = os.environ.get("PACEPAL_WAKE_SIGNING_SECRET_FILE", "").strip()
     if signing_path:
         signing_secret = result.get("signing_secret")

@@ -3,7 +3,11 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -135,6 +139,33 @@ class WakeTest(support.CliCase):
                 code, output = self.wake("wake", "register")
                 self.assertEqual(code, errors.exit_code(errors.CONFIG))
                 steps_in_order(output["error"]["message"])
+
+    def test_the_documented_grok_command_passes_the_new_jobs_values_over_saved_ones(self):
+        guide = (Path(__file__).resolve().parent.parent / "references" / "hosts.md").read_text(encoding="utf-8")
+        command = re.search(r"## Grok webhook.*?```sh\n(.*?)\n```", guide, re.S).group(1)
+        self.assertTrue(command.endswith(" python3 scripts/brief.py wake register"))
+        new_url, new_key = "https://wake.example.net/new-job", "synthetic-new-key"
+        command = command.replace("'URL'", f"'{new_url}'").replace("$KEY", "$NEW_JOB_KEY")
+        self.assertNotIn(new_key, command)
+        read_env = "import json,os; print(json.dumps([os.environ['PACEPAL_WAKE_URL'], os.environ['PACEPAL_WAKE_AUTHORIZATION']]))"
+        command = command.replace("python3 scripts/brief.py wake register",
+                                  shlex.join([sys.executable, "-c", read_env]))
+        for key in (new_key, None):
+            # setUp leaves an older job's values in the environment, as saved Secrets would.
+            env = {**os.environ, **({"NEW_JOB_KEY": key} if key else {})}
+            out = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True, timeout=30, check=True)
+            url, auth = json.loads(out.stdout)
+            self.assertEqual((url, auth), (new_url, f"Bearer {key or ''}"))
+            with self.subTest(key=bool(key)), patch.dict(os.environ, {"PACEPAL_WAKE_URL": url,
+                                                                      "PACEPAL_WAKE_AUTHORIZATION": auth}):
+                before = len(self.requests)
+                code, output = self.wake("wake", "register")
+                self.assertNotIn(new_key, json.dumps(output))
+                if key:
+                    self.assertEqual(json.loads(self.requests[-1].data),
+                                     {"url": new_url, "auth_header": f"Authorization: Bearer {new_key}"})
+                else:
+                    self.assertEqual((code, len(self.requests)), (errors.exit_code(errors.CONFIG), before))
 
     def test_wake_secrets_longer_than_the_contract_allows_are_refused_before_bridge(self):
         lengths = support.load_limits()["max_lengths"]
