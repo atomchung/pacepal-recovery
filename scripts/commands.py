@@ -444,6 +444,13 @@ WAKE_UNREACHED_STEPS = (
     "two minutes and register again once. If that fails too, " + WAKE_SCHEDULED_ONLY)
 
 
+def wake_values_refused(test):
+    """Whether the webhook job's answer is about the URL or header it was sent: a 4xx other than a
+    timeout (408) or a rate limit (429). Any other failure passes without new values."""
+    status = test.get("http_status")
+    return test["result"] == "http_error" and type(status) is int and 400 <= status < 500 and status not in (408, 429)
+
+
 def configure_wake(args, bridge_factory=None):
     """Register the wake from the environment (or, with --poll, poll delivery), or explicitly remove it.
 
@@ -497,7 +504,7 @@ def configure_wake(args, bridge_factory=None):
     working = test["result"] == "http_accepted"
     output.update(delivery="push", test=public, webhook_working=working)
     if not working:
-        if test["result"] == "http_error":
+        if wake_values_refused(test):
             output["next"] = nxt("The webhook job refused Wrist Bridge's test wake (see test). " + WAKE_KEY_STEPS)
         else:
             output["next"] = nxt("Wrist Bridge's test wake did not reach the webhook job (see test). "

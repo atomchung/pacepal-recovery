@@ -115,7 +115,7 @@ to turn it off. Offer to set the jobs up again. When they agree:
    rest.
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the printed entry of the same
    `id`, else the same slot after `run`. Edit a paired job in place to the entry's `command` and
-   time; a webhook job keeps its URL and registration. Create each unpaired entry; delete each unpaired job.
+   time; a webhook job keeps its URL, and its registration if that worked. Create each unpaired entry; delete each unpaired job.
 3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
    steps in Daily service.
 4. Check the jobs with `services status --jobs FILE`.

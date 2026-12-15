@@ -129,14 +129,17 @@ class WakeTest(support.CliCase):
             retry, ask = text.find("register again, up to three times"), text.find("ask the user")
             self.assertTrue(0 <= retry < ask, text)
             self.assertIn("never in chat", text)
-        self.reply["test"] = {"result": "http_error", "http_status": 401}
-        code, output = self.wake("wake", "register")
-        self.assertEqual((code, output["webhook_working"]), (0, False))
-        steps_in_order(json.dumps(output["next"]))
-        # Bridge could not deliver the test at all: the key is not the cause, so the user is asked for nothing.
-        for result in ("network_error", "blocked", "internal_error"):
-            with self.subTest(result=result):
-                self.reply["test"] = {"result": result}
+        for status in (401, 403, 404):
+            with self.subTest(http_status=status):
+                self.reply["test"] = {"result": "http_error", "http_status": status}
+                code, output = self.wake("wake", "register")
+                self.assertEqual((code, output["webhook_working"]), (0, False))
+                steps_in_order(json.dumps(output["next"]))
+        # The URL and key are not the cause, so the user is asked for nothing.
+        for test in ({"result": "network_error"}, {"result": "blocked"}, {"result": "internal_error"},
+                     {"result": "http_error"}, *({"result": "http_error", "http_status": s} for s in (408, 429, 503))):
+            with self.subTest(test=test):
+                self.reply["test"] = test
                 code, output = self.wake("wake", "register")
                 self.assertEqual((code, output["webhook_working"]), (0, False))
                 text = json.dumps(output["next"])
