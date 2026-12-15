@@ -364,9 +364,10 @@ class DayRefreshTest(support.CliCase):
         self.assertNotIn("--payload", webhook["command"])
         # The whole text of each job is printed: the checkout, the command, the event and the result.
         for job in jobs:
-            event = " with the webhook request body on stdin" if job is webhook else ""
-            self.assertEqual(job["job_text"], f"In {services.REPO}, run `{job['command']}`{event}, then handle its "
-                                              "result as SKILL.md there says.")
+            save, body = (("save the webhook request body to a temporary file BODY, ", " < BODY")
+                          if job is webhook else ("", ""))
+            self.assertEqual(job["job_text"], f"In {services.REPO}, {save}run `{job['command']}{body}`, then handle "
+                                              "its result as SKILL.md there says.")
         jobs = services.build_trigger_plan("watch", ["activity"], "webhook", wake="07:00",
                                            evening_at="21:00", timezone=TZ)
         self.assertNotIn("step_goal", next(j for j in jobs if j["id"] == "pacepal-webhook")["events"])

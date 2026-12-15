@@ -129,7 +129,7 @@ class WakeTest(support.CliCase):
             retry, ask = text.find("register again, up to three times"), text.find("ask the user")
             self.assertTrue(0 <= retry < ask, text)
             self.assertIn("never in chat", text)
-        for status in (401, 403, 404):
+        for status in (401, 403, 404, 410):
             with self.subTest(http_status=status):
                 self.reply["test"] = {"result": "http_error", "http_status": status}
                 code, output = self.wake("wake", "register")
@@ -137,7 +137,7 @@ class WakeTest(support.CliCase):
                 steps_in_order(json.dumps(output["next"]))
         # The URL and key are not the cause, so the user is asked for nothing.
         for test in ({"result": "network_error"}, {"result": "blocked"}, {"result": "internal_error"},
-                     {"result": "http_error"}, *({"result": "http_error", "http_status": s} for s in (408, 429, 503))):
+                     {"result": "http_error"}, *({"result": "http_error", "http_status": s} for s in (405, 408, 422, 429, 503))):
             with self.subTest(test=test):
                 self.reply["test"] = test
                 code, output = self.wake("wake", "register")
@@ -157,7 +157,7 @@ class WakeTest(support.CliCase):
         command = re.search(r"## Grok webhook.*?```sh\n(.*?)\n```", guide, re.S).group(1)
         self.assertTrue(command.endswith(" python3 scripts/brief.py wake register"))
         new_url, new_key = "https://wake.example.net/new-job", "synthetic-new-key"
-        command = command.replace("'URL'", f"'{new_url}'").replace("$ROUTINE_WEBHOOK_SECRET_ID", "$NEW_JOB_KEY")
+        command = command.replace("'URL'", f"'{new_url}'").replace("$ROUTINE_WEBHOOK_SECRET_AB12CD34EF56", "$NEW_JOB_KEY")
         self.assertNotIn(new_key, command)
         read_env = "import json,os; print(json.dumps([os.environ['PACEPAL_WAKE_URL'], os.environ['PACEPAL_WAKE_AUTHORIZATION']]))"
         command = command.replace("python3 scripts/brief.py wake register",

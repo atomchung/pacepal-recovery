@@ -111,12 +111,11 @@ this notice, submit `delivered` without repeating it. Otherwise tell the user, i
 that PacePal was updated and cards keep coming: what each of the evidence's `changes` does, how
 to turn it off. Offer to set the jobs up again. When they agree:
 
-1. Run `setup` with the choices from the task's `job_choices` and the setup note; ask only for the
-   rest.
+1. Run `setup` with the task's `job_choices` and the setup note; ask only for the rest.
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the entry of the same `id`, else
-   the same slot after `run`. Edit a paired job in place: the entry's time, and `job_text` in place
-   of the whole old text. A webhook job keeps its URL; register it only if it never worked. Create
-   unpaired entries; delete unpaired jobs.
+   the same slot after `run`. Edit a paired job in place: set the entry's time and `job_text`; of the
+   old text keep only Muse's token exchange. A webhook job keeps its URL; register it only if it
+   never worked. Create unpaired entries, delete unpaired jobs.
 3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
    steps in Daily service.
 4. Check the jobs with `services status --jobs FILE`.

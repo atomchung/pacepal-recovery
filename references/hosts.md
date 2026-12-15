@@ -18,14 +18,14 @@ On Grok and Dot each run can start on a fresh machine, so issue the code with
 
 ## Grok webhook
 
-Register the Routine yourself, in one command (Grok Bot's account, 2026-12-15):
+Register the Routine yourself (Grok Bot's account, 2026-12-15):
 
 ```sh
-PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $ROUTINE_WEBHOOK_SECRET_ID" python3 scripts/brief.py wake register
+PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $ROUTINE_WEBHOOK_SECRET_AB12CD34EF56" python3 scripts/brief.py wake register
 ```
 
-`URL` is what Grok returned; `ID` the first 12 characters of the Routine's ID, in capitals. The
-shell fills the key in: don't print it. Editing a Routine keeps its URL and key.
+`AB12CD34EF56` stands for the first 12 characters of the Routine's ID, in capitals. Never print
+the key. Editing a Routine keeps its URL and key.
 
 ## Meta Muse
 

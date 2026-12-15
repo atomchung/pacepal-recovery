@@ -222,8 +222,9 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
 def job_text(command, webhook=False):
     """The whole text of a host job, for the agent to copy: where the command runs, what it reads and
     who handles its result. Each host worded these its own way, or left them out."""
-    stdin = " with the webhook request body on stdin" if webhook else ""
-    return f"In {REPO}, run `{command}`{stdin}, then handle its result as SKILL.md there says."
+    # The redirect belongs to `run`, the last command: a pipe into the whole line would feed `update`.
+    body, stdin = ("save the webhook request body to a temporary file BODY, ", " < BODY") if webhook else ("", "")
+    return f"In {REPO}, {body}run `{command}{stdin}`, then handle its result as SKILL.md there says."
 
 
 def job_changes(jobs_version, channel):

@@ -445,10 +445,9 @@ WAKE_UNREACHED_STEPS = (
 
 
 def wake_values_refused(test):
-    """Whether the webhook job's answer is about the URL or header it was sent: a 4xx other than a
-    timeout (408) or a rate limit (429). Any other failure passes without new values."""
-    status = test.get("http_status")
-    return test["result"] == "http_error" and type(status) is int and 400 <= status < 500 and status not in (408, 429)
+    """Whether the webhook job's answer is about the URL or header it was sent: credentials refused, or
+    no such endpoint. New values cure no other failure."""
+    return test["result"] == "http_error" and test.get("http_status") in (401, 403, 404, 410)
 
 
 def configure_wake(args, bridge_factory=None):
