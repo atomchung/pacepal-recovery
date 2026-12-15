@@ -68,7 +68,7 @@ out of command lines, environment files and logs. A token lasts about 24 hours. 
 returns `key_source: host_token`. A token that expired or that Garmin refused stops the run with
 exit `config` or `auth`; exchange a new one and run again. A scheduled run does not read this file:
 when you create a Muse job, write the exchange, naming the connector, and the token file into the
-job's own instructions, before its `command`. To stop PacePal on Muse, also delete the hook, every
+job's own instructions, before its `job_text`. To stop PacePal on Muse, also delete the hook, every
 Garmin connector PacePal created and that file.
 
 **Bridge token.** Muse has no Secrets that reach a job as an environment variable. Keep the Bridge

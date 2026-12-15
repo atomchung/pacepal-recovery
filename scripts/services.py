@@ -14,6 +14,7 @@ import sys
 import errors
 import state
 
+REPO = Path(__file__).resolve().parents[1]
 SCHEMA_VERSION = 1
 # The host jobs `setup` prints: their commands (run_command) and schedule (build_trigger_plan). A `run` whose command
 # carries another version, or lacks one of JOB_FLAGS, still runs with the defaults of what it lacks and
@@ -218,6 +219,13 @@ def run_command(slot, channel, timezone=None, wake=None, buffer_min=None, lead_m
     return " ".join(parts)
 
 
+def job_text(command, webhook=False):
+    """The whole text of a host job, for the agent to copy: where the command runs, what it reads and
+    who handles its result. Each host worded these its own way, or left them out."""
+    stdin = " with the webhook request body on stdin" if webhook else ""
+    return f"In {REPO}, run `{command}`{stdin}, then handle its result as SKILL.md there says."
+
+
 def job_changes(jobs_version, channel):
     """What changed for a user of channel since a job of jobs_version (None: before versions), oldest
     first. A job without --channel ran the watch path."""
@@ -333,6 +341,9 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
             entry["chat_mirror"] = mirror_chat
             if mirror_chat:
                 entry["purpose"] += "; a copy of each card it puts on the watch goes to chat"
+    for entry in triggers:
+        if entry["trigger"] != "hook":
+            entry["job_text"] = job_text(entry["command"], entry["trigger"] == "webhook")
     return triggers
 
 
