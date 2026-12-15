@@ -157,7 +157,7 @@ class WakeTest(support.CliCase):
         command = re.search(r"## Grok webhook.*?```sh\n(.*?)\n```", guide, re.S).group(1)
         self.assertTrue(command.endswith(" python3 scripts/brief.py wake register"))
         new_url, new_key = "https://wake.example.net/new-job", "synthetic-new-key"
-        command = command.replace("'URL'", f"'{new_url}'").replace("$KEY", "$NEW_JOB_KEY")
+        command = command.replace("'URL'", f"'{new_url}'").replace("$ROUTINE_WEBHOOK_SECRET_ID", "$NEW_JOB_KEY")
         self.assertNotIn(new_key, command)
         read_env = "import json,os; print(json.dumps([os.environ['PACEPAL_WAKE_URL'], os.environ['PACEPAL_WAKE_AUTHORIZATION']]))"
         command = command.replace("python3 scripts/brief.py wake register",
