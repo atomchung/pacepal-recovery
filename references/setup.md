@@ -78,9 +78,9 @@ The morning job brings the daily questions: create no journal, question or remin
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
    Create one job per entry with its `command` as printed, run from the checkout. [Muse jobs](hosts.md).
    - A `schedule` entry runs daily at `time_local`.
-   - The `webhook` entry needs the user to put the job's URL in Secrets as `PACEPAL_WAKE_URL` and
-     its Authorization header as `PACEPAL_WAKE_AUTHORIZATION`. They type both themselves, never in
-     chat. Then run its `register_command`; it works when `webhook_working` is true.
+   - The `webhook` entry: create the job, then run its `register_command` yourself as
+     [hosts.md](hosts.md#grok-webhook) says. It works when `webhook_working` is true; until then
+     follow the result's `next`.
    - The `hook` entry: [hosts.md](hosts.md).
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.

@@ -182,7 +182,7 @@ def parse_args(argv):
 
     wake = sub.add_parser("wake", help="register or remove Wrist Bridge's wakes, or poll for one (host hook)")
     wake.add_argument("operation", choices=("register", "remove", "poll"),
-                      help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from host Secrets; "
+                      help="register reads PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION from the environment; "
                            "poll prints one line, `wake <event JSON>` or `silent <code>`, for a host hook")
     wake.add_argument("--poll", action="store_true",
                       help="with register: the assistant fetches its wakes (a host hook), no URL")

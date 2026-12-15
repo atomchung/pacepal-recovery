@@ -16,6 +16,13 @@ pass its kind to `pair --host KIND` and `setup`.
 On Grok and Dot each run can start on a fresh machine, so issue the code with
 `pair --host KIND --print-token` and store its token in Secrets in that turn.
 
+## Grok webhook
+
+Register the Routine yourself. For the `wake register` command only, set `PACEPAL_WAKE_URL` to the
+URL Grok returned for it and `PACEPAL_WAKE_AUTHORIZATION` to `Bearer ` plus the environment variable
+holding its key (observed 2026-12-15, undocumented). Use the variable's name, so the key stays out
+of chat and output. Saved Secrets with these names may belong to an older Routine.
+
 ## Meta Muse
 
 These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe

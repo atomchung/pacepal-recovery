@@ -120,6 +120,22 @@ class WakeTest(support.CliCase):
                 self.assertEqual((code, out["error"]["kind"]), (errors.exit_code(errors.CONFIG), errors.CONFIG))
         self.assertFalse(self.requests)
 
+    def test_a_webhook_that_does_not_work_yet_is_retried_before_the_user_is_asked(self):
+        def steps_in_order(text):
+            retry, ask = text.find("register again, up to three times"), text.find("ask the user")
+            self.assertTrue(0 <= retry < ask, text)
+            self.assertIn("never in chat", text)
+        self.reply["test"] = {"result": "http_error", "http_status": 401}
+        code, output = self.wake("wake", "register")
+        self.assertEqual((code, output["webhook_working"]), (0, False))
+        steps_in_order(json.dumps(output["next"]))
+        # `Bearer $KEY` with a variable the host has not filled in yet.
+        for raw in ("", "Bearer "):
+            with self.subTest(raw=raw), patch.dict(os.environ, {"PACEPAL_WAKE_AUTHORIZATION": raw}):
+                code, output = self.wake("wake", "register")
+                self.assertEqual(code, errors.exit_code(errors.CONFIG))
+                steps_in_order(output["error"]["message"])
+
     def test_wake_secrets_longer_than_the_contract_allows_are_refused_before_bridge(self):
         lengths = support.load_limits()["max_lengths"]
         prefix = len("Authorization: Bearer ")
