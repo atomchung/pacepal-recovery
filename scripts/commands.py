@@ -689,7 +689,11 @@ def onboarding_pairing(args, opener=None):
 def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     """Recompute setup progress from evidence; the assistant presents it in its own words."""
     reports = list(args.user_reports)
-    if args.source == "watch":
+    source, origin = args.source, None
+    if source is None and getattr(args, "start_message", None):
+        origin = onboarding.start_origin(args.start_message)
+        source = {"settings": "watch", "site": "site"}.get(origin)
+    if source == "watch":
         reports.append("face_installed")  # The start message comes from PacePal's settings on the phone.
     for report in reports:
         state.mark_onboarding(**{report + "_reported_at": int(time.time())})
@@ -698,7 +702,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     now = parse_now(args.now, tz)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
-    channel = args.channel or (selection or {}).get("channel") or ("watch" if args.source == "watch" else None)
+    channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" or origin == "store" else None)
     has_token = bool(os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
                      or state.bridge_token_file(args.token_file).exists() or pairing or marks.get("paired_at"))
     if channel is None and not has_token and not args.once:
@@ -730,8 +734,10 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         state.mark_onboarding(test_card_seen_at=int(now.timestamp()) if seen else None)
     if bridge[1] and pairing is None:
         result["bridge_problem"] = bridge[1]
-    if result["current_stage"] == "install" and args.source is None:
+    if result["current_stage"] == "install" and source is None:
         result["note"] = onboarding.INSTALL_SOURCE_NOTE
+        if origin == "store":
+            result["start_origin"] = "store"
     return result
 
 

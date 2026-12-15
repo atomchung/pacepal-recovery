@@ -68,9 +68,32 @@ HOW = {
 # Said with the install stage while `onboarding` has no --source: hosts asked a user who started from the
 # face's own settings whether the face was installed.
 INSTALL_SOURCE_NOTE = (
-    "Before asking about installing the face: a start message that links to this repo without from=site was "
-    "copied from PacePal's settings on the phone, so the face is installed. Then run `onboarding` again with "
-    "--source watch, and pass --source watch to `pair`.")
+    "Before asking about installing the face: a start message that says the user saw PacePal in the Connect IQ "
+    "Store and has not installed it yet came from the store, so the face is not installed. Confirm the install "
+    "and that PacePal is the current face before pairing, and pass no --source to `pair`. Any other start "
+    "message that links to this repo (pacepal-recovery) without from=site and is not the store message was "
+    "copied from PacePal's settings on the phone, so the face is installed. A request that only mentions a "
+    "guide, with no such link, says nothing about the face. Then run `onboarding` again with --source watch, and pass --source watch to `pair`. "
+    "Pass the message with --start-message to have this decided for you.")
+# The store listing's start message names the store and says the face is not installed yet; PacePal's settings
+# message does neither. Matched case-insensitively, in English, Traditional and Simplified Chinese.
+_STORE_PLACE = ("connect iq store", "connect iq 商店")
+_NOT_INSTALLED = ("not installed", "haven't installed", "have not installed", "還沒安裝", "尚未安裝", "还没安装", "尚未安装")
+
+
+def start_origin(message):
+    """Where a start message came from: ``site`` (link has from=site), ``store`` (the store listing's message:
+    names the Connect IQ store and says the face is not installed yet), ``settings`` (PacePal's settings message,
+    which links to this repo) or None when it is none of these."""
+    text = " ".join(str(message or "").lower().split())
+    if "from=site" in text:
+        return "site"
+    if any(p in text for p in _STORE_PLACE) and any(p in text for p in _NOT_INSTALLED):
+        return "store"
+    if "pacepal-recovery" in text:
+        return "settings"
+    return None
+
 
 # What the user can answer to a request, each with what it leads to: `command` to run, or `flags` to pass to
 # `onboarding` from then on. An option with neither means helping with the current step, then asking again.
