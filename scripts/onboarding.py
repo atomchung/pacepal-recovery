@@ -2,9 +2,8 @@
 
 A stage counts as done only when there is evidence for it: the watch reporting to Wrist Bridge, a
 verified Garmin key, a watch that synced after pairing, a card the watch fetched, a scheduled run
-that completed. What an assistant remembers or a user says is never evidence on its own; the one
-thing the user's word moves forward is the watch face install, which stays unconfirmed until the
-watch reports.
+that completed. What an assistant remembers or a user says is never evidence on its own. The watch
+face install never holds setup up: it stays unconfirmed until the watch reports.
 
 The output carries no prepared wording: each step has a key, who does it, its state and plain
 English instructions. The assistant presents them in its own format and the user's language. A request
@@ -30,27 +29,24 @@ FIRST_SYNC_MINUTES = 10
 SYNC_OVERDUE_MINUTES = 12
 GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken"
 GARMIN_KEY_SECRET = "GARMIN_PERSONAL_API_KEY"
+# face_installed changes nothing; setup notes written by earlier releases still pass it.
 USER_REPORTS = ("face_installed", "journal_skipped")
 
-# Stage states: done; current (the one to work on); unconfirmed (the user says it is done, the watch has
-# not reported yet: never shown as done); todo. Step states add waiting (someone other than the user's
+# Stage states: done; current (the one to work on); unconfirmed (the watch has not reported
+# yet: never shown as done, never waited for); todo. Step states add waiting (someone other than the user's
 # next tap has to happen first), blocked (needs redoing) and unknown (could not check this time).
 STAGE_STATES = ("done", "current", "unconfirmed", "todo")
 STEP_STATES = ("done", "current", "waiting", "blocked", "unknown", "todo")
 
 HOW = {
-    "garmin_connect_app": "In the Garmin Connect app on the phone, check the watch is connected.",
-    "connect_iq_app": "Install the Connect IQ app from the App Store or Google Play and sign in with the same "
-                      "Garmin account.",
-    "install_face": "In the Connect IQ app, search for PacePal and install it to the watch.",
-    "select_face": "After the watch syncs, choose PacePal from the watch face menu on the watch.",
     "open_key_page": "On the Garmin Connect website, open Profile and Account, then Personal API Key.",
     "create_key": "Create a key.",
     "save_secret": "Save the key in the assistant's Secrets as GARMIN_PERSONAL_API_KEY. Never paste it in chat.",
     "verify_key": "The assistant runs `brief.py check` to confirm Garmin accepts the key.",
     "get_code": "The assistant runs `brief.py pair` and shows the 8-character code.",
     "enter_code": "In the Connect IQ app open the watch, My Watch Faces, PacePal, Settings. Turn on step 2, "
-                  "paste the code into the pairing code field and tap Save. PacePal must be the current face.",
+                  "paste the code into the pairing code field and tap Save. PacePal must be installed and "
+                  "the current face.",
     "watch_claims": "The watch claims the code the next time it goes online, within about 5 minutes.",
     "first_card": "In the sync that claims the code the watch brings back today's first card, or the SETUP OK "
                   "card when no card can show yet; keep the phone near the watch and hold the center of the "
@@ -65,16 +61,6 @@ HOW = {
                       "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
 
-# Said with the install stage while `onboarding` has no --source: hosts asked a user who started from the
-# face's own settings whether the face was installed.
-INSTALL_SOURCE_NOTE = (
-    "Before asking about installing the face: a start message that says the user saw PacePal in the Connect IQ "
-    "Store and has not installed it yet came from the store, so the face is not installed. Confirm the install "
-    "and that PacePal is the current face before pairing, and pass no --source to `pair`. Any other start "
-    "message that links to this repo (pacepal-recovery) without from=site and is not the store message was "
-    "copied from PacePal's settings on the phone, so the face is installed. A request that only mentions a "
-    "guide, with no such link, says nothing about the face. Then run `onboarding` again with --source watch, and pass --source watch to `pair`. "
-    "Pass the message with --start-message to have this decided for you.")
 # The store listing's start message names the store and says the face is not installed yet; PacePal's settings
 # message does neither. Matched case-insensitively, in English, Traditional and Simplified Chinese.
 _STORE_PLACE = ("connect iq store", "connect iq 商店")
@@ -103,10 +89,6 @@ PATH_OPTIONS = (
     {"id": "chat", "label": "Daily in chat", "flags": "--channel chat"},
     {"id": "once", "label": "One reading", "flags": "--channel chat --once"},
 )
-INSTALL_OPTIONS = (
-    {"id": "face_on", "label": "PacePal is on", "flags": "--user-reports face_installed"},
-    {"id": "cant_install", "label": "Can't install it", "flags": "--channel chat"},
-)
 KEY_OPTIONS = (
     {"id": "saved", "label": "Saved it", "command": "python3 scripts/brief.py check"},
     {"id": "stuck", "label": "Can't find it"},
@@ -133,8 +115,6 @@ JOURNAL_OPTIONS = (
 )
 # A stage's user steps share one request: the user does them in a row and answers once.
 REPLY_OPTIONS = {
-    "garmin_connect_app": INSTALL_OPTIONS, "connect_iq_app": INSTALL_OPTIONS, "install_face": INSTALL_OPTIONS,
-    "select_face": INSTALL_OPTIONS,
     "open_key_page": KEY_OPTIONS, "create_key": KEY_OPTIONS, "save_secret": KEY_OPTIONS,
     "enter_code": CODE_OPTIONS,
     "first_card": CARD_OPTIONS,
@@ -239,21 +219,8 @@ def _first_open(steps, state="current"):
         return
 
 
-def install_stage(marks, watch_reported, later_progress):
-    steps = [
-        _step("garmin_connect_app", "user", "todo"),
-        _step("connect_iq_app", "user", "todo"),
-        _step("install_face", "user", "todo"),
-        _step("select_face", "user", "todo"),
-    ]
-    if watch_reported:
-        for step in steps:
-            step["state"] = "done"
-        return _stage("install", "done", steps)
-    if marks.get("face_installed_reported_at") or later_progress:
-        return _stage("install", "unconfirmed", steps)
-    _first_open(steps)
-    return _stage("install", "todo", steps)
+def install_stage(watch_reported):
+    return _stage("install", "done" if watch_reported else "unconfirmed", [])
 
 
 def garmin_stage(garmin):
@@ -431,15 +398,14 @@ def choose_path():
 
 
 def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, selection, jobs, gaps, now_ts,
-          fmt_time, token_kept=False):
+          fmt_time):
     """Return the stages in order, the current one with its steps, the step that comes next and, when the
     user answers it, its `reply_options`."""
     status = bridge[0]
     stages = []
     if channel == "watch":
         watch_reported = bool(status and (watch_linked(status) or status.get("app_version")))
-        later = bool(pairing) or token_kept or status is not None or bool(marks.get("paired_at"))
-        stages.append(install_stage(marks, watch_reported, later))
+        stages.append(install_stage(watch_reported))
     stages.append(garmin_stage(garmin))
     if channel == "watch":
         pair, _ = pair_stage(marks, pairing, bridge, setup_card_ver)
