@@ -133,6 +133,15 @@ class WakeTest(support.CliCase):
         code, output = self.wake("wake", "register")
         self.assertEqual((code, output["webhook_working"]), (0, False))
         steps_in_order(json.dumps(output["next"]))
+        # Bridge could not deliver the test at all: the key is not the cause, so the user is asked for nothing.
+        for result in ("network_error", "blocked", "internal_error"):
+            with self.subTest(result=result):
+                self.reply["test"] = {"result": result}
+                code, output = self.wake("wake", "register")
+                self.assertEqual((code, output["webhook_working"]), (0, False))
+                text = json.dumps(output["next"])
+                self.assertIn("ask the user for nothing", text)
+                self.assertNotIn("Secrets", text)
         # `Bearer $KEY` with a variable the host has not filled in yet.
         for raw in ("", "Bearer "):
             with self.subTest(raw=raw), patch.dict(os.environ, {"PACEPAL_WAKE_AUTHORIZATION": raw}):

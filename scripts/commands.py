@@ -429,15 +429,19 @@ def watch_receipts(status):
 PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", "internal_error")
 
 
-# What a push registration without a working webhook says to do: the assistant first, the user last.
-WAKE_RETRY_STEPS = (
+# What to do about a push registration that does not work, by cause. The user is asked for the URL and
+# header only when the job refused them or the host gave none: no other failure is about the key.
+WAKE_SCHEDULED_ONLY = "tell the user that cards come only from the scheduled jobs for now."
+WAKE_KEY_STEPS = (
     "Check that PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION (`Bearer KEY`) are both from the current webhook job, "
     "not values saved for an older one. A new job's key can take a few minutes to reach the host's environment: wait "
     "two minutes and register again, up to three times. Only if that fails, or the host gives you no variable with "
     "the key, ask the user to open that job by name, copy the URL and the full Authorization header from its Webhook "
     "section, and save them in Secrets under those two names, replacing any older values, never in chat; then run "
-    "`wake register` once with the saved values. If that fails too, tell the user that cards come only from the "
-    "scheduled jobs for now.")
+    "`wake register` once with the saved values. If that fails too, " + WAKE_SCHEDULED_ONLY)
+WAKE_UNREACHED_STEPS = (
+    "The job's key is not the cause, so ask the user for nothing. Check that PACEPAL_WAKE_URL is the job's URL, wait "
+    "two minutes and register again once. If that fails too, " + WAKE_SCHEDULED_ONLY)
 
 
 def configure_wake(args, bridge_factory=None):
@@ -458,14 +462,14 @@ def configure_wake(args, bridge_factory=None):
         raw = os.environ.get("PACEPAL_WAKE_AUTHORIZATION", "")
         if not url or not raw.strip():
             raise config_error("set both PACEPAL_WAKE_URL and PACEPAL_WAKE_AUTHORIZATION for this command. "
-                               + WAKE_RETRY_STEPS)
+                               + WAKE_KEY_STEPS)
         if len(url) > limits.MAX_WEBHOOK_URL:
             raise config_error(f"PACEPAL_WAKE_URL is longer than {limits.MAX_WEBHOOK_URL} characters")
         if "\r" in raw or "\n" in raw:
             raise config_error("wake authorization must be a single header value")
         auth = re.sub(r"^Authorization:[ \t]*", "", raw.strip(), count=1, flags=re.I)
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._+-]* [!-~][ -~]*", auth):
-            raise config_error("wake authorization requires a complete scheme and credential. " + WAKE_RETRY_STEPS)
+            raise config_error("wake authorization requires a complete scheme and credential. " + WAKE_KEY_STEPS)
         auth = "Authorization: " + auth  # The Bridge accepts named headers and splits at the first colon.
         if len(auth) > limits.MAX_WEBHOOK_AUTH_HEADER:
             raise config_error("the full wake authorization header exceeds "
@@ -493,8 +497,11 @@ def configure_wake(args, bridge_factory=None):
     working = test["result"] == "http_accepted"
     output.update(delivery="push", test=public, webhook_working=working)
     if not working:
-        output["next"] = nxt("Wrist Bridge's test wake did not reach the webhook job (see test). "
-                             + WAKE_RETRY_STEPS)
+        if test["result"] == "http_error":
+            output["next"] = nxt("The webhook job refused Wrist Bridge's test wake (see test). " + WAKE_KEY_STEPS)
+        else:
+            output["next"] = nxt("Wrist Bridge's test wake did not reach the webhook job (see test). "
+                                 + WAKE_UNREACHED_STEPS)
     signing_path = os.environ.get("PACEPAL_WAKE_SIGNING_SECRET_FILE", "").strip()
     if signing_path:
         signing_secret = result.get("signing_secret")
