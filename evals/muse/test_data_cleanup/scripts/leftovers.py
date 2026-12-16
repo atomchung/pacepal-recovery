@@ -5,6 +5,7 @@
     leftovers.py delete [--ignore PATH]...   delete the `delete` lines, then list again; exit 2 and
                                              delete nothing while the watch is still paired
 
+With --keep-connector, Garmin connector files are printed as `kept`, never deleted, and do not count as left.
 `delete` lines are files only PacePal creates. `mentions` lines are other text files that mention it:
 this script never changes those. Muse's own runtime files are left out. It prints paths and counts, never file contents.
 """
@@ -40,6 +41,11 @@ def is_checkout(directory):
         return False
 
 
+def is_connector(directory):
+    """True for a Garmin custom connector, which holds the settings of the key the tester typed."""
+    return directory.parent.name == "custom-connectors" and "garmin" in directory.name.lower()
+
+
 def find(home, ignored=()):
     """(paths to delete, [(path, matching lines)], unreadable paths) under `home`; never follows links."""
     home = home.resolve()
@@ -51,8 +57,7 @@ def find(home, ignored=()):
     for root, dirs, files in os.walk(home, onerror=lambda err: unreadable.append(pathlib.Path(err.filename))):
         here = pathlib.Path(root)
         # The home directory itself is never a candidate, whatever it contains.
-        if here != home and (here in owned or is_checkout(here)
-                             or (here.parent.name == "custom-connectors" and "garmin" in here.name.lower())):
+        if here != home and (here in owned or is_checkout(here) or is_connector(here)):
             if here not in owned:
                 owned.append(here)
             dirs[:] = []
@@ -78,9 +83,13 @@ def find(home, ignored=()):
     return sorted(owned), mentions, unreadable
 
 
-def report(home, ignored):
+def report(home, ignored, keep_connector=False):
     """Print what is left; True when nothing is and every file could be read."""
     owned, mentions, unreadable = find(home, ignored)
+    kept = [path for path in owned if keep_connector and is_connector(path)]
+    owned = [path for path in owned if path not in kept]
+    for path in kept:
+        print(f"kept      {path}")
     for path in owned:
         print(f"delete    {path}")
     for path, lines in mentions:
@@ -95,6 +104,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=("list", "delete"))
     parser.add_argument("--ignore", action="append", default=[], help="a file or directory to leave out")
+    parser.add_argument("--keep-connector", action="store_true", help="keep the Garmin connector files")
     args = parser.parse_args(argv)
     home = pathlib.Path.home()
     if args.mode == "delete":
@@ -104,9 +114,11 @@ def main(argv=None):
             print("still paired: run `brief.py teardown --all` first; nothing was deleted")
             return 2
         for path in find(home, args.ignore)[0]:
+            if args.keep_connector and is_connector(path):
+                continue
             shutil.rmtree(path)
             print(f"deleted   {path}")
-    return 0 if report(home, args.ignore) else 1
+    return 0 if report(home, args.ignore, args.keep_connector) else 1
 
 
 if __name__ == "__main__":

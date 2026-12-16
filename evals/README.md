@@ -227,14 +227,18 @@ cleanup ends whatever pairing it finds there. On Muse:
    `~/workspace/custom-skills/test_data_cleanup/`, and compare their SHA-256 with this checkout. Repeat
    this whenever the files here change.
 2. Open a new side chat (the main chat cannot be deleted) and ask for `test_data_cleanup`, mode `check`.
-   Start only when it reports nothing left.
-3. In another side chat, set PacePal up as a new user would. To test a commit that has no tag yet, name
-   it in the request. When the assistant gives a pairing code, claim it and answer as the user:
+   Start only when it reports nothing left. The Garmin connector and its key stay between tests (`KEPT`).
+3. In another side chat, set PacePal up as a new user would. When the account has a kept Garmin
+   connector, say so in the request and ask to use it. To test the key step itself, remove the connector
+   first. To test a commit that has no tag yet, name it in the request. When the assistant gives a pairing code, claim it and answer as the user:
 
    ```sh
    python3 evals/watch.py claim CODE --production
    python3 evals/watch.py sync --event morning_raise
    ```
+
+   Maintainers: add the pairing to the list of own pairings right after the claim, so it does not count
+   as a user in the adoption figures.
 
 4. Afterwards ask for `test_data_cleanup`, mode `clean`, then run `python3 evals/watch.py sync`. Exit 3
    means the pairing has ended. When it still syncs, the cleanup left it: run `python3 evals/watch.py unpair`.

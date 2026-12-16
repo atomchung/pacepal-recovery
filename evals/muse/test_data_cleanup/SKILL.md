@@ -4,8 +4,9 @@ description: Removes what a PacePal test left on a Muse test account. Use only w
 ---
 # Test data cleanup
 
-Removes everything PacePal left on this Muse test account, so the next test starts like a new user.
-It removes nothing else. Never use Reset Muse.
+Removes what PacePal left on this Muse test account, so the next test starts like a new user. It keeps
+the Garmin connector and its key, so the tester does not type the key every time. It removes nothing
+else. Never use Reset Muse.
 
 The user asks for one of two modes:
 
@@ -13,21 +14,26 @@ The user asks for one of two modes:
 - **clean**: do every step. Asking for `clean` is the user's approval to delete the PacePal items
   found in step 1. Do not ask again.
 
+When the user also asks to remove the connector, leave `--keep-connector` out of `SCAN` and treat the
+connector as one more item to remove.
+
 This account is used only for PacePal tests, so an item belongs to PacePal when its name, command, prompt or content mentions PacePal, Garmin, Wrist
 Bridge, `brief.py`, `muse_hook.sh` or paceandstaystrong.com. When you cannot tell, keep it and report
 it. Keep this skill, Agentic Feature Tour, and Muse's own scheduled jobs. Do not write about this run
 in memory. Never print a token, key or pairing code.
 
 Below, `SCAN` is `python3 ~/workspace/custom-skills/test_data_cleanup/scripts/leftovers.py`. Add
-`--ignore ~/side-chats/CHAT_ID` with the ID of the chat you are in.
+`--keep-connector`, and `--ignore ~/side-chats/CHAT_ID` with the ID of the chat you are in.
 
 ## 1. List
 
-Run `SCAN list`, `cron.list` (with disabled jobs), `hooks.list`, `chat.list` (with archived chats),
-`permissions.list_active` and `muse.connector_search` for Garmin. Write down the PacePal items.
+Run `SCAN list`, `cron.list` (with disabled jobs), `hooks.list`, `tracking.list`, `chat.list` (with
+archived chats), `permissions.list_active` and `muse.connector_search` for Garmin. Write down the
+PacePal items.
 
 `SCAN list` prints `delete` for files this skill deletes itself and `mentions` for files that mention
 PacePal, and `unread` for files it could not check. It exits 0 only when it printed none of these.
+`kept` lines are the Garmin connector and do not count as left.
 
 Done when every tool above has answered. Report a tool that failed as `NOT CHECKED`, never as clean.
 
@@ -52,8 +58,8 @@ exists, stop here too. When the result has `secret_to_remove`, report that name 
 
 ## 4. Delete the files
 
-Run `SCAN delete`. It deletes the PacePal checkouts, `~/.config/garmin`, the PacePal state directory
-and Garmin connector files. This cannot be undone. Exit 2 means the watch is still paired: go back to
+Run `SCAN delete`. It deletes the PacePal checkouts, `~/.config/garmin` and the PacePal state
+directory, and without `--keep-connector` also the Garmin connector files. This cannot be undone. Exit 2 means the watch is still paired: go back to
 step 3.
 
 Done when `SCAN list` prints no `delete` line.
@@ -69,7 +75,10 @@ of the test.
 Done when every `mentions` file left is one you decided to keep. Report each of those, and each `unread`
 file, by path.
 
-## 6. Delete the side chats
+## 6. Delete the goals and side chats
+
+Delete each PacePal goal that `tracking.list` shows with `tracking.delete`. Goals are records, not
+files, so `SCAN list` does not find them.
 
 Delete each PacePal side chat with `chat.delete`, except the chat you are in.
 
@@ -79,10 +88,11 @@ Repeat step 1 and run `muse.memory_search` for PacePal and for Garmin. The searc
 deleted line for a few minutes: when the file no longer holds that line, count memory as `CLEAN` and
 say the index is behind.
 
-Then reply with one line per item: schedules, hooks, pairing, files, memory, side chats, connector, site
-approvals. Give each one of these results:
+Then reply with one line per item: schedules, hooks, pairing, files, memory, goals, side chats, connector,
+site approvals. Give each one of these results:
 
 - `CLEAN`: you listed it again and found nothing. For files and memory, `SCAN list` exited 0.
+- `KEPT`: the Garmin connector, when the user did not ask to remove it.
 - `LEFT`: what remains, and why.
 - `NOT CHECKED`: what you could not check, and why.
 
@@ -90,6 +100,7 @@ End with what you cannot delete, under "Remove by hand":
 
 - The site approvals for PacePal that `permissions.list_active` shows: github.com, garmin.com,
   wrist-bridge-production.up.railway.app and paceandstaystrong.com. Leave out a site it does not show.
-- The Garmin connector and its key. You cannot list keys, so ask the user to look in Settings, and
-  report the connector as `NOT CHECKED`.
+  In Settings, setting a site to "Ask" (Chinese interface: 「詢問」) removes it.
+- The Garmin connector and its key, only when the user asked to remove them. You cannot list keys, so
+  ask the user to look in Settings, and report the connector as `NOT CHECKED`.
 - The chat you are in, by name, and any messages in the main chat that mention PacePal.

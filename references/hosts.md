@@ -79,11 +79,12 @@ for example because Muse replaced the machine, pair again.
 **Approvals.** Muse holds a request to a site it has not been allowed to reach on a review card,
 which appears in the side panel's shield tab or above the message box as a task that needs review.
 Three sites need it: GitHub (cloning and `update`), Garmin (the card names `garmin.com`, which
-covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway.app`. On each card the user picks the option that always allows
-the site (Chinese interface: 「這個網站一律允許」). That covers the chat and scheduled jobs: verified
-for Garmin and Wrist Bridge, including a job that has read health data, and expected for GitHub. The option that allows only one scheduled task has to be
-picked again for each job and each site, and a card left unanswered times out and skips that run,
-so do not suggest it. Ask for the three approvals during setup in chat, before any job is created.
+covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway.app`. On each card the user picks the option
+that always allows the site (Chinese interface: 「這個網站一律允許」), which covers the chat and scheduled
+jobs. The card highlights the option that allows it once, so before your first request to each site,
+tell the user a card is coming and which option to pick. The option for one scheduled task has to be
+picked again for each job and site, and a card left unanswered times out and skips that run, so do not
+suggest it. Get the three approvals during setup in chat, before any job is created.
 A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
 tell the user where the card is, then run again.
 
