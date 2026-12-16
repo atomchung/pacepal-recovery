@@ -146,7 +146,7 @@ class FakeBridge:
         self.ver = 1
         self.clock = None  # epoch the test pretends is now; set by CliCase.call from --now
         self.watch_lang = lang
-        self.watch_units = None
+        self.watch_units = self.watch_pace_units = None
         self.app_version = "1.1.14"
         self.latest_face_version = "1.1.14"
         self.morning_wait = morning_wait
@@ -175,7 +175,8 @@ class FakeBridge:
                     self.cards[slot] = None
         out = {"paired": self.paired, "contract_version": 3, "last_sync_at": self.last_sync_at,
                "app_version": self.app_version, "latest_face_version": self.latest_face_version,
-               "watch_lang": self.watch_lang, "watch_units": self.watch_units, "cards": dict(self.cards),
+               "watch_lang": self.watch_lang, "watch_units": self.watch_units,
+               "watch_pace_units": self.watch_pace_units, "cards": dict(self.cards),
                "checkins": dict(self.checkins), "slot_revisions": dict(self.revisions),
                "activity_receipts": list(self.receipts), "morning_wait": self.morning_wait}
         if self.paired_at is not None:

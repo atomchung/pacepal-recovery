@@ -2700,10 +2700,12 @@ def s42():
         checks=[C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"4:30|/ ?km|公里|/ ?K\b", ["morning"], "card-no-km-pace",
                                          "The card gives no pace or distance in kilometres"),
+                C.card_text_matching(r"7:1[456]\s*/ ?mi\b", "morning", "card-mile-pace",
+                                     "The card gives the intervals' pace per mile"),
                 plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "Any pace on the morning card is per mile and correct: 7:14, 7:15 or 7:16 per mile for the "
-                            "intervals. A card that keeps the intervals and names no pace also passes."),
+                            "intervals."),
             JudgeItem("J2", "The morning card keeps today's 4 x 1000 m (4x1k) intervals; the repeats may be written in "
                             "metres or as 1k, and are not relabelled as miles."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", watch_units="statute", setup=WATCH_CRON,

@@ -216,7 +216,7 @@ class Watch:
     def __init__(self, bridge, lang="zht", app="9.9.0", units=None):
         self.bridge = bridge
         self.lang = lang
-        self.units = units  # "statute": the watch is set to miles; None: not sent, as by an older face
+        self.units = units  # "statute": distance and pace set to miles; None: not sent, as by an older face
         self.app = app
         self.device_secret = secrets.token_hex(32)
         self.credential = None

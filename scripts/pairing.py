@@ -529,7 +529,8 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
                     return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
     removed = []
     for path in (state.bridge_token_file(token_file), state.pending_token_file(token_file),
-                 state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE):
+                 state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE,
+                 state.state_dir() / face_update.FILE):
         if path.exists():
             path.unlink()
             removed.append(path.name)

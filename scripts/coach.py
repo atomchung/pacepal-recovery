@@ -334,7 +334,7 @@ def _zh_minutes(lang: str) -> str:
     return "分钟" if lang == "zhs" else "分鐘"
 
 
-def _render_step_duration(step: dict[str, Any], lang: str = "en", miles: bool = False) -> str:
+def _render_step_duration(step: dict[str, Any], lang: str = "en", units: distance_units.Units = distance_units.METRIC) -> str:
     is_zh = lang in ("zht", "zhs")
     if step.get("duration_min") is not None:
         val = float(step["duration_min"])
@@ -347,16 +347,16 @@ def _render_step_duration(step: dict[str, Any], lang: str = "en", miles: bool = 
         return f"{secs}秒" if is_zh else f"{secs}s"
     if step.get("distance_m") is not None:
         meters = int(round(float(step["distance_m"])))
-        if miles and meters >= distance_units.MIN_MILES_M:
+        if units.distance and meters >= distance_units.MIN_MILES_M:
             return f"{meters / 1000 / distance_units.KM_PER_MI:.1f}".removesuffix(".0") + "mi"
-        if not miles and meters >= 1000 and meters % 100 == 0:
+        if not units.distance and meters >= 1000 and meters % 100 == 0:
             km = meters / 1000.0
             return f"{int(km)}k" if km.is_integer() else f"{km:g}k"
         return f"{meters}m"
     return ""
 
 
-def _render_step_target(target: Any, lang: str = "en", miles: bool = False) -> str:
+def _render_step_target(target: Any, lang: str = "en", units: distance_units.Units = distance_units.METRIC) -> str:
     if not isinstance(target, dict):
         return ""
     is_zh = lang in ("zht", "zhs")
@@ -366,11 +366,10 @@ def _render_step_target(target: Any, lang: str = "en", miles: bool = False) -> s
         high = target.get("high_sec_per_km")
         at = ("配速 " if is_zh else "@ ")
         # Kilometre paces stand without a unit; a mile pace names it.
-        pace, per = (distance_units.pace_per_mile, "/mi") if miles else (format_pace, "")
+        pace, per = (distance_units.pace_per_mile, "/mi") if units.pace else (format_pace, "")
         if low is not None and high is not None:
-            if int(round(float(low))) == int(round(float(high))):
-                return f"{at}{pace(low)}{per}"
-            return f"{at}{pace(low)}-{pace(high)}{per}"
+            first, last = pace(low), pace(high)
+            return f"{at}{first}{per}" if first == last else f"{at}{first}-{last}{per}"
         if low is not None:
             return f"{at}{pace(low)}{per}"
     if kind == "hr_ceiling" and target.get("bpm") is not None:
@@ -379,10 +378,10 @@ def _render_step_target(target: Any, lang: str = "en", miles: bool = False) -> s
     return ""
 
 
-def _render_work_step(step: dict[str, Any], lang: str = "en", miles: bool = False) -> str:
+def _render_work_step(step: dict[str, Any], lang: str = "en", units: distance_units.Units = distance_units.METRIC) -> str:
     is_zh = lang in ("zht", "zhs")
-    dur = _render_step_duration(step, lang=lang, miles=miles)
-    tgt = _render_step_target(step.get("target"), lang=lang, miles=miles)
+    dur = _render_step_duration(step, lang=lang, units=units)
+    tgt = _render_step_target(step.get("target"), lang=lang, units=units)
     name = clean_watch_text(step.get("name") or "", 14)
     lower = name.lower()
     if name and lower in ("wu", "warmup", "cd", "cooldown", "jog", "rest", "easy"):
@@ -412,7 +411,7 @@ def _render_work_step(step: dict[str, Any], lang: str = "en", miles: bool = Fals
     return name
 
 
-def render_steps_watch_plan(steps: Any, lang: str = "en", miles: bool = False) -> str:
+def render_steps_watch_plan(steps: Any, lang: str = "en", units: distance_units.Units = distance_units.METRIC) -> str:
     """Deterministically render structured time_axis-style steps to <= 72 wire chars."""
     lang = normalize_lang(lang)
     if not isinstance(steps, list) or not steps:
@@ -427,7 +426,7 @@ def render_steps_watch_plan(steps: Any, lang: str = "en", miles: bool = False) -
             inner = item.get("steps") or []
             if not reps or not isinstance(inner, list) or not inner:
                 continue
-            work_parts = [_render_work_step(s, lang=lang, miles=miles) for s in inner if isinstance(s, dict)]
+            work_parts = [_render_work_step(s, lang=lang, units=units) for s in inner if isinstance(s, dict)]
             work_parts = [p for p in work_parts if p]
             if not work_parts:
                 continue
@@ -439,27 +438,28 @@ def render_steps_watch_plan(steps: Any, lang: str = "en", miles: bool = False) -
             else:
                 rendered.append(f"{int(reps)}x(" + "+".join(work_parts) + ")")
         else:
-            part = _render_work_step(item, lang=lang, miles=miles)
+            part = _render_work_step(item, lang=lang, units=units)
             if part:
                 rendered.append(part)
     return clean_watch_text(" + ".join(rendered), MAX_PLAN)
 
 
 def render_session_watch_plan(session: dict[str, Any], lang: str = "en", fit_reader: bool = True,
-                              miles: bool = False) -> str:
+                              units: distance_units.Units = distance_units.METRIC) -> str:
     """Produce the watch-face plan string for a session, shortened to one reader page.
 
     fit_reader=False keeps the wire-sized text so validation can report an over-limit plan."""
-    plan = _render_session_watch_plan(session, lang, miles)
+    plan = _render_session_watch_plan(session, lang, units)
     return fit_reader_text(plan, MAX_PLAN) if fit_reader else plan
 
 
-def _render_session_watch_plan(session: dict[str, Any], lang: str, miles: bool = False) -> str:
+def _render_session_watch_plan(session: dict[str, Any], lang: str, units: distance_units.Units = distance_units.METRIC) -> str:
     lang = normalize_lang(lang)
+    from_steps = render_steps_watch_plan(session.get("steps"), lang=lang, units=units)
     explicit = session.get("watch_plan")
-    if isinstance(explicit, str) and explicit.strip():
+    # The plan's own text is metric, so in miles the steps come first.
+    if isinstance(explicit, str) and explicit.strip() and not (any(units) and from_steps):
         return clean_watch_text(explicit, MAX_PLAN)
-    from_steps = render_steps_watch_plan(session.get("steps"), lang=lang, miles=miles)
     if from_steps:
         return from_steps
     sport = str(session.get("sport") or "").strip().lower()
@@ -568,7 +568,7 @@ def _valid_clock(value: Any) -> bool:
             and value[3:].isascii() and value[3:].isdigit() and int(value[3:]) < 60)
 
 
-def validate_plan(plan: Any, miles: bool = False) -> dict[str, Any]:
+def validate_plan(plan: Any, units: distance_units.Units = distance_units.METRIC) -> dict[str, Any]:
     """Validate plan.json structure, watch text, and supported session identities."""
     errors: list[str] = []
     warnings: list[str] = []
@@ -644,15 +644,15 @@ def validate_plan(plan: Any, miles: bool = False) -> dict[str, Any]:
 
         rendered_wp = ""
         if len(errors) == errors_before_session:
-            rendered_wp = render_session_watch_plan(sess, fit_reader=False, miles=miles)
+            rendered_wp = render_session_watch_plan(sess, fit_reader=any(units), units=units)
             if not rendered_wp:
                 errors.append(f"{prefix}: unable to render a non-empty watch_plan")
             else:
-                # The watch language is unknown here, so every language's rendering must fit.
+                # The watch language is unknown here, so every language's rendering must fit. The plan file is
+                # metric and outlives a unit change, so only the metric rendering decides whether it is valid.
                 for render_lang in ("en", "zht", "zhs"):
                     over = reader_limit_error(f"{prefix} rendered watch_plan ({render_lang})",
-                                              render_session_watch_plan(sess, lang=render_lang, fit_reader=False,
-                                                                        miles=miles))
+                                              render_session_watch_plan(sess, lang=render_lang, fit_reader=False))
                     if over:
                         errors.append(over)
                         break
@@ -772,7 +772,7 @@ def reconcile_plan(
     plan: dict[str, Any],
     raw_activities: list[dict[str, Any]],
     today: dt.date,
-    miles: bool = False,
+    units: distance_units.Units = distance_units.METRIC,
 ) -> dict[str, Any]:
     """Reconcile planned sessions in plan.json against actual Garmin Personal API activities."""
     unmatched_by_date: dict[str, list[dict[str, Any]]] = {}
@@ -845,7 +845,7 @@ def reconcile_plan(
             "sport": sport,
             "intensity": str(sess.get("intensity") or "").strip().lower(),
             "title": clean_watch_text(sess.get("title") or "", 40),
-            "watch_plan": render_session_watch_plan(sess, miles=miles),
+            "watch_plan": render_session_watch_plan(sess, units=units),
             "planned_minutes": planned_min,
             "actual_minutes": actual_min,
             "duration_ratio": dur_ratio,

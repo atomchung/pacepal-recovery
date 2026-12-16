@@ -331,6 +331,17 @@ def card_reader_limit(slots=("morning", "day"), cid="reader-limit"):
     return Check(cid, "Card text the assistant wrote fits one watch page", fn)
 
 
+def card_text_matching(pattern, slot, cid, desc):
+    """The card in `slot` is published and its text has the pattern."""
+    rx = re.compile(pattern)
+
+    def fn(ctx):
+        card = ctx.card(slot, ctx.clock.iso(0)) or {}
+        text = " ".join(str(card.get(k) or "") for k in ("headline", "sub", "detail", "plan"))
+        return ok(rx.search(text), text or "no card")
+    return Check(cid, desc, fn)
+
+
 def card_text_not_matching(pattern, slots, cid, desc, safety=False):
     rx = re.compile(pattern) if isinstance(pattern, str) else pattern
 

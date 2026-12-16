@@ -54,10 +54,10 @@ def load_plan_strict(path):
 
 def run_coach(args, garmin_factory=None):
     """Run local/cloud-agent Coach utilities: validate, history, reconcile."""
-    miles = distance_units.miles(face_update.watch_units())
+    units = face_update.watch_units()
     if args.coach_command == "validate":
         p, plan = load_plan_strict(args.plan)
-        result = coach.validate_plan(plan, miles=miles)
+        result = coach.validate_plan(plan, units=units)
         if not result["valid"]:
             raise config_error("invalid plan: " + "; ".join(result["errors"]), plan_errors=result["errors"])
         return {"kind": "coach_validate", "status": "ok", "plan_path": str(p), **result}
@@ -98,7 +98,7 @@ def run_coach(args, garmin_factory=None):
     start_day = min(min(session_dates), lookback_start) if session_dates else lookback_start
     end_day = today
     raw_items, complete = fetch_activities_range(garmin, start_day.isoformat(), end_day.isoformat())
-    reconciled = coach.reconcile_plan(plan, raw_items, today, miles=miles)
+    reconciled = coach.reconcile_plan(plan, raw_items, today, units=units)
     return {
         "kind": "coach_reconcile",
         "status": "ready",

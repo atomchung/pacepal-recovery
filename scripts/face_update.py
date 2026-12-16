@@ -16,6 +16,7 @@ import time
 
 import cards
 import coach
+import distance_units
 import errors
 import services
 import state
@@ -65,7 +66,7 @@ def _save(data):
 
 
 def remember(status):
-    """Keep the face version, latest store version, language, distance unit and when they were seen."""
+    """Keep the face version, latest store version, language, units and when they were seen."""
     if not isinstance(status, dict):
         return
     version = status.get("app_version")
@@ -80,20 +81,23 @@ def remember(status):
     next_latest = valid_latest if valid_latest is not None else data.get("latest_face_version")
     next_lang = status.get("watch_lang") if valid_version is not None else data.get("watch_lang")
     next_units = status.get("watch_units") if valid_version is not None else data.get("watch_units")
+    next_pace = status.get("watch_pace_units") if valid_version is not None else data.get("watch_pace_units")
     next_seen = now if valid_version is not None else data.get("seen_at")
     if (data.get("app_version") != next_version
             or data.get("latest_face_version") != next_latest
             or data.get("watch_lang") != next_lang
             or data.get("watch_units") != next_units
+            or data.get("watch_pace_units") != next_pace
             or (valid_version is not None
                 and (not isinstance(data.get("seen_at"), int) or now - data["seen_at"] > 3600))):
         _save(dict(data, app_version=next_version, latest_face_version=next_latest,
-                   watch_lang=next_lang, watch_units=next_units, seen_at=next_seen))
+                   watch_lang=next_lang, watch_units=next_units, watch_pace_units=next_pace, seen_at=next_seen))
 
 
 def watch_units():
-    """The distance unit the watch last reported, `metric` or `statute`; None when it never did."""
-    return _load().get("watch_units")
+    """The units the watch last reported; metric when it never did."""
+    data = _load()
+    return distance_units.from_watch(data.get("watch_units"), data.get("watch_pace_units"))
 
 
 def notice(lang=None):
