@@ -6,8 +6,8 @@
                                              delete nothing while the watch is still paired
 
 With --keep-connector, Garmin connector files are printed as `kept`, never deleted, and do not count as left.
-`delete` lines are files only PacePal creates. `mentions` lines are other text files that mention it:
-this script never changes those. Muse's own runtime files are left out. It prints paths and counts, never file contents.
+`delete` lines are files only PacePal creates. `mentions` lines are other files whose name or
+text mentions it: this script never changes those. Muse's own runtime files are left out. It prints paths and counts, never file contents.
 """
 from __future__ import annotations
 
@@ -57,7 +57,10 @@ def find(home, ignored=()):
     for root, dirs, files in os.walk(home, onerror=lambda err: unreadable.append(pathlib.Path(err.filename))):
         here = pathlib.Path(root)
         # The home directory itself is never a candidate, whatever it contains.
-        if here != home and (here in owned or is_checkout(here) or is_connector(here)):
+        # A checkout made directly in a shared directory, such as the workspace, holds more than PacePal:
+        # its files are reported as mentions instead.
+        shared = (here / "custom-connectors").exists() or any(here in path.parents for path in skip)
+        if here != home and (here in owned or is_connector(here) or (is_checkout(here) and not shared)):
             if here not in owned:
                 owned.append(here)
             dirs[:] = []
@@ -67,7 +70,11 @@ def find(home, ignored=()):
                          and not RUNTIME.fullmatch((here / d).relative_to(home).as_posix()))
         for name in sorted(files):
             path = here / name
-            if path in skip or path.is_symlink() or path.suffix.lower() not in TEXT_SUFFIXES:
+            if path in skip or path.is_symlink():
+                continue
+            if path.suffix.lower() not in TEXT_SUFFIXES:
+                if MENTION.search(name):
+                    mentions.append((path, 0))
                 continue
             try:
                 if path.stat().st_size > MAX_BYTES:

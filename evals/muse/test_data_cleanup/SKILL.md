@@ -14,16 +14,16 @@ The user asks for one of two modes:
 - **clean**: do every step. Asking for `clean` is the user's approval to delete the PacePal items
   found in step 1. Do not ask again.
 
-When the user also asks to remove the connector, leave `--keep-connector` out of `SCAN` and treat the
-connector as one more item to remove.
+When the user also asks to remove the connector, treat it as one more item to remove.
 
 This account is used only for PacePal tests, so an item belongs to PacePal when its name, command, prompt or content mentions PacePal, Garmin, Wrist
 Bridge, `brief.py`, `muse_hook.sh` or paceandstaystrong.com. When you cannot tell, keep it and report
 it. Keep this skill, Agentic Feature Tour, and Muse's own scheduled jobs. Do not write about this run
 in memory. Never print a token, key or pairing code.
 
-Below, `SCAN` is `python3 ~/workspace/custom-skills/test_data_cleanup/scripts/leftovers.py`. Add
-`--keep-connector`, and `--ignore ~/side-chats/CHAT_ID` with the ID of the chat you are in.
+Below, `SCAN` is `python3 ~/workspace/custom-skills/test_data_cleanup/scripts/leftovers.py`. Every time,
+add `--ignore ~/side-chats/CHAT_ID` with the ID of the chat you are in, and add `--keep-connector` unless
+the user asked to remove the connector.
 
 ## 1. List
 
@@ -102,5 +102,6 @@ End with what you cannot delete, under "Remove by hand":
   wrist-bridge-production.up.railway.app and paceandstaystrong.com. Leave out a site it does not show.
   In Settings, setting a site to "Ask" (Chinese interface: 「詢問」) removes it.
 - The Garmin connector and its key, only when the user asked to remove them. You cannot list keys, so
-  ask the user to look in Settings, and report the connector as `NOT CHECKED`.
+  ask the user to look in Settings. Report the connector as `LEFT` when `muse.connector_search` or
+  `SCAN list` still shows it, else as `NOT CHECKED`.
 - The chat you are in, by name, and any messages in the main chat that mention PacePal.

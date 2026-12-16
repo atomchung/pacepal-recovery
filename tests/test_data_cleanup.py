@@ -83,6 +83,27 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse((self.tmp / "workspace/pacepal-recovery").exists())
         self.assertFalse((self.tmp / ".config/garmin").exists())
 
+    def test_a_checkout_in_a_shared_directory_is_not_deleted(self):
+        for name, inside in (("connector", "custom-connectors/custom.garmin-personal/README.md"),
+                             ("ignored", "side-chats/current/notes.md")):
+            with self.subTest(inside=name):
+                workspace = self.tmp / name / "workspace"
+                write(workspace / "SKILL.md", ASSISTANT)
+                write(workspace / "scripts/brief.py")
+                kept = write(workspace / inside, "x")
+                code, out = run(self.tmp / name, "delete", "--keep-connector", "--ignore",
+                                str(workspace / "side-chats/current"))
+                self.assertEqual(code, 1)
+                self.assertIn("SKILL.md", out)
+                self.assertTrue(kept.exists())
+                self.assertTrue((workspace / "scripts/brief.py").exists())
+
+    def test_a_file_named_after_pacepal_is_not_clean_whatever_its_type(self):
+        write(self.tmp / "workspace/pacepal-setup.md.bak", "x")
+        code, out = run(self.tmp, "list")
+        self.assertEqual(code, 1)
+        self.assertIn("pacepal-setup.md.bak", out)
+
     def test_delete_refuses_while_paired(self):
         for name in ("wrist-bridge-token", "wrist-bridge-token.pending"):
             with self.subTest(token=name):
