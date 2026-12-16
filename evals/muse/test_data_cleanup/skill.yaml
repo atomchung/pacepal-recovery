@@ -1,0 +1,5 @@
+name: test_data_cleanup
+title: Test data cleanup
+description: Removes what a product test left on this test account. Use only when the user names test_data_cleanup.
+category: maintenance
+include_in_prompt: false
