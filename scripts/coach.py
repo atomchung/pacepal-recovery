@@ -8,6 +8,7 @@ the PacePal assistant and watch face.
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import json
 import pathlib
 import re
@@ -441,7 +442,21 @@ def render_steps_watch_plan(steps: Any, lang: str = "en", units: distance_units.
             part = _render_work_step(item, lang=lang, units=units)
             if part:
                 rendered.append(part)
+    if any(units):
+        rendered = _shorter_steps(rendered)
     return clean_watch_text(" + ".join(rendered), MAX_PLAN)
+
+
+def _shorter_steps(parts: list[str]) -> list[str]:
+    """Miles make a step's text longer than the metric one the plan was checked with: name equal
+    neighbours once (`4x1mi @ 7:31/mi`), then leave out whole steps from the end, never half a pace."""
+    out = []
+    for part, same in itertools.groupby(parts):
+        count = len(list(same))
+        out.append(part if count == 1 else f"{count}x({part})" if " + " in part or "x" in part else f"{count}x{part}")
+    while len(out) > 1 and len(clean_watch_text(" + ".join(out), MAX_PLAN + 1)) > MAX_PLAN:
+        out.pop()
+    return out
 
 
 def render_session_watch_plan(session: dict[str, Any], lang: str = "en", fit_reader: bool = True,

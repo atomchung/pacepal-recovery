@@ -74,6 +74,16 @@ class DistanceUnitsTests(unittest.TestCase):
         self.assertEqual((in_miles["valid"], in_miles["errors"]), (metric["valid"], metric["errors"]))
         self.assertFalse([e for e in in_miles["errors"] if "rendered watch_plan" in e])
 
+    def test_a_long_plan_in_miles_keeps_whole_steps(self):
+        def step(meters, pace):
+            return {"kind": "work", "distance_m": meters,
+                    "target": {"kind": "pace", "low_sec_per_km": pace, "high_sec_per_km": pace}}
+        self.assertEqual(coach.render_steps_watch_plan([step(1600, 280)] * 4, units=MILES), "4x1mi @ 7:31/mi")
+        ladder = [step(1000 + 10 * n, 270 + n) for n in range(6)]
+        text = coach.render_steps_watch_plan(ladder, units=MILES)
+        self.assertLessEqual(len(text), coach.MAX_PLAN)
+        self.assertTrue(all(part.endswith("/mi") for part in text.split(" + ")), text)
+
     def test_plan_text_in_miles(self):
         session = PLAN["sessions"][0]
         self.assertEqual(coach.render_session_watch_plan(session, units=MILES),
