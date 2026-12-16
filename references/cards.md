@@ -18,7 +18,8 @@ publishes. The card is on the watch only when the result shows `set_card` with a
 Write in the evidence's `card_lang`: Traditional Chinese (`zht`), Simplified Chinese (`zhs`) or
 English (`en`), the watch's language unless the user chose another. Name activities in it, not with
 Garmin type keys such as `running`.
-Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SPEC.md).
+Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SPEC.md), and the
+evidence's `units` when it has one.
 
 ## Morning card
 

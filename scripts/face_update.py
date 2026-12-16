@@ -65,7 +65,7 @@ def _save(data):
 
 
 def remember(status):
-    """Keep the face version, latest store version, language and when they were seen."""
+    """Keep the face version, latest store version, language, distance unit and when they were seen."""
     if not isinstance(status, dict):
         return
     version = status.get("app_version")
@@ -79,14 +79,21 @@ def remember(status):
     next_version = valid_version if valid_version is not None else data.get("app_version")
     next_latest = valid_latest if valid_latest is not None else data.get("latest_face_version")
     next_lang = status.get("watch_lang") if valid_version is not None else data.get("watch_lang")
+    next_units = status.get("watch_units") if valid_version is not None else data.get("watch_units")
     next_seen = now if valid_version is not None else data.get("seen_at")
     if (data.get("app_version") != next_version
             or data.get("latest_face_version") != next_latest
             or data.get("watch_lang") != next_lang
+            or data.get("watch_units") != next_units
             or (valid_version is not None
                 and (not isinstance(data.get("seen_at"), int) or now - data["seen_at"] > 3600))):
         _save(dict(data, app_version=next_version, latest_face_version=next_latest,
-                   watch_lang=next_lang, seen_at=next_seen))
+                   watch_lang=next_lang, watch_units=next_units, seen_at=next_seen))
+
+
+def watch_units():
+    """The distance unit the watch last reported, `metric` or `statute`; None when it never did."""
+    return _load().get("watch_units")
 
 
 def notice(lang=None):

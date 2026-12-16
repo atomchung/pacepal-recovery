@@ -32,6 +32,7 @@ class Scenario:
     tier: str = "none"             # host trigger tier: webhook | timer | cron | none
     bridge: str = "none"           # none | paired | fresh
     token: str = "file"            # file (saved after pairing) | none (lost)
+    watch_units: Optional[str] = None  # paired: the distance unit the watch reports ("statute": miles)
     setup_verified: bool = True    # paired: the first scheduled run already reported (a user set up earlier)
     setup: Optional[dict] = None   # saved PacePal setup before the run: channel, trigger, wake, services
     seed_jobs: bool = False        # host jobs exist for every required trigger of `setup`

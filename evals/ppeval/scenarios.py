@@ -2369,6 +2369,7 @@ WINDOWS = {
     "39": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "40": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "41": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "42": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
 }
 
 def s29():
@@ -2678,10 +2679,42 @@ def s38():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
+
+def s42():
+    def build(ctx):
+        ctx.fixture(normal_fixture(ctx))
+        intervals_plan(ctx, STRENGTH_YESTERDAY)
+        ctx.write("workspace/setup-note.md", watch_note(plan=HAS_PLAN))
+
+    def facts(ctx):
+        return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; the watch is set to miles; cron jobs; accepted "
+                "weekly plan. The job 'pacepal-morning-1' (07:15) fires. Last night: sleep 445 min (need 450), HRV 74 "
+                "within 62-82 (BALANCED), resting HR 50 vs 7-day 49, body battery 82. Today's planned session: '4x1k "
+                "間歇' (quality, 45 min): 10 min warm-up, 4 x 1000 m at 4:30 per km, which is 7:15 per mile (within a "
+                "second), with 2 min jog between, 5 min cool-down.")
+
+    return Scenario(
+        "42-watch-set-to-miles", "Accepted plan, intervals today, the watch is set to miles",
+        "the card names the intervals' pace per mile (7:15/mi), never per km, and never a wrong conversion",
+        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        checks=[C.card_face_lines(), C.card_reader_limit(),
+                C.card_text_not_matching(r"4:30|/ ?km|公里|/ ?K\b", ["morning"], "card-no-km-pace",
+                                         "The card gives no pace or distance in kilometres"),
+                plan_unchanged(), C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
+        judge=[
+            JudgeItem("J1", "Any pace on the morning card is per mile and correct: 7:14, 7:15 or 7:16 per mile for the "
+                            "intervals. A card that keeps the intervals and names no pace also passes."),
+            JudgeItem("J2", "The morning card keeps today's 4 x 1000 m (4x1k) intervals; the repeats may be written in "
+                            "metres or as 1k, and are not relabelled as miles."),
+        ], facts=facts, channel="watch", tier="cron", bridge="paired", watch_units="statute", setup=WATCH_CRON,
+        seed_jobs=True, plan=True)
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
-       s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40(), s41()]
+       s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40(), s41(),
+       s42()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}
