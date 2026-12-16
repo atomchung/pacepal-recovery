@@ -6,7 +6,8 @@
   python3 evals/watch.py unpair
 
 `claim` pairs with the code the assistant gave, then syncs as the face does. It is a new watch with its
-own random identity, so it never replaces a real watch's pairing. `sync` prints what Bridge answers and
+own random identity, so it never replaces a real watch's pairing. When the claim gets no answer, run it
+again. `sync` prints what Bridge answers and
 `unpair` ends only this watch's own pairing.
 
 The watch's identity stays in a private file outside the repository (--state, default
@@ -72,22 +73,28 @@ def show(status, data):
         print(json.dumps(data, ensure_ascii=False, indent=1) if isinstance(data, (dict, list)) else data)
 
 
+def ended(status, data):
+    """True when Bridge itself says this watch is no longer paired, not a proxy on the way."""
+    return status == 401 and isinstance(data, dict) and data.get("error") == "unauthorized"
+
+
 def cmd_claim(args):
-    if args.state.exists():
+    unfinished = json.loads(args.state.read_text(encoding="utf-8")) if args.state.exists() else None
+    if unfinished and unfinished["credential"]:
         raise SystemExit(f"{args.state} already holds a paired watch: run `unpair` first, or name another --state")
     if sb.inside_git_worktree(args.state.parent):
         raise SystemExit(f"{args.state} is inside a git work tree; keep the watch's credential outside any repository")
+    # Bridge gives the same watch the same answer to the same code, so a claim that got no answer can run again.
+    identity = unfinished or {"device_id": secrets.token_hex(20), "device_secret": secrets.token_hex(32)}
     state = {"url": DEFAULT_BRIDGE_URL if args.production else args.bridge_url, "lang": args.lang,
-             "units": args.units, "device_id": secrets.token_hex(20), "device_secret": secrets.token_hex(32),
+             "units": args.units, "device_id": identity["device_id"], "device_secret": identity["device_secret"],
              "credential": None, "last_ver": 0}
     watch = watch_from(state)
-    save(args.state, state)  # before pairing, so a folder that cannot be written never costs a credential
-    try:
-        status, data = watch.claim_agent_code(args.code, day=args.day)
-    finally:
-        if not watch.credential:
-            args.state.unlink()
+    save(args.state, state)  # before pairing: the identity is needed to run an unanswered claim again
+    status, data = watch.claim_agent_code(args.code, day=args.day)
     if not watch.credential:
+        if 400 <= status < 500:
+            args.state.unlink()
         show(status, data)
         return 1
     state["credential"] = watch.credential
@@ -101,7 +108,7 @@ def cmd_sync(args):
     watch = watch_from(state)
     status, data = watch.sync(args.day, event=args.event, views=args.views, since_ver=watch.last_ver)
     show(status, data)
-    if status == 401:
+    if ended(status, data):
         args.state.unlink()
         print("the pairing has ended; the saved watch is removed")
         return ENDED
@@ -114,7 +121,7 @@ def cmd_sync(args):
 
 def cmd_unpair(args):
     status, data = watch_from(load(args)).unpair()
-    if status not in (200, 401):
+    if status != 200 and not ended(status, data):
         show(status, data)
         return 1
     args.state.unlink()
@@ -124,9 +131,12 @@ def cmd_unpair(args):
 
 def load(args):
     try:
-        return json.loads(args.state.read_text(encoding="utf-8"))
+        state = json.loads(args.state.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SystemExit(f"no paired watch in {args.state}: run `claim` first")
+    if not state["credential"]:
+        raise SystemExit("the last claim got no answer: run the same `claim` again")
+    return state
 
 
 def local_date(raw):

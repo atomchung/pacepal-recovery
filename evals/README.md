@@ -220,7 +220,8 @@ pairing or job registration changed.
 - `evals/muse/test_data_cleanup/` is a Muse skill that removes what PacePal left on a test account. Its
   `SKILL.md` says what it deletes and what stays for the tester to remove by hand.
 
-Use only an account made for testing, with no data of its own. On Muse:
+Use only an account made for testing, with no data of its own, and never pair a real watch with it: the
+cleanup ends whatever pairing it finds there. On Muse:
 
 1. Upload `SKILL.md`, `skill.yaml` and `scripts/leftovers.py` to
    `~/workspace/custom-skills/test_data_cleanup/`, and compare their SHA-256 with this checkout. Repeat

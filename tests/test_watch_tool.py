@@ -29,10 +29,19 @@ class FakeBridge(http.server.BaseHTTPRequestHandler):
     def handle_one(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "null")
         self.server.seen.append((self.command, self.path, body))
+        route = (self.command, self.path)
+        if route not in (("POST", "/v1/watch/pairings/claim"), ("POST", "/v1/watch/sync"),
+                         ("DELETE", "/v1/watch/pair?no_204=1")):
+            return self.answer(404, {"error": "no_such_route"})
+        if self.server.proxy_refuses:
+            return self.answer(401, {"message": "proxy login required"})
         if self.path.endswith("/claim"):
             if body["code"] != "GOOD42":
                 return self.answer(404, {"error": "not_found"})
             self.server.paired = True
+            if self.server.lose_answers:
+                self.server.lose_answers -= 1
+                return self.close_without_answer()
             return self.answer(200, {"credential": CREDENTIAL})
         if not self.server.paired or self.headers.get("Authorization") != f"Bearer {CREDENTIAL}":
             return self.answer(401, {"error": "unauthorized"})
@@ -40,6 +49,9 @@ class FakeBridge(http.server.BaseHTTPRequestHandler):
             self.server.paired = False
             return self.answer(200, {"unpaired": True})
         return self.answer(200, {"ver": 7, "card": {"headline": "輕鬆跑"}})
+
+    def close_without_answer(self):
+        self.close_connection = True
 
     do_POST = do_DELETE = handle_one
 
@@ -53,7 +65,8 @@ class WatchToolTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.state = pathlib.Path(tmp.name) / "private" / "watch.json"
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeBridge)
-        self.server.seen, self.server.paired = [], False
+        self.server.seen, self.server.paired, self.server.proxy_refuses = [], False, False
+        self.server.lose_answers = 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -90,6 +103,15 @@ class WatchToolTests(unittest.TestCase):
         self.assertEqual(self.claim("WRONG1")[0], 1)
         self.assertFalse(self.state.exists())
 
+    def test_a_claim_whose_answer_was_lost_runs_again_as_the_same_watch(self):
+        self.server.lose_answers = 1
+        self.assertEqual(self.claim()[0], 1)
+        with self.assertRaises(SystemExit):
+            self.run_tool("sync")
+        self.assertEqual(self.claim()[0], 0)
+        first, second = [body for _, path, body in self.server.seen if path.endswith("/claim")]
+        self.assertEqual(first, second)
+
     def test_a_second_claim_never_drops_the_first_pairing(self):
         self.claim()
         before = self.state.read_bytes()
@@ -103,6 +125,14 @@ class WatchToolTests(unittest.TestCase):
         self.server.paired = False
         self.assertEqual(self.run_tool("sync")[0], tool.ENDED)
         self.assertFalse(self.state.exists())
+
+    def test_a_401_that_is_not_from_bridge_keeps_the_watch(self):
+        self.claim()
+        self.server.proxy_refuses = True
+        for command in ("sync", "unpair"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_tool(command)[0], 1)
+                self.assertTrue(self.state.exists())
 
     def test_unpair_ends_the_pairing(self):
         self.claim()
