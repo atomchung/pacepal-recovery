@@ -34,6 +34,7 @@
   ],
   "sync_events": ["temporal", "activity_completed", "morning_raise", "refresh", "raise", "step_goal"],
   "watch_langs": ["eng", "zht", "zhs", "other"],
+  "watch_units": ["metric", "statute"],
   "text_encoding": "utf-8-bmp-printable",
   "max_lengths": {
     "headline": 18,

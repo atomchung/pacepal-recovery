@@ -5,6 +5,9 @@ bedtime question, or journal answers. Write chat messages in the shape from SKIL
 chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them after the reading,
 as [journal.md](journal.md) describes.
 
+**Distances and paces.** Write them in the unit the user speaks, else as the `units` of the evidence
+says, else in kilometres.
+
 **Submitting a chat task.** Write the message from the task's `evidence`. Submit `delivered` as the
 task's `input` describes: in a job run once the host confirms it sent the message; in a
 conversation, where your final reply is the only way to the user, with the message itself. Submit

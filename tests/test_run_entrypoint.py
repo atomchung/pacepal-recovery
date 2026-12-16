@@ -724,7 +724,7 @@ class RunEntrypointTest(support.CliCase):
     def _pairing_files(self):
         token = self.root / "wrist-bridge-token"
         files = [token, token.with_name(token.name + ".pending"), token.with_name(token.name + ".setup-card"),
-                 self.root / "onboarding.json"]
+                 self.root / "onboarding.json", self.root / "face_version.json"]
         for f in files:
             f.write_text("x\n")
         return files

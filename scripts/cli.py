@@ -14,6 +14,7 @@ import time
 
 import apple_health
 import coach
+import distance_units
 import errors
 import evidence as ev
 import face_update
@@ -608,5 +609,5 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
         result = face_update.attach(args.command, result, getattr(args, "lang", None))
     except Exception:  # the reminder never costs the result it rides on
         pass
-    print(json.dumps(result, ensure_ascii=False, indent=2), file=out)
+    print(json.dumps(distance_units.localize(result, face_update.watch_units()), ensure_ascii=False, indent=2), file=out)
     return errors.exit_code(errors.OK)

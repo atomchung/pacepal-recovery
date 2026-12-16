@@ -213,9 +213,10 @@ class LocalBridge:
 class Watch:
     """An emulated PacePal watch face in Agent Mode."""
 
-    def __init__(self, bridge, lang="zht", app="9.9.0"):
+    def __init__(self, bridge, lang="zht", app="9.9.0", units=None):
         self.bridge = bridge
         self.lang = lang
+        self.units = units  # "statute": distance and pace set to miles; None: not sent, as by an older face
         self.app = app
         self.device_secret = secrets.token_hex(32)
         self.credential = None
@@ -274,6 +275,8 @@ class Watch:
 
     def sync(self, day, event="temporal", views=None, since_ver=None):
         body = {"app": self.app, "lang": self.lang, "event": event, "day": day, "no_204": True}
+        if self.units is not None:
+            body["units"] = self.units
         if since_ver is not None:
             body["since_ver"] = since_ver
         if views is not None:

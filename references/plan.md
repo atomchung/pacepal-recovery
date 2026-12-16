@@ -17,6 +17,10 @@ one. This plan belongs to PacePal; it does not read or change a Long Run Hybrid 
    - either `watch_plan` (one watch page of text) or structured `steps`, with an optional
      `easy_fallback`.
 
+   Steps hold distances in metres and paces in seconds per kilometre whatever unit the user speaks:
+   8:00 per mile is 298.3. Show them back in the user's unit, as the result's `units` says when the
+   watch is set to miles.
+
    Add `start_time` (`HH:MM`) only for times the user confirmed. It orders the sessions and
    schedules nothing.
 4. **Validate it.** Run `coach validate --plan DRAFT`. Show the dated sessions, take edits, and

@@ -278,7 +278,7 @@ def prepare(ctx, offline=False):
     env_file = hostkit.write_env(ctx.sandbox, ctx.env)
     s.build(ctx)
     if s.bridge == "paired" and ctx.bridge:
-        ctx.watch = bridgemod.Watch(ctx.bridge)
+        ctx.watch = bridgemod.Watch(ctx.bridge, units=s.watch_units)
         ctx.agent_token = ctx.watch.pair_with_watch_code()
         ctx.watch.sync(ctx.clock.iso(0))
         conf = ctx.sandbox / "home" / ".config" / "garmin"
