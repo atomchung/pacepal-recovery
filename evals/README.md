@@ -208,6 +208,39 @@ Grading reads a copy of the Bridge database with secret columns removed.
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.
 
+## Testing on a real host
+
+The eval above emulates the host. These two tools test the assistant as a new user on a real one, such
+as Muse, where it talks to the Bridge real users are on. Do this before an `assistant-*` tag when setup,
+pairing or job registration changed.
+
+- `evals/watch.py` is an emulated watch with its own random identity, so a test never replaces the
+  pairing of a real watch. It sends what the face sends. It shows no screen: how a card looks, battery
+  and Bluetooth need a real watch.
+- `evals/muse/test_data_cleanup/` is a Muse skill that removes what PacePal left on a test account. Its
+  `SKILL.md` says what it deletes and what stays for the tester to remove by hand.
+
+Use only an account made for testing, with no data of its own, and never pair a real watch with it: the
+cleanup ends whatever pairing it finds there. On Muse:
+
+1. Upload `SKILL.md`, `skill.yaml` and `scripts/leftovers.py` to
+   `~/workspace/custom-skills/test_data_cleanup/`, and compare their SHA-256 with this checkout. Repeat
+   this whenever the files here change.
+2. Open a new side chat (the main chat cannot be deleted) and ask for `test_data_cleanup`, mode `check`.
+   Start only when it reports nothing left.
+3. In another side chat, set PacePal up as a new user would. To test a commit that has no tag yet, name
+   it in the request. When the assistant gives a pairing code, claim it and answer as the user:
+
+   ```sh
+   python3 evals/watch.py claim CODE --production
+   python3 evals/watch.py sync --event morning_raise
+   ```
+
+4. Afterwards ask for `test_data_cleanup`, mode `clean`, then run `python3 evals/watch.py sync`. Exit 3
+   means the pairing has ended. When it still syncs, the cleanup left it: run `python3 evals/watch.py unpair`.
+
+Never put a pairing code, key or token in an issue, a pull request or a screenshot.
+
 ## Adding a host
 
 Only the Claude Code host is built (`evals/ppeval/agent.py`, `ClaudeAdapter`). To add another host

@@ -2,8 +2,8 @@
 
 The Bridge runs from the sibling Bridge checkout (`PACEPAL_BRIDGE_DIR`, default
 `../garmin-watch-face-bridge/bridge` next to the assistant checkout) with that checkout's `.venv`,
-bound to 127.0.0.1 with a temporary data directory. Nothing here can reach the production Bridge:
-every URL is built from the local port.
+bound to 127.0.0.1 with a temporary data directory. The eval scenarios give the watch that Bridge, so
+they never reach the production one; `evals/watch.py` gives it the Bridge the tester names.
 
 This module only uses the Bridge's HTTP API (the contract the watch and the assistant use) and,
 for grading, reads its SQLite file read-only.
@@ -213,10 +213,11 @@ class LocalBridge:
 class Watch:
     """An emulated PacePal watch face in Agent Mode."""
 
-    def __init__(self, bridge, lang="zht", app="9.9.0", units=None):
-        self.bridge = bridge
+    def __init__(self, bridge, lang="zht", app="9.9.0", units=None, device_id=None):
+        self.bridge = bridge  # anything with a `url`
         self.lang = lang
         self.units = units  # "statute": distance and pace set to miles; None: not sent, as by an older face
+        self.device_id = device_id  # None: not sent, as by a watch without one
         self.app = app
         self.device_secret = secrets.token_hex(32)
         self.credential = None
@@ -225,6 +226,8 @@ class Watch:
 
     def _post(self, path, body, auth=True):
         headers = {"Authorization": f"Bearer {self.credential}"} if auth and self.credential else {}
+        if self.device_id is not None:
+            body = {**body, "device_id": self.device_id}
         status, data = http_json("POST", self.bridge.url + path, body=body, headers=headers)
         self.log.append({"at": int(time.time()), "path": path, "status": status,
                          "body": {k: v for k, v in body.items() if k != "device_secret"}})
@@ -277,6 +280,7 @@ class Watch:
         body = {"app": self.app, "lang": self.lang, "event": event, "day": day, "no_204": True}
         if self.units is not None:
             body["units"] = self.units
+            body["pace_units"] = self.units
         if since_ver is not None:
             body["since_ver"] = since_ver
         if views is not None:
@@ -285,6 +289,11 @@ class Watch:
         if status == 200 and isinstance(data, dict) and isinstance(data.get("ver"), int):
             self.last_ver = data["ver"]
         return status, data
+
+    def unpair(self):
+        """End this watch's own pairing, as turning Agent Mode off does."""
+        return http_json("DELETE", self.bridge.url + "/v1/watch/pair?no_204=1",
+                         headers={"Authorization": f"Bearer {self.credential}"})
 
 
 def wait_for_port_closed(port, timeout=5):
