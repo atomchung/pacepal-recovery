@@ -206,7 +206,7 @@ def morning_card(ctx, task, decision, data):
     update = orch.SLEEP_UPDATE in task["evidence"]
     if decision == "skip" and update:
         state.record_chat(today, orch.SLEEP_UPDATE)
-        state.clear_late_sleep()
+        state.clear_late_sleep(task["for_date"])
         return Step([action("morning", "unchanged")])
     if decision == "skip":
         ctx.bridge.check_in("morning", today, "quiet", "skipped")
@@ -223,7 +223,9 @@ def morning_card(ctx, task, decision, data):
     payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
-        return Step.stopped("morning", outcome)
+        step = Step.stopped("morning", outcome)
+        step.retry_at = orch.next_late_look(ctx)
+        return step
     looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
     late_sleep = "arrived" if update else "pending" if looks else None
     step = Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card,
@@ -231,7 +233,7 @@ def morning_card(ctx, task, decision, data):
     if unworn:
         look_for_late_sleep(ctx, step, looks)
     else:
-        state.clear_late_sleep()
+        state.clear_late_sleep(task["for_date"])
     return step
 
 
@@ -438,10 +440,13 @@ def chat(ctx, task, decision):
     step = kind.split("_")[0]
     done_step = Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
                                                if kind == "activity_chat" else {}))])
-    if kind == "morning_chat" and facts.get("no_overnight_data") and decision == "delivered":
+    if (kind == "morning_chat" and facts.get("no_overnight_data") and decision == "delivered"
+            and task["for_date"] == ctx.today):
         look_for_late_sleep(ctx, done_step, ev.late_sleep_times(ctx.now, ctx.tz))
     elif kind == "morning_chat":
-        state.clear_late_sleep()
+        state.clear_late_sleep(task["for_date"])
+    elif kind == "journal_chat":  # a timer host schedules from the run's last result, which this may be
+        done_step.retry_at = orch.next_late_look(ctx)
     return done_step
 
 

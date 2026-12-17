@@ -242,6 +242,7 @@ def save_bedtime_record(night_of, **fields):
 
 
 LATE_SLEEP = "late-sleep.json"
+LATE_SLEEP_GRACE_SECONDS = 30 * 60
 
 
 def late_sleep(day):
@@ -256,8 +257,10 @@ def save_late_sleep(day, times):
     write_private_json(state_dir() / LATE_SLEEP, {"for_date": day, "times": times})
 
 
-def clear_late_sleep():
-    (state_dir() / LATE_SLEEP).unlink(missing_ok=True)
+def clear_late_sleep(day):
+    """Forget this day's times; a late answer to yesterday's task leaves today's."""
+    if late_sleep(day) is not None:
+        (state_dir() / LATE_SLEEP).unlink(missing_ok=True)
 
 
 def take_late_sleep(now):
@@ -273,7 +276,7 @@ def take_late_sleep(now):
             return None
         write_private_json(path, dict(data, times=[t for t in times if t > now]))
     # A host that slept through them wakes for a look only while the day can still use it.
-    return max(due) if now - max(due) <= 3600 else None
+    return max(due) if now - max(due) <= LATE_SLEEP_GRACE_SECONDS else None
 
 
 UPDATE_NOTICE = "update_notice.json"

@@ -3,6 +3,7 @@ updated once. Synthetic Garmin data and an in-memory Bridge; no network."""
 import datetime as dt
 import os
 import unittest
+from unittest.mock import patch
 
 import support
 import test_morning_sleep as mornings  # modules, not their test classes: those would run here again
@@ -10,6 +11,7 @@ import test_wake_poll as polls
 from test_morning_sleep import ADVICE_ONLY, ANSWER, DAY, UNWORN_NIGHT, SeriesGarmin, WaitBridge, ts
 
 import commands
+import errors
 import evidence as ev
 import state
 
@@ -85,7 +87,7 @@ class LateSleepCardTest(LateSleepCase):
 
     def test_a_fresh_machine_knows_the_card_by_its_label(self):
         bridge, garmin, _ = self.provisional("10:00", "cron")
-        state.clear_late_sleep()
+        state.clear_late_sleep(support.DAY)
         _, out = self.job(bridge, garmin, "10:20", trigger="cron")
         self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
 
@@ -125,6 +127,33 @@ class LateSleepCardTest(LateSleepCase):
         self.assertEqual(len(bridge.checkin_bodies), checkins)
         _, out = self.job(bridge, garmin, "11:50", trigger="hook")
         self.assertEqual((out["status"], out["tasks"]), ("done", []))
+
+    def test_a_failed_read_stays_quiet_and_leaves_the_update_to_the_next_look(self):
+        failed = errors.BriefError(errors.TRANSIENT, "fixture")
+        for read in ("sleep_nights", "activities"):
+            with self.subTest(read):
+                bridge, garmin, _ = self.provisional("09:00", "timer")
+                with patch.object(garmin, read, side_effect=failed):
+                    code, out = self.job(bridge, garmin, "09:20", trigger="timer")
+                self.assertEqual((code, out["tasks"]), (0, []), out)
+                self.assertIn("T10:20", out["retry_at"])
+                _, out = self.job(bridge, garmin, "10:20", trigger="timer")
+                self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
+                state.clear_late_sleep(support.DAY)
+
+    def test_a_card_another_machine_updated_is_left_alone(self):
+        bridge, garmin, _ = self.provisional("10:00")
+        times = state.late_sleep(support.DAY)
+        _, out = self.job(bridge, garmin, "10:20", trigger="cron")
+        self.answer(bridge, garmin, "10:20", out, UPDATED)
+        state.save_late_sleep(support.DAY, times)
+        _, out = self.job(bridge, garmin, "12:20", trigger="cron")
+        self.assertEqual((out["status"], out["tasks"]), ("done", []))
+
+    def test_a_late_answer_for_another_day_keeps_todays_looks(self):
+        state.save_late_sleep(support.DAY, [ts("09:20")])
+        state.clear_late_sleep("2026-01-09")
+        self.assertEqual(state.late_sleep(support.DAY), [ts("09:20")])
 
     def test_no_update_in_the_evening(self):
         bridge, garmin, _ = self.provisional("17:50", "cron")
@@ -182,7 +211,7 @@ class LateSleepPollTest(support.CliCase):
         line = self.poll(now=ts("09:25"))
         self.assertIn('"reason":"morning_awaiting_sleep"', line)
         self.assertEqual(self.poll(now=ts("09:30")), "silent no_new_wake")
-        commands.finish_wake({"id": f"late_sleep_{ts('09:20')}"}, {"tasks": []})
+        self.assertEqual(self.poll(now=ts("09:25") + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
         self.assertIn(str(ts("10:20")), self.poll(now=ts("10:20")))
 
     def test_looks_missed_while_the_host_was_off_become_one_or_none(self):

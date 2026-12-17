@@ -322,25 +322,35 @@ def wait_for_sleep(ctx, status, history, host_jobs=None, settle_at=None):
 def late_sleep_task(ctx, status, current):
     """The task that updates today's card now that last night's sleep is in Garmin, or None.
 
-    This machine's record says the card lacks the night, also after a workout rewrote its text; on a
-    fresh machine the card's own second line does."""
-    lacks_night = state.late_sleep(ctx.today) is not None or current.get("sub") in NO_OVERNIGHT_DATA.values()
+    The card's second line says it lacks the night. After a workout rewrote its text this machine's
+    record does, unless the card has the minutes slept: another machine updated it. A failed read, of
+    the sleep or of today's workouts while there is another look, leaves the update to the next look."""
+    lacks_night = (current.get("sub") in NO_OVERNIGHT_DATA.values()
+                   or (state.late_sleep(ctx.today) is not None
+                       and (current.get("recovery_data") or {}).get("sleep_min") is None))
     if (not lacks_night or ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date())
             or state.chat_delivered(ctx.today, SLEEP_UPDATE)):
         return None
-    history = ev.sleep_history(ctx.garmin, ctx.now.date())
-    if not history["last"].get("sleepTimeSeconds"):
+    try:
+        history = ev.sleep_history(ctx.garmin, ctx.now.date())
+        if not ev.sleep_arrived(history["last"]):
+            return None
+        step, _ = morning_card_task(ctx, status, history, replace=True, update=visible_card(current))
+    except errors.BriefError as err:
+        if err.kind not in SWEEP_DROPPED_KINDS or err.report in BLOCKED_REASONS:
+            raise
         return None
-    step, _ = morning_card_task(ctx, status, history, replace=True, update=visible_card(current))
     return step
 
 
 def next_late_look(ctx):
     """When a timer host runs the morning job again for a late sleep (local time), or None."""
-    if ctx.options.trigger != "timer":
-        return None
-    times = [t for t in state.late_sleep(ctx.today) or [] if t > ctx.now_ts]
-    return ctx.local(times[0]) if times else None
+    times = late_looks_left(ctx)
+    return ctx.local(times[0]) if times and ctx.options.trigger == "timer" else None
+
+
+def late_looks_left(ctx):
+    return [t for t in state.late_sleep(ctx.today) or [] if t > ctx.now_ts]
 
 
 def morning_watch(ctx, *, force=False, host_jobs=None, first_card=False):
@@ -399,16 +409,16 @@ def chat_recheck_times(ctx, settle_at=None):
 def morning_chat(ctx, *, force=False):
     """Morning summary evidence for a chat message."""
     today = ctx.today
-    update = False
+    update, history = False, None
     if not force and state.chat_delivered(today, "morning"):
-        update = (state.late_sleep(today) is not None
-                  and not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date())
-                  and bool(ev.sleep_history(ctx.garmin, ctx.now.date())["last"].get("sleepTimeSeconds")))
+        if state.late_sleep(today) is not None and not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+            history = ev.sleep_history(ctx.garmin, ctx.now.date())
+            update = ev.sleep_arrived(history["last"])
         if not update:
             step = Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
             step.retry_at = next_late_look(ctx)
             return step
-    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False,
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history, withhold=False,
                        apple_health_path=ctx.options.apple_health,
                        apple_health_status=ctx.options.apple_health_status)
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
@@ -456,6 +466,8 @@ def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False,
     if unworn:
         facts["no_overnight_data"] = True
     if update is not None:
+        if not facts["activities_complete"] and late_looks_left(ctx):
+            raise errors.BriefError(errors.TRANSIENT, "today's workouts could not be read for the sleep update")
         facts[SLEEP_UPDATE] = {"current_card": update}
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
     journal_evidence(ctx, facts)
