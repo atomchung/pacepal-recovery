@@ -1006,8 +1006,18 @@ class NoOvernightDataTest(MorningWaitTest.__bases__[0]):
         _, (code, out) = self.card_for(bridge, garmin, clock="08:45")
         self.assertEqual(code, 0, out)
 
+    def test_one_failed_heart_rate_read_does_not_start_the_90_minutes_again(self):
+        bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT)
+        self.wait_then(bridge, garmin, "07:15")
+        self.tearDown_state()
+        with patch.object(garmin, "heart_rate", side_effect=errors.BriefError(errors.TRANSIENT, "fixture")):
+            self.wait_then(bridge, garmin, "08:00")
+        self.tearDown_state()
+        _, (code, out) = self.card_for(bridge, garmin, clock="08:45")
+        self.assertEqual(code, 0, out)
+
     def test_a_wait_that_could_not_settle_before_the_window_closes_is_not_started(self):
-        for clock, waits in (("16:10", True), ("16:11", False), ("16:24", False)):
+        for clock, waits in (("15:55", True), ("15:56", False), ("16:24", False)):
             with self.subTest(clock):
                 self.tearDown_state()
                 code, out = self.prepare(WaitBridge(), SeriesGarmin(*UNWORN_NIGHT), clock)

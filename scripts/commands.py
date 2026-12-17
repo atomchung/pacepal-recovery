@@ -587,7 +587,7 @@ def _poll_lock(wait=0):
 def _card_tasks(result):
     """The card tasks a result hands out: until they are submitted, the wake has put nothing on the watch."""
     tasks = result.get("tasks") if isinstance(result, dict) else None
-    return [t["task_id"] for t in tasks or [] if t["kind"].endswith("_card")]
+    return [t["task_id"] for t in tasks or [] if t["kind"].endswith(("_card", "_refresh"))]
 
 
 def _change_running(change):
@@ -609,19 +609,22 @@ def _change_running(change):
 
 def finish_wake(event, result):
     """A `run webhook` for this event answered: its wake is finished, or, with card tasks to submit, once
-    those are (finish_wake_task). An event without an id stands for every open wake of its reason."""
+    those are (finish_wake_task). An event without an id may belong to an older wake, so it ends none."""
     tasks = _card_tasks(result)
 
     def change(running):
-        mine = {i for i, w in running.items()
-                if (i == event["id"] if event.get("id") else w.get("reason") == event["reason"])}
-        return {i: dict(w, tasks=tasks) if i in mine else w for i, w in running.items() if tasks or i not in mine}
+        mine = event.get("id")
+        return {i: dict(w, tasks=tasks) if i == mine else w for i, w in running.items() if tasks or i != mine}
 
     _change_running(change)
 
 
 def finish_wake_task(task_id, result):
-    """A card task was submitted: the wake that led to it is finished unless it has card tasks left."""
+    """A card task was submitted: the wake that led to it is finished unless it has card tasks left. A second
+    submit of the same task changes nothing: the first may still be about to hand out the next task."""
+    if getattr(result, "status", None) == "already_submitted":
+        return
+
     def change(running):
         out = {}
         for wake_id, wake in running.items():
@@ -1121,7 +1124,7 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
     steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
-                 "the next card or summary comes" + ("." if unconfirmed else "; with nothing wrong, say PacePal is "
-                                                     "running."))
+                 "the next card or summary comes" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
+                                                     "or change of watch since its last sync, say PacePal is running."))
     return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
             "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}

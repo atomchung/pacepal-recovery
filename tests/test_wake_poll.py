@@ -156,7 +156,7 @@ class WakePollTest(support.CliCase):
 
     def test_a_finished_run_ends_the_wake_however_the_event_is_wrapped(self):
         wrapped = {"decision": "wake", "reason": "bridge_wake", "payload": MORNING}
-        for name, event in {"bare": MORNING, "wrapped": wrapped, "without id": {"reason": MORNING["reason"]}}.items():
+        for name, event in {"bare": MORNING, "wrapped": wrapped}.items():
             with self.subTest(name):
                 (self.root / commands.WAKE_POLL_STATE).unlink(missing_ok=True)
                 self.http.reply = {"wakes": [MORNING]}
@@ -208,6 +208,17 @@ class WakePollTest(support.CliCase):
                 if then == "wake":
                     self.assertEqual(again, first)
                 self.assertEqual(self.poll(now=retry + 60), "silent no_new_wake")
+
+    def test_an_event_without_id_or_a_second_submit_ends_no_wake(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        self.poll(now=1796083500)
+        card = {"tasks": [{"task_id": "a", "kind": "activity_card"}]}
+        commands.finish_wake({"reason": WORKOUT["reason"]}, {"tasks": []})
+        commands.finish_wake(WORKOUT, card)
+        commands.finish_wake_task("a", errors.done("already_submitted", "fixture"))
+        retry = 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        commands.finish_wake_task("a", {"tasks": [{"task_id": "b", "kind": "activity_card"}]})
+        self.assertTrue(self.poll(now=retry).startswith("wake {"))  # the second workout's card is still to come
 
     def test_a_new_pairing_does_not_repeat_the_old_ones_wake(self):
         self.http.reply = {"wakes": [WORKOUT]}

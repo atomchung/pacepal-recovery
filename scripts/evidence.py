@@ -51,8 +51,9 @@ EMPTY_NIGHT_FILE = "empty-night.json"
 # The reason the wait's check-in carries. Wrist Bridge keeps it with its time, so a run on a fresh machine
 # knows when the empty night was first seen.
 EMPTY_NIGHT_REASON = "sleep_not_synced"
-# The recheck that settles it has to leave a hook's poll and the run time to start before the window closes.
-UNWORN_LAST_START_SECONDS = 15 * 60
+# The recheck that settles it has to leave time before the window closes for a hook's poll, its one repeat
+# 15 minutes later when the first run broke off, and that run's start.
+UNWORN_LAST_START_SECONDS = 30 * 60
 
 WAIT_CUTOFF_MARGIN_SECONDS = 300
 
@@ -370,13 +371,17 @@ def no_overnight_data(garmin, tz, today, status_data=None):
 
     For a reading the user asks for. A scheduled morning uses night_off_wrist, which gives a night still
     on its way to Garmin time to arrive."""
+    return garmin_night_empty(garmin, tz, today, status_data) is True
+
+def garmin_night_empty(garmin, tz, today, status_data=None):
+    """no_overnight_data's answer, or None when Garmin's heart rate cannot be read."""
     worn = watch_night_worn(status_data, today.isoformat())
     if worn is not None:
         return not worn
     try:
         heart = garmin.heart_rate(today.isoformat())
     except errors.BriefError:
-        return False  # cannot tell, so the card waits and the wait still gets reported
+        return None  # cannot tell, so the card waits and the wait still gets reported
     return night_missing_from_heart_rate(dated_reading(heart, today), tz, today)
 
 def night_off_wrist(garmin, tz, now, status_data=None):
@@ -388,10 +393,12 @@ def night_off_wrist(garmin, tz, now, status_data=None):
     worn = watch_night_worn(status_data, today.isoformat())
     if worn is not None:
         return (None if worn else "watch"), None
-    if not no_overnight_data(garmin, tz, today):
+    reported = empty_night_reported_at(status_data, today)
+    empty = garmin_night_empty(garmin, tz, today)
+    # One failed read does not undo the empty night an earlier run saw and reported.
+    if empty is False or (empty is None and reported is None):
         return None, None
     now_ts = int(now.timestamp())
-    reported = empty_night_reported_at(status_data, today)
     first_seen = min(empty_night_seen_at(today, now_ts), now_ts if reported is None else reported)
     settle_at = first_seen + UNWORN_WAIT_MINUTES * 60
     closes = sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS

@@ -65,7 +65,8 @@ HOW = {
 SAVE_KEY_MUSE = ("Muse keeps the key in its own secure card, not in Secrets: open the card as references/hosts.md "
                  "(Meta Muse) says and ask the user to type `ApiKey`, one space, then the key into it. Never ask for "
                  "the key in chat.")
-SAVE_KEY_HOST_UNKNOWN = " On Meta Muse there are no Secrets: " + SAVE_KEY_MUSE
+SAVE_KEY_HOST_UNKNOWN = ("Run `onboarding` again with --host before you give this step: where the key goes depends on the "
+                         "assistant. " + SAVE_KEY_MUSE + " On every other assistant: ")
 
 # The store listing's start message names the store and says the face is not installed yet; PacePal's settings
 # message does neither. Matched case-insensitively, in English, Traditional and Simplified Chinese.
@@ -267,7 +268,7 @@ def garmin_stage(garmin, host=None):
         del steps[2]["secret"]
         steps[2]["how"] = SAVE_KEY_MUSE
     elif host is None:
-        steps[2]["how"] += SAVE_KEY_HOST_UNKNOWN
+        steps[2]["how"] = SAVE_KEY_HOST_UNKNOWN + steps[2]["how"]
     if garmin == "verified":
         for step in steps:
             step["state"] = "done"
