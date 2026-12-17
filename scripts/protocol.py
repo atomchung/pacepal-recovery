@@ -164,6 +164,21 @@ def in_conversation(kind, options):
     return kind in CHAT_KINDS and not (options or {}).get("trigger")
 
 
+def recovery_reply(facts):
+    """Keep measured history separate from any target the assistant proposes."""
+    reply = {
+        "opening": "One short line: status and a single activity or rest, chosen with yesterday's workout "
+                   "and the plan in mind. Skip lists of alternatives or examples.",
+        "evidence": "Then up to three short lines: data date and sleep vs need, HRV vs range, resting HR vs usual. "
+                    "Leave additional readings for follow-up. Safety guidance takes priority.",
+        "load": "Typical training-day load is a historical median. Label any proposed load target or cap "
+                "as your own estimate.",
+    }
+    if facts.get("external_review"):
+        reply["imports"] = "External comparisons are separate observations. Do not add them to Garmin totals."
+    return reply
+
+
 def input_shape(kind, conversation=False, evidence=None):
     """What `submit` accepts for a task kind, for the agent to read; conversation: see in_conversation."""
     guide, decisions, default = TASK_KINDS[kind]

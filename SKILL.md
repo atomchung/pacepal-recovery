@@ -1,6 +1,6 @@
 ---
 name: pacepal-recovery
-description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, or when the user feels unwell or asks whether to train today.
+description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, external records, or when the user feels unwell or asks whether to train today.
 ---
 
 # PacePal recovery
@@ -49,17 +49,17 @@ End a conversation's final reply with any `face_update`, in the user's language.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
+Run `python3 scripts/brief.py …`. Each command takes `--help`.
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
-- [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
-  and approvals.
+- [references/hosts.md](references/hosts.md): host credentials, jobs and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
-- [references/journal.md](references/journal.md): the daily questions; answers against the score.
+- [references/journal.md](references/journal.md): daily questions and answers.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- [references/records.md](references/records.md): importing or reviewing external records.
+- [references/apple-health.md](references/apple-health.md): optional Apple Health data.
 
 ## Replying in chat
 

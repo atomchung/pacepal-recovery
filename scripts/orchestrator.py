@@ -18,6 +18,7 @@ import errors
 import evidence as ev
 import face_update
 import services
+import external_records
 import private_context
 import state
 import limits
@@ -27,7 +28,7 @@ from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, s
 from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
-from protocol import Step, action, new_task, run_result
+from protocol import Step, action, new_task, recovery_reply, run_result
 
 NIGHT_ACTION_MINUTES = 30
 BEDTIME_RESIZE_MINUTES = 15  # a bedtime card is sized again when the in-bed time moves by this much
@@ -388,6 +389,8 @@ def morning_chat(ctx, *, force=False):
     journal_evidence(ctx, facts)
     context_evidence(ctx, facts, chat=True)
     facts.update(daily_chat(ctx, facts))
+    external_records.enrich(facts, ctx.now)
+    facts["reply_guide"] = recovery_reply(facts)
     task = ctx.task("morning_chat", today, facts)
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -698,6 +701,7 @@ def activity_chat(ctx, *, activity_id=None, catch_up=False):
     facts.pop("pending")
     activity_context(ctx, None, facts, ctx.plan())
     context_evidence(ctx, facts, chat=True)
+    external_records.enrich(facts, ctx.now)
     task = ctx.task("activity_chat", today, facts)
     return Step([action("activity", "awaiting_agent", activity_id=str(facts["activity"]["id"]),
                         task_id=task["task_id"])], [task])

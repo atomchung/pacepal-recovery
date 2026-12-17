@@ -17,6 +17,7 @@ import coach
 import distance_units
 import errors
 import evidence as ev
+import external_records
 import face_update
 import journal
 import journal_changes
@@ -31,7 +32,7 @@ import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
 from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_apple_health,
                       run_coach, run_context, run_journal, run_onboarding, run_setup, run_teardown, watch_status)
-from protocol import run_result
+from protocol import recovery_reply, run_result
 
 
 TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
@@ -83,6 +84,18 @@ def _schedule_options(cmd):
 def parse_args(argv):
     parser = Parser(prog="brief.py", description="PacePal assistant: Garmin recovery readings and watch cards.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+
+    records = sub.add_parser("records", help="optional activity, sleep and strength evidence in private chat")
+    actions = records.add_subparsers(dest="records_command", required=True, parser_class=Parser)
+    for name in ("preview", "save", "list", "show", "review", "remove"):
+        command = actions.add_parser(name, help="one JSON record on stdin" if name in ("preview", "save") else name)
+        if name in ("show", "remove"):
+            command.add_argument("id")
+        if name in ("save", "remove"):
+            command.add_argument("--confirmed", action="store_true", required=True,
+                                 help="the user explicitly requested this change")
+        if name == "review":
+            command.add_argument("--tz", help=TZ_HELP)
 
     setup = sub.add_parser("setup", help="save the setup and print the host jobs to create; on a watch paired "
                                          "before any scheduled run, also today's first cards")
@@ -400,8 +413,10 @@ def run_morning(args, ctx):
             ev.mark_no_overnight_data(facts)
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
+        external_records.enrich(facts, ctx.now)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
+        facts["reply_guide"] = recovery_reply(facts)
         return facts
     if args.refresh:
         return single("morning --refresh", orch.refresh(ctx, first_card=True, on_face=True))
@@ -442,6 +457,7 @@ def run_activity(args, ctx):
     if args.preview:
         facts = ev.activity(ctx.garmin, ctx.tz, ctx.now, set())
         if not isinstance(facts, errors.Stop):
+            external_records.enrich(facts, ctx.now)
             facts["today_load"] = ev.read_today_load(ctx.garmin, ctx.now.date())
         return facts
     if args.withdraw:
@@ -454,6 +470,13 @@ def run_activity(args, ctx):
 def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, stdin=None):
     command = args.command
     args.stdin = stdin or sys.stdin
+    if command == "records":
+        try:
+            return external_records.run(args, ev.parse_now(None, ev.timezone_or_utc(getattr(args, "tz", None))))
+        except external_records.RecordError as err:
+            raise errors.BriefError(errors.CONFIG, str(err)) from None
+        except (ValueError, OverflowError, RecursionError, OSError):
+            raise errors.BriefError(errors.CONFIG, "Check the record JSON and private storage.") from None
     if command == "setup":
         return run_setup(args, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     if command == "update":
@@ -609,5 +632,7 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
         result = face_update.attach(args.command, result, getattr(args, "lang", None))
     except Exception:  # the reminder never costs the result it rides on
         pass
-    print(json.dumps(distance_units.localize(result, face_update.watch_units()), ensure_ascii=False, indent=2), file=out)
+    if args.command != "records":
+        result = distance_units.localize(result, face_update.watch_units())
+    print(json.dumps(result, ensure_ascii=False, indent=2), file=out)
     return errors.exit_code(errors.OK)
