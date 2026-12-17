@@ -32,7 +32,7 @@ import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
 from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_apple_health,
                       run_coach, run_context, run_journal, run_onboarding, run_setup, run_teardown, watch_status)
-from protocol import run_result
+from protocol import recovery_reply, run_result
 
 
 TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
@@ -416,6 +416,7 @@ def run_morning(args, ctx):
         external_records.enrich(facts, ctx.now)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
+        facts["reply_guide"] = recovery_reply(facts)
         return facts
     if args.refresh:
         return single("morning --refresh", orch.refresh(ctx, first_card=True, on_face=True))
