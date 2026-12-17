@@ -49,7 +49,7 @@ End a conversation's final reply with any `face_update`, in the user's language.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read when needed:
+Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
@@ -58,13 +58,10 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read when nee
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks and bedtime.
 - [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
-- [references/plan.md](references/plan.md): a weekly plan, only when the user asks.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health data.
+- [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 
 ## Replying in chat
-
-The user sees the whole final reply: start with your first words to them, not a note to yourself, and
-leave no placeholder for what you have not read.
 
 Every recovery reading or workout review you write in chat has this shape:
 
@@ -142,5 +139,7 @@ read-only access to one's own data.
 ## Limits
 
 - Garmin data appears only after the device syncs to Garmin Connect.
-- The Personal API has no skin temperature, Training Readiness or Health Status.
-- PacePal cannot write workouts to the Garmin Connect calendar.
+- The Personal API has no skin temperature, Training Readiness or Health Status. SpO2 appears only
+  when measured.
+- PacePal cannot write workouts to the Garmin Connect calendar. Today's adapted session shows on the
+  watch card.
