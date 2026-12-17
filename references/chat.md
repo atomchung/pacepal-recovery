@@ -1,8 +1,7 @@
 # Chat replies
 
-Read this for a `morning_chat`, `activity_chat`, `bedtime_chat`, `pairing_replaced` or `job_blocked` task, a
-bedtime question, or journal answers. Write chat messages in the shape from SKILL.md's "Replying in
-chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them after the reading,
+Read this for a `morning_chat`, `activity_chat`, `bedtime_chat`, `pairing_replaced` or `job_blocked` task, or a
+bedtime question. Write chat messages in the shape from SKILL.md's "Replying in chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them after the reading,
 as [journal.md](journal.md) describes.
 
 **Distances and paces.** Write them in the unit the user speaks, else as the `units` of the evidence
@@ -71,9 +70,3 @@ again. The time follows `need_source` (a need far below the recent median is rep
 median) and stops 60 minutes before the usual sleep start: `shortfall_minutes` is the sleep that
 leaves out, made up the next night. A card sized after its in-bed time says to go to bed now. The
 rules are in the product spec, section 6.
-
-## Journal answers
-
-When the user's message is journal answers, confirm what was recorded, for which day (yesterday, or
-the date a late reply was for), and what is still unknown.
-Add a reading only if they ask. The journal itself is in [journal.md](journal.md).

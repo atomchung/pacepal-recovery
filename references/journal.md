@@ -47,6 +47,8 @@ those as written.
 3. Late answers and corrections keep the date the questions were asked for: a `previous_day`
    question describes that date, and a `morning` question the next morning.
 4. When `symptom_reported` is true, follow the Safety section of SKILL.md.
+5. Tell the user which day the answers were recorded for (the result's `for_date`, such as
+   「昨天（12/16）」), what was recorded and what is still unknown. Add a reading only if they ask.
 
 ## When the user talks about the questions
 

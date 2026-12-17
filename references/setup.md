@@ -6,19 +6,20 @@ PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and pri
 storage. If one is missing, say so before asking for a key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
-`python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
+`python3 scripts/brief.py update` in an existing checkout.
 
 ## Progress
 
 Run `onboarding --host KIND` before your first setup reply and after each step, with the flags from the
 user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
 
-Tell the user where they are and what comes next, in their language: the current stage's steps as a
-numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
-API", not as Garmin features.
+Show progress in the user's language: the current stage's steps as a numbered list, each other
+stage in one line. Name stages as PacePal's, such as "PacePal × Garmin API", not as Garmin features.
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
-- `next_by: user`: end the reply with that one request and its `reply_options`.
+- `next_by: user`: end the reply with that one request, its steps and its `reply_options`; the rest
+  goes before it, in short. A reply with a pairing code leaves the readings and the jobs for the reply
+  after the watch takes the code.
 - `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
 **Reply options.** Offer them as the host's tappable choices ([hosts.md](hosts.md)), else as short
@@ -38,8 +39,8 @@ host job IDs. Keep credentials, codes and health readings out.
 2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
-path: while the watch pairs). A user who wanted one reading is done.
+Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape. A user who
+wanted one reading is done.
 
 ## Pair the watch
 
@@ -61,8 +62,8 @@ scheduled run shows whether a later run finds it.
 
 ## Daily service
 
-For ongoing use, create the jobs as part of setup without asking whether the user wants a schedule
-or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
+For ongoing use, create the jobs without asking whether the user wants a schedule or waiting for
+their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
 The morning job brings the daily questions: create no journal, question or reminder jobs.
 
 1. **Pick the highest trigger tier this host supports:**
@@ -70,7 +71,7 @@ The morning job brings the daily questions: create no journal, question or remin
    - `hook` (watch path): a host hook polls Wrist Bridge and starts a job on a wake (Muse).
    - `timer`: a run can schedule one more run of itself.
    - `cron`: jobs run only at fixed daily times.
-   - `none`: the host cannot run jobs on its own.
+   - `none`: the host cannot run jobs.
 2. Run `setup --channel watch|chat --trigger TIER --tz TZ --host KIND --note FILE` with the
    private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
@@ -133,7 +134,7 @@ Read the host's PacePal jobs (Grok Routines, Dot Scheduled and Activity). Pass t
 - The webhook job or hook gives one row for each enabled service among `morning` and `activity`,
   with its `trigger` (`webhook` or `hook`) and no `next_run`.
 - `jobs_version`: the number after `--jobs-version` in its command, else 0.
-- A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
+- A host that cannot list its jobs: omit `--jobs`.
 
 Report what's enabled and when it next runs locally. Name and offer to fix each `gaps` and
 `job_check` entry. `watch-status --receipts` adds card versions and views. Say the watch is connected

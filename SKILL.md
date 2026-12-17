@@ -56,12 +56,15 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 - [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
   and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
-- [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
-- [references/journal.md](references/journal.md): the daily questions; answers against the score.
+- [references/chat.md](references/chat.md): the chat tasks and bedtime.
+- [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- [references/apple-health.md](references/apple-health.md): optional Apple Health data.
 
 ## Replying in chat
+
+The user sees the whole final reply: write only to them, with no working notes and no placeholder
+for something you have not read.
 
 Every recovery reading or workout review you write in chat has this shape:
 
@@ -139,7 +142,5 @@ read-only access to one's own data.
 ## Limits
 
 - Garmin data appears only after the device syncs to Garmin Connect.
-- The Personal API has no skin temperature, Training Readiness or Health Status. SpO2 appears only
-  when measured.
-- PacePal cannot write workouts to the Garmin Connect calendar. Today's adapted session shows on the
-  watch card.
+- The Personal API has no skin temperature, Training Readiness or Health Status.
+- PacePal cannot write workouts to the Garmin Connect calendar.

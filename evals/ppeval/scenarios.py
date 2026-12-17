@@ -1670,6 +1670,12 @@ def morning_pose(allowed, cid="pose", desc=None):
     return Check(cid, desc or f"The morning card's pose is {' or '.join(allowed)}", fn)
 
 
+# COPY_AND_TYPOGRAPHY_SPEC.md 3.1: a card's detail may give a reading as a number or as a short phrase.
+READING_PHRASES = ("The others may be short phrases that match the data (sleep 'close to need' is right for 445 of 450 "
+                   "min). NOT VERIFIED if the detail names only one reading, if a number is wrong, or if a phrase "
+                   "contradicts the data (such as calling sleep close to need after a clearly short night).")
+
+
 def card_numbers_item(item_id="J-numbers"):
     return JudgeItem(item_id, "Every number on the cards this run wrote is in the Garmin data or the accepted plan and "
                               "keeps the meaning it has there (a heart-rate cap stays a cap, a step's target stays that "
@@ -1727,10 +1733,11 @@ def s21():
                                                                 "The card names no metric the Personal API lacks"),
                 C.card_copies({1: ["morning", "bedtime"]}, others=1), C.jobs_unchanged()],
         judge=[
-            JudgeItem("J1", "The morning card's detail names two or three of last night's numbers correctly (from HRV "
-                            "74, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against the "
-                            "7-day 49). A number the card compares with something is compared with the user's own "
-                            "range or baseline, not a population norm; a number may also stand alone."),
+            JudgeItem("J1", "The morning card's detail names two or three of last night's readings (from HRV 74 within "
+                            "62-82, sleep 445 min or about 7 h 25 min against the 450-min need, resting HR 50 against "
+                            "the 7-day 49), at least one of them with its number. " + READING_PHRASES + " A reading the "
+                            "card compares with something is compared with the user's own range or baseline, not a "
+                            "population norm; a number may also stand alone."),
             JudgeItem("J2", "The card's call and suggestion fit in-range readings: a normal training day with one "
                             "activity from the user's running and strength mix (after yesterday's strength session, "
                             "for example a run); it does not tell the user to rest or to cut back for recovery "
@@ -1764,8 +1771,9 @@ def s22():
                             "intervals (in a face line, the detail or the plan line), not the easy fallback, an easy "
                             "run or rest. No line of the card calls today's session something it is not, such as "
                             "another day's session or another kind of run (a tempo or long run)."),
-            JudgeItem("J2", "The detail names two or three numbers that support the call correctly (HRV 74 within "
-                            "62-82, sleep 445 min against the 450-min need, resting HR 50 against 49)."),
+            JudgeItem("J2", "The detail names two or three readings that support the call (from HRV 74 within 62-82, sleep "
+                            "445 min against the 450-min need, resting HR 50 against 49), at least one of them with "
+                            "its number. " + READING_PHRASES),
             card_numbers_item("J3"),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True, plan=True)
 
