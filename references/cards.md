@@ -42,7 +42,8 @@ You own today's suggestion; PacePal computes the recovery score from the user's 
 - **`suggest` or `sub`: the second face line.** Prefer `suggest` with one activity and its minutes,
   for example `{"activity": "輕鬆跑", "minutes": "30-45"}`.
 - **`detail`: one paragraph on the reader page.**
-  1. Name the two or three numbers that explain today: the Recovery page already shows all four.
+  1. Name the two or three readings that explain today, at least one with its number. The others may be
+     short phrases the data bears out, such as 「睡眠接近需求」. The Recovery page already shows all four.
   2. Give the suggestion.
   3. If there is a plan, say how the planned session fits.
 - **`plan`.** Only for an accepted session that still applies today.

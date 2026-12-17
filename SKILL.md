@@ -56,8 +56,8 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 - [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
   and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
-- [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
-- [references/journal.md](references/journal.md): the daily questions; answers against the score.
+- [references/chat.md](references/chat.md): the chat tasks and bedtime.
+- [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
 - [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 
