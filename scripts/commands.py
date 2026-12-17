@@ -656,8 +656,7 @@ def poll_wake(args, bridge_factory=None, now=None):
     keeps that no earlier poll handed over, else one whose card did not go out within
     WAKE_POLL_RETRY_SECONDS (once), else `silent <code>`.
 
-    With none of those, a time to look for a late sleep (state.late_sleep) is handed over as a morning
-    wake. Reads only the Bridge token and this machine's state: no `update`, Garmin read or card
+    Reads only the Bridge token and this machine's state: no `update`, Garmin read or card
     write. The event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
     lock while they read Bridge and record what they hand over, so two overlapping runs (a dry run
     and the scheduled hook) never hand over the same wake; the second prints `silent busy`."""
@@ -695,12 +694,7 @@ def _poll_locked(args, token, bridge_factory, now):
     if not fresh and not unfinished:
         if refused is not None or open_wakes != running:
             _save_poll_state(handed, open_wakes)
-        look_at = state.take_late_sleep(now)
-        if look_at is None:
-            return "silent no_new_wake"
-        # Today's card went out without last night's sleep: look for it again. Handed over once, the
-        # next look being its retry.
-        return _wake_line({"reason": "morning_awaiting_sleep", "at": look_at, "id": f"late_sleep_{look_at}"})
+        return "silent no_new_wake"
     wake = (fresh or unfinished)[0]
     if wake["id"] in open_wakes:
         del open_wakes[wake["id"]]  # the one repeat
@@ -709,10 +703,6 @@ def _poll_locked(args, token, bridge_factory, now):
     # Recorded before it is handed over: a wake that cannot be recorded would be handed over again
     # at every run.
     _save_poll_state([i for i in handed if i != wake["id"]] + [wake["id"]], open_wakes)
-    return _wake_line(wake)
-
-
-def _wake_line(wake):
     return "wake " + json.dumps({k: wake[k] for k in ("reason", "at", "id")}, separators=(",", ":"))
 
 

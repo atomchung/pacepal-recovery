@@ -111,6 +111,8 @@ class WaitBridge(support.FakeBridge):
         self.pinned = None
         super().__init__(**kwargs)
         self.wait = None
+        self.recheck = None  # the recheck times the morning card carries
+        self.card_rechecks = True  # False: a Bridge from before morning cards took them
         self.checkin_bodies = []
         self.superseded = []
 
@@ -129,6 +131,11 @@ class WaitBridge(support.FakeBridge):
         data["morning_wait"] = (None if self.wait is None else
                                 {**{k: self.wait[k] for k in ("for_date", "until", "recheck_at", "raise_at", "wakes_used")},
                                  "night_worn": self.wait.get("night_worn")})
+        if self.card_rechecks:
+            shown = self.recheck and data["cards"].get("morning")
+            data["morning_recheck"] = ({"for_date": self.recheck["for_date"],
+                                        "recheck_at": [t for t in self.recheck["recheck_at"] if t > self.now()]}
+                                       if shown else None)
         return data
 
     def watch_says(self, worn, for_date="2026-01-10"):
@@ -176,7 +183,16 @@ class WaitBridge(support.FakeBridge):
             return {"disposition": "superseded", "duplicate": False}
         if not card.get("replace") and current and current.get("for_date") == card["for_date"]:
             return {"ver": current["ver"], "duplicate": True}
+        times = card.get("recheck_at")
+        if times is not None:
+            assert self.card_rechecks and slot == "morning", card
+            assert len(times) <= WAIT_LIMITS["max_rechecks"] and times == sorted(set(times)), card
+            assert all(type(t) is int and self.now() < t < card["expires_at"] for t in times), card
         saved = super().put_card(slot, card)
+        if slot == "morning":
+            kept = self.recheck if self.recheck and self.recheck["for_date"] == card["for_date"] else None
+            self.recheck = (kept if times is None else
+                            {"for_date": card["for_date"], "recheck_at": times} if times else None)
         if slot == "morning" and self.wait and self.wait["for_date"] == card["for_date"]:
             self.wait = None  # a morning card ends the wait
         return saved

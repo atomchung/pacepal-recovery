@@ -322,11 +322,11 @@ def wait_for_sleep(ctx, status, history, host_jobs=None, settle_at=None):
 def late_sleep_task(ctx, status, current):
     """The task that updates today's card now that last night's sleep is in Garmin, or None.
 
-    The card's second line says it lacks the night. After a workout rewrote its text this machine's
-    record does, unless the card has the minutes slept: another machine updated it. A failed read, of
+    The card's second line says it lacks the night. After a workout rewrote its text Wrist Bridge's
+    record of the looks does (late_looks), unless the card has the minutes slept. A failed read, of
     the sleep or of today's workouts while there is another look, leaves the update to the next look."""
     lacks_night = (current.get("sub") in NO_OVERNIGHT_DATA.values()
-                   or (state.late_sleep(ctx.today) is not None
+                   or (late_looks(ctx) is not None
                        and (current.get("recovery_data") or {}).get("sleep_min") is None))
     if (not lacks_night or ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date())
             or state.chat_delivered(ctx.today, SLEEP_UPDATE)):
@@ -343,14 +343,31 @@ def late_sleep_task(ctx, status, current):
     return step
 
 
+def late_looks(ctx):
+    """The times still ahead to look for last night's sleep, or None when today's advice does not lack it.
+
+    Wrist Bridge keeps them with the watch card and wakes the host at each; for a user without a watch
+    this machine keeps them."""
+    if ctx.options.channel == "watch":
+        record = (ctx.status or watch_status(ctx)).get("morning_recheck")
+        mine = isinstance(record, dict) and record.get("for_date") == ctx.today
+        times = record["recheck_at"] if mine else None
+    else:
+        times = state.late_sleep(ctx.today)
+    return None if times is None else [t for t in times if t > ctx.now_ts]
+
+
 def next_late_look(ctx):
     """When a timer host runs the morning job again for a late sleep (local time), or None."""
-    times = late_looks_left(ctx)
-    return ctx.local(times[0]) if times and ctx.options.trigger == "timer" else None
-
-
-def late_looks_left(ctx):
-    return [t for t in state.late_sleep(ctx.today) or [] if t > ctx.now_ts]
+    if ctx.options.trigger != "timer":
+        return None
+    try:
+        times = late_looks(ctx)
+    except errors.BriefError as err:
+        if err.kind not in SWEEP_DROPPED_KINDS:
+            raise
+        return None
+    return ctx.local(times[0]) if times else None
 
 
 def morning_watch(ctx, *, force=False, host_jobs=None, first_card=False):
@@ -466,13 +483,14 @@ def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False,
     if unworn:
         facts["no_overnight_data"] = True
     if update is not None:
-        if not facts["activities_complete"] and late_looks_left(ctx):
+        if not facts["activities_complete"] and late_looks(ctx):
             raise errors.BriefError(errors.TRANSIENT, "today's workouts could not be read for the sleep update")
         facts[SLEEP_UPDATE] = {"current_card": update}
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
     journal_evidence(ctx, facts)
     task = ctx.task("morning_card", ctx.today, facts, expected_slot_ver=slot_revision(status, "morning"),
                     card_lang=card_lang(ctx.options.lang, status), replace=replace,
+                    **({"rechecks": True} if "morning_recheck" in status else {}),
                     **({"first_card": True} if first_card else {}))
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task]), facts
 
@@ -1146,9 +1164,9 @@ _SLEEP_ARRIVED = {"en": "Last night's sleep has arrived. Today's advice is now:"
 
 def late_sleep_copy(text, late_sleep, options, lang):
     """A morning card's chat copy, saying that the night is still to come or has now arrived. Only a host
-    that looks again on its own promises the update: Wrist Bridge sends no morning wake once a card is out."""
+    whose jobs look again promises the update."""
     lang = lang if lang in _SLEEP_PENDING else "en"
-    if late_sleep == "pending" and options.trigger in ("hook", "timer", "cron"):
+    if late_sleep == "pending" and options.trigger in ("webhook", "hook", "timer", "cron"):
         return f"{text}\n{_SLEEP_PENDING[lang]}"
     return f"{_SLEEP_ARRIVED[lang]}\n{text}" if late_sleep == "arrived" else text
 

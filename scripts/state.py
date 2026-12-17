@@ -242,11 +242,12 @@ def save_bedtime_record(night_of, **fields):
 
 
 LATE_SLEEP = "late-sleep.json"
-LATE_SLEEP_GRACE_SECONDS = 30 * 60
 
 
 def late_sleep(day):
-    """The times left to look for this day's late sleep, or None when the day's advice does not lack it."""
+    """The times to look for this day's late sleep, or None when the day's chat summary does not lack it.
+
+    For a user without a watch; the times for a watch card are on Wrist Bridge (morning_recheck)."""
     data = read_json(state_dir() / LATE_SLEEP)
     if not isinstance(data, dict) or data.get("for_date") != day or not isinstance(data.get("times"), list):
         return None
@@ -261,22 +262,6 @@ def clear_late_sleep(day):
     """Forget this day's times; a late answer to yesterday's task leaves today's."""
     if late_sleep(day) is not None:
         (state_dir() / LATE_SLEEP).unlink(missing_ok=True)
-
-
-def take_late_sleep(now):
-    """The latest of the look times that have come by `now`, handed out once with those before it, or None."""
-    path = state_dir() / LATE_SLEEP
-    if not path.exists():
-        return None
-    with locked(path):
-        data = read_json(path)
-        times = [t for t in (data.get("times") if isinstance(data, dict) else None) or [] if type(t) is int]
-        due = [t for t in times if t <= now]
-        if not due:
-            return None
-        write_private_json(path, dict(data, times=[t for t in times if t > now]))
-    # A host that slept through them wakes for a look only while the day can still use it.
-    return max(due) if now - max(due) <= LATE_SLEEP_GRACE_SECONDS else None
 
 
 UPDATE_NOTICE = "update_notice.json"

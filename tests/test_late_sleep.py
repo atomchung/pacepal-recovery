@@ -1,16 +1,13 @@
 """Last night's sleep that reaches Garmin after today's advice went out: the card and the chat are
 updated once. Synthetic Garmin data and an in-memory Bridge; no network."""
 import datetime as dt
-import os
 import unittest
 from unittest.mock import patch
 
 import support
 import test_morning_sleep as mornings  # modules, not their test classes: those would run here again
-import test_wake_poll as polls
-from test_morning_sleep import ADVICE_ONLY, ANSWER, DAY, UNWORN_NIGHT, SeriesGarmin, WaitBridge, ts
+from test_morning_sleep import ADVICE_ONLY, ANSWER, UNWORN_NIGHT, SeriesGarmin, WaitBridge, ts
 
-import commands
 import errors
 import evidence as ev
 import state
@@ -18,9 +15,19 @@ import state
 UPDATED = dict(ANSWER, headline="READY TO RUN")
 
 
+_BRIDGE = WaitBridge.__init__
+
+
+def older_bridge(self, **kwargs):
+    """A Bridge from before morning cards took recheck times."""
+    _BRIDGE(self, **kwargs)
+    self.card_rechecks = False
+
+
 class LateSleepCase(support.CliCase):
     at = mornings.MorningWaitTest.at
     job = mornings.MorningWaitTest.job
+    prepare = mornings.MorningWaitTest.prepare
 
     def answer(self, bridge, garmin, clock, out, answer):
         code, out = self.submit(self.task(out, "morning_card"), answer, now=self.at(bridge, garmin, clock),
@@ -38,7 +45,7 @@ class LateSleepCase(support.CliCase):
 
 class LateSleepCardTest(LateSleepCase):
     def test_the_sleep_replaces_the_card_once_and_then_stays_quiet(self):
-        for trigger in ("hook", "cron", "timer"):
+        for trigger in ("webhook", "hook", "cron", "timer"):
             with self.subTest(trigger):
                 bridge, garmin, _ = self.provisional("10:00", trigger)
                 code, out = self.job(bridge, garmin, "10:20", trigger=trigger)
@@ -64,12 +71,45 @@ class LateSleepCardTest(LateSleepCase):
             self.assertEqual((code, out["status"], len(bridge.put_calls)), (0, "done", before), out)
             self.assertNotIn("chat_mirror", out)
 
-    def test_only_a_host_that_looks_again_promises_the_update(self):
-        for trigger, promised in (("hook", True), ("cron", True), ("timer", True), ("webhook", False)):
+    def test_every_host_sends_bridge_the_same_looks_and_promises_the_update(self):
+        for trigger in ("webhook", "hook", "cron", "timer"):
             with self.subTest(trigger):
-                _, _, out = self.provisional(trigger=trigger)
+                bridge, _, out = self.provisional(trigger=trigger)
                 self.assertIn("No sleep data yet", out["chat_mirror"])
-                self.assertEqual("I'll update this when last night's sleep arrives." in out["chat_mirror"], promised)
+                self.assertIn("I'll update this when last night's sleep arrives.", out["chat_mirror"])
+                self.assertEqual(bridge.put_calls[-1][1]["recheck_at"],
+                                 [ts(c) for c in ("09:20", "10:20", "11:50", "13:50")])
+                self.assertIsNone(state.late_sleep(support.DAY))
+
+    def test_a_bridge_from_before_the_looks_gets_a_card_it_accepts(self):
+        for trigger, promised in (("webhook", False), ("hook", False), ("cron", True), ("timer", True)):
+            with self.subTest(trigger), patch.object(WaitBridge, "__init__", older_bridge):
+                bridge, garmin, out = self.provisional("10:00", trigger)
+                self.assertNotIn("recheck_at", bridge.put_calls[-1][1])
+                self.assertEqual("I'll update this" in out["chat_mirror"], promised)
+                _, out = self.job(bridge, garmin, "10:20", trigger=trigger)
+                self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
+
+    def test_the_full_card_ends_the_looks(self):
+        bridge, garmin, _ = self.provisional("10:00")
+        _, out = self.job(bridge, garmin, "10:20", trigger="hook")
+        self.answer(bridge, garmin, "10:20", out, UPDATED)
+        self.assertEqual(bridge.put_calls[-1][1]["recheck_at"], [])
+        self.assertIsNone(bridge.status()["morning_recheck"])
+
+    def test_a_card_made_again_before_the_sleep_keeps_the_looks(self):
+        bridge, garmin, _ = self.provisional("10:00")
+        _, out = self.prepare(bridge, garmin, "09:00", "--force")
+        self.answer(bridge, garmin, "09:00", out, dict(ADVICE_ONLY, sub="Easy 30min"))
+        self.assertNotIn("recheck_at", bridge.put_calls[-1][1])
+        _, out = self.job(bridge, garmin, "10:20", trigger="hook")
+        self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
+
+    def test_a_first_card_with_the_sleep_asks_for_no_looks(self):
+        bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT, sleep_at="07:00")
+        _, out = self.job(bridge, garmin, "07:20", trigger="hook")
+        self.answer(bridge, garmin, "07:20", out, ANSWER)
+        self.assertNotIn("recheck_at", bridge.put_calls[-1][1])
 
     def test_a_card_too_late_for_another_look_promises_nothing(self):
         bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT)
@@ -85,9 +125,9 @@ class LateSleepCardTest(LateSleepCase):
         _, out = self.job(bridge, garmin, "13:50", trigger="timer")
         self.assertIsNone(out["retry_at"])
 
-    def test_a_fresh_machine_knows_the_card_by_its_label(self):
+    def test_a_card_is_known_by_its_label_when_bridge_has_no_looks(self):
         bridge, garmin, _ = self.provisional("10:00", "cron")
-        state.clear_late_sleep(support.DAY)
+        bridge.recheck = None
         _, out = self.job(bridge, garmin, "10:20", trigger="cron")
         self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
 
@@ -139,14 +179,11 @@ class LateSleepCardTest(LateSleepCase):
                 self.assertIn("T10:20", out["retry_at"])
                 _, out = self.job(bridge, garmin, "10:20", trigger="timer")
                 self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
-                state.clear_late_sleep(support.DAY)
 
     def test_a_card_another_machine_updated_is_left_alone(self):
         bridge, garmin, _ = self.provisional("10:00")
-        times = state.late_sleep(support.DAY)
         _, out = self.job(bridge, garmin, "10:20", trigger="cron")
         self.answer(bridge, garmin, "10:20", out, UPDATED)
-        state.save_late_sleep(support.DAY, times)
         _, out = self.job(bridge, garmin, "12:20", trigger="cron")
         self.assertEqual((out["status"], out["tasks"]), ("done", []))
 
@@ -192,36 +229,7 @@ class LateSleepChatTest(LateSleepCase):
         self.assertEqual(out["tasks"], [])
 
 
-class LateSleepPollTest(support.CliCase):
-    poll = polls.WakePollTest.poll
-
-    def setUp(self):
-        super().setUp()
-        self.http = polls.Transport()
-        token_file = self.root / "wrist-bridge-token"
-        token_file.write_text(polls.TOKEN + "\n")
-        os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(token_file)
-
-    def test_each_look_is_one_morning_wake_after_bridges_own(self):
-        state.save_late_sleep(DAY.isoformat(), [ts("09:20"), ts("10:20")])
-        self.assertEqual(self.poll(now=ts("09:19")), "silent no_new_wake")
-        self.http.reply = {"wakes": [polls.WORKOUT]}
-        self.assertIn(polls.WORKOUT["id"], self.poll(now=ts("09:21")))
-        commands.finish_wake(polls.WORKOUT, {"tasks": []})
-        line = self.poll(now=ts("09:25"))
-        self.assertIn('"reason":"morning_awaiting_sleep"', line)
-        self.assertEqual(self.poll(now=ts("09:30")), "silent no_new_wake")
-        self.assertEqual(self.poll(now=ts("09:25") + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
-        self.assertIn(str(ts("10:20")), self.poll(now=ts("10:20")))
-
-    def test_looks_missed_while_the_host_was_off_become_one_or_none(self):
-        state.save_late_sleep(DAY.isoformat(), [ts("09:20"), ts("10:20")])
-        self.assertIn(str(ts("10:20")), self.poll(now=ts("10:40")))
-        state.save_late_sleep(DAY.isoformat(), [ts("09:20"), ts("10:20")])
-        self.assertEqual(self.poll(now=ts("09:00") + 86400), "silent no_new_wake")
-        self.assertEqual(state.late_sleep(DAY.isoformat()), [])
-        self.assertIsNone(state.late_sleep((DAY + dt.timedelta(days=1)).isoformat()))
-
+class LateSleepTimesTest(unittest.TestCase):
     def test_at_most_four_looks_and_none_late_in_the_day(self):
         zone = ev.timezone(support.TZ)
         looks = lambda clock: ev.late_sleep_times(dt.datetime.fromtimestamp(ts(clock), zone), zone)
