@@ -42,8 +42,13 @@ submit `delivered` once the message is sent.
 
 ## A morning without last night's data
 
-With `no_overnight_data` in a `morning_chat` task, the user did not wear the watch to bed. Say so
-first, then give today's advice from training load, yesterday's workouts and the plan.
+With `no_overnight_data` in a `morning_chat` task, last night's sleep has not reached Garmin. Say so
+first, without saying whether the watch was worn, then give today's advice from training load,
+yesterday's workouts and the plan.
+
+With `sleep_update`, that sleep arrived after this message went out. Open by saying it has arrived,
+then give the updated advice for the rest of the day, counting `today_activities` as done. If the user
+said they feel unwell, the advice stays rest.
 
 ## Bedtime
 

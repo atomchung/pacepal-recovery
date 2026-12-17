@@ -24,7 +24,7 @@ import limits
 import weekly_review as wr
 from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
                            token_source)
-from cards import build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
+from cards import NO_OVERNIGHT_DATA, build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
 from protocol import Step, action, new_task, run_result
@@ -34,6 +34,7 @@ BEDTIME_RESIZE_MINUTES = 15  # a bedtime card is sized again when the in-bed tim
 OUTDATED = "setup_outdated"  # the update notice task kind
 REPLACED = "pairing_replaced"  # the task kind: another assistant took over the watch
 VERIFIED = "setup_verified"  # the task kind, and its slot in the chat ledger: the first scheduled run's report
+SLEEP_UPDATE = "sleep_update"  # in a morning task's evidence: the sleep came after today's advice went out
 BLOCKED = "job_blocked"  # the task kind: a scheduled run stopped on something only the user can fix
 # The failure reports (errors.BriefError.report) a scheduled run cannot get past on its own, and the
 # client whose first use in a run shows each one fixed.
@@ -318,6 +319,40 @@ def wait_for_sleep(ctx, status, history, host_jobs=None, settle_at=None):
     return stop, recheck
 
 
+def late_sleep_task(ctx, status, current):
+    """The task that updates today's card now that last night's sleep is in Garmin, or None.
+
+    The card's second line says it lacks the night. After a workout rewrote its text this machine's
+    record does, unless the card has the minutes slept: another machine updated it. A failed read, of
+    the sleep or of today's workouts while there is another look, leaves the update to the next look."""
+    lacks_night = (current.get("sub") in NO_OVERNIGHT_DATA.values()
+                   or (state.late_sleep(ctx.today) is not None
+                       and (current.get("recovery_data") or {}).get("sleep_min") is None))
+    if (not lacks_night or ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date())
+            or state.chat_delivered(ctx.today, SLEEP_UPDATE)):
+        return None
+    try:
+        history = ev.sleep_history(ctx.garmin, ctx.now.date())
+        if not ev.sleep_arrived(history["last"]):
+            return None
+        step, _ = morning_card_task(ctx, status, history, replace=True, update=visible_card(current))
+    except errors.BriefError as err:
+        if err.kind not in SWEEP_DROPPED_KINDS or err.report in BLOCKED_REASONS:
+            raise
+        return None
+    return step
+
+
+def next_late_look(ctx):
+    """When a timer host runs the morning job again for a late sleep (local time), or None."""
+    times = late_looks_left(ctx)
+    return ctx.local(times[0]) if times and ctx.options.trigger == "timer" else None
+
+
+def late_looks_left(ctx):
+    return [t for t in state.late_sleep(ctx.today) or [] if t > ctx.now_ts]
+
+
 def morning_watch(ctx, *, force=False, host_jobs=None, first_card=False):
     """Morning card evidence for the agent, after the wait for last night's sleep.
 
@@ -327,8 +362,13 @@ def morning_watch(ctx, *, force=False, host_jobs=None, first_card=False):
     today = ctx.today
     current = slot_card(status, "morning", today)
     if current and not force:
-        return Step.stopped("morning", done("already_published", "today's morning card is on Wrist Bridge"),
+        update = late_sleep_task(ctx, status, current)
+        if update is not None:
+            return update
+        step = Step.stopped("morning", done("already_published", "today's morning card is on Wrist Bridge"),
                             ver=current.get("ver"), card=visible_card(current))
+        step.retry_at = next_late_look(ctx)
+        return step
     if not force and slot_checked_in(status, "morning", today):
         return Step.stopped("morning", done("already_done", f"the morning slot for {today} is closed"))
     garmin = ctx.garmin
@@ -369,9 +409,16 @@ def chat_recheck_times(ctx, settle_at=None):
 def morning_chat(ctx, *, force=False):
     """Morning summary evidence for a chat message."""
     today = ctx.today
+    update, history = False, None
     if not force and state.chat_delivered(today, "morning"):
-        return Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
-    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, withhold=False,
+        if state.late_sleep(today) is not None and not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
+            history = ev.sleep_history(ctx.garmin, ctx.now.date())
+            update = ev.sleep_arrived(history["last"])
+        if not update:
+            step = Step.stopped("morning", done("already_sent", f"the morning summary for {today} was delivered"))
+            step.retry_at = next_late_look(ctx)
+            return step
+    facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history, withhold=False,
                        apple_health_path=ctx.options.apple_health,
                        apple_health_status=ctx.options.apple_health_status)
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), today)
@@ -401,22 +448,27 @@ def morning_chat(ctx, *, force=False):
         return Step.stopped("morning", later("awaiting_data", "Garmin has no readings for this morning yet"))
     journal_evidence(ctx, facts)
     context_evidence(ctx, facts, chat=True)
-    facts.update(daily_chat(ctx, facts))
+    facts.update({SLEEP_UPDATE: {}} if update else daily_chat(ctx, facts))
     task = ctx.task("morning_chat", today, facts)
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
 
-def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False, first_card=False):
-    """The morning card task and its evidence; unworn: the card says last night has no data.
+def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False, first_card=False, update=None):
+    """The morning card task and its evidence; unworn: the card says last night's sleep has not arrived.
+    update: the card as it went out without that sleep, which this one replaces.
     first_card: made in the chat before the morning run, which then finds it published."""
     facts = ev.morning(ctx.garmin, ctx.tz, ctx.now, history=history,
                        apple_health_path=ctx.options.apple_health,
                        apple_health_status=ctx.options.apple_health_status)
-    # A card carries no sync hint: a usual wearer waited for sleep or left the watch off, and someone
+    # A card carries no sync hint: a usual wearer waited for sleep already, and someone
     # who rarely records sleep, or a card made from the chat, goes without it.
     facts.pop("overnight_upload_pending")
     if unworn:
         facts["no_overnight_data"] = True
+    if update is not None:
+        if not facts["activities_complete"] and late_looks_left(ctx):
+            raise errors.BriefError(errors.TRANSIENT, "today's workouts could not be read for the sleep update")
+        facts[SLEEP_UPDATE] = {"current_card": update}
     facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
     journal_evidence(ctx, facts)
     task = ctx.task("morning_card", ctx.today, facts, expected_slot_ver=slot_revision(status, "morning"),
@@ -730,6 +782,8 @@ def morning_flow(ctx, host_jobs=None):
     else:
         step = morning_watch(ctx, host_jobs=host_jobs)
         steps = [step]
+        if any(SLEEP_UPDATE in t["evidence"] for t in step.tasks):
+            return steps  # a workout task would hold the version of the card this one replaces
         settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
         if settled and "bedtime" in ctx.options.services:
             steps.append(bedtime_watch(ctx))
@@ -839,9 +893,12 @@ def after_morning_card(ctx, task, *, stopped=False):
     that did not go out (stopped) leaves them to the submit of the card that did. Each is a sweep: a
     transient Garmin failure in one leaves the card's copy and the other in the result."""
     steps = []
+    late = SLEEP_UPDATE in task["evidence"]  # tonight's time was sized without the night; the questions went out then
     if ctx.options.channel == "watch" and "bedtime" in ctx.options.services:
         unworn = bool(task["evidence"].get("no_overnight_data"))
-        sweep(steps, "bedtime", lambda: [bedtime_watch(ctx, unworn=unworn)])
+        sweep(steps, "bedtime", lambda: [bedtime_watch(ctx, unworn=unworn, resize=late)])
+    if late:
+        return steps
     if not stopped and ctx.today == task["for_date"]:
         def chat():
             step = Step([])
@@ -1081,6 +1138,21 @@ def review_questions(facts, lang):
                      for f in facts)
 
 
+_SLEEP_PENDING = {"en": "I'll update this when last night's sleep arrives.", "zht": "收到昨晚的睡眠後會再更新。",
+                  "zhs": "收到昨晚的睡眠后会再更新。"}
+_SLEEP_ARRIVED = {"en": "Last night's sleep has arrived. Today's advice is now:",
+                  "zht": "收到昨晚的睡眠了，今天的建議更新為：", "zhs": "收到昨晚的睡眠了，今天的建议更新为："}
+
+
+def late_sleep_copy(text, late_sleep, options, lang):
+    """A morning card's chat copy, saying that the night is still to come or has now arrived. Only a host
+    that looks again on its own promises the update: Wrist Bridge sends no morning wake once a card is out."""
+    lang = lang if lang in _SLEEP_PENDING else "en"
+    if late_sleep == "pending" and options.trigger in ("hook", "timer", "cron"):
+        return f"{text}\n{_SLEEP_PENDING[lang]}"
+    return f"{_SLEEP_ARRIVED[lang]}\n{text}" if late_sleep == "arrived" else text
+
+
 # (action step, result) of a card put on the watch -> the card's slot in the chat copy. A quiet
 # rewrite of today's advice (morning_refresh) stays on the long-press and is not copied.
 _MIRRORED = {("morning", "published"): "morning", ("activity", "published"): "day",
@@ -1097,6 +1169,7 @@ def chat_mirror(ctx, actions, lang):
     options = ctx.options
     if options.channel != "watch" or not options.trigger or not options.mirror_chat:
         return None
-    texts = [mirror_text(_MIRRORED[(a["step"], a["result"])], a["card"], a["ver"], lang)
+    texts = [late_sleep_copy(mirror_text(_MIRRORED[(a["step"], a["result"])], a["card"], a["ver"], lang),
+                             a.get("late_sleep"), options, lang)
              for a in actions if (a["step"], a["result"]) in _MIRRORED and a.get("card") and a.get("ver")]
     return "\n\n".join(texts) or None

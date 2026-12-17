@@ -103,9 +103,18 @@ _INPUT = {
 _NO_OVERNIGHT_DATA_CARD = {
     "publish": {"required": ["detail", "headline"],
                 "optional": ["state", "plan"],
-                "rules": ["The watch says there is no data for last night: it writes the face's second line and "
-                          "opens detail with it, so keep detail to 35 characters with Chinese, 61 otherwise."]},
+                "rules": ["The program writes the face's second line and opens detail: last night's sleep has not "
+                          "arrived. Keep detail to 34 characters with Chinese, 61 otherwise."]},
     "skip": _INPUT["morning_card"]["skip"],
+}
+# Last night's sleep came after today's card went out without it.
+_SLEEP_UPDATE_CARD = {
+    "publish": dict(_INPUT["morning_card"]["publish"], rules=_INPUT["morning_card"]["publish"]["rules"] + [
+        "This replaces sleep_update.current_card, written before last night's sleep arrived. Judge the rest of the "
+        "day: today_activities are done.",
+        "Keep what the user asked for since: a current_card that rests them because they feel unwell stays a rest, "
+        "whatever the night shows."]),
+    "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is, without the night."]},
 }
 for _chat in CHAT_KINDS:
     _INPUT[_chat] = {
@@ -170,6 +179,8 @@ def input_shape(kind, conversation=False, evidence=None):
     accepted = _INPUT[kind]
     if kind == "morning_card" and (evidence or {}).get("no_overnight_data"):
         accepted = _NO_OVERNIGHT_DATA_CARD
+    elif kind == "morning_card" and "sleep_update" in (evidence or {}):
+        accepted = _SLEEP_UPDATE_CARD
     by_decision = dict(accepted, delivered=_CONVERSATION_DELIVERED) if conversation else accepted
     fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
     return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
