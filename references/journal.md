@@ -33,8 +33,8 @@ or in a separate `journal_chat` message after the morning card. Write that messa
 
 Submit `delivered` once it is sent. Nobody is reminded: an unanswered day stays blank, and the next
 morning asks only its own questions. Today's advice never waits for answers. When a conversation
-returns to questions left open, `journal today` lists the ones still open with their words; ask
-those as written.
+returns to questions left open, `journal today` lists the ones still open with their words; read
+its whole output and ask those as written, options included.
 
 ## Recording answers
 

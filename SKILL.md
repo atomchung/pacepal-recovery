@@ -49,7 +49,7 @@ End a conversation's final reply with any `face_update`, in the user's language.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
+Each command is `python3 scripts/brief.py …` and takes `--help`. Read when needed:
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
@@ -58,13 +58,13 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks and bedtime.
 - [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
-- [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [references/plan.md](references/plan.md): a weekly plan, only when the user asks.
 - [references/apple-health.md](references/apple-health.md): optional Apple Health data.
 
 ## Replying in chat
 
-The user sees the whole final reply: write only to them, with no working notes and no placeholder
-for something you have not read.
+The user sees the whole final reply: start with your first words to them, not a note to yourself, and
+leave no placeholder for what you have not read.
 
 Every recovery reading or workout review you write in chat has this shape:
 

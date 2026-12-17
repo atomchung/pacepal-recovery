@@ -14,12 +14,12 @@ Run `onboarding --host KIND` before your first setup reply and after each step, 
 user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
 
 Show progress in the user's language: the current stage's steps as a numbered list, each other
-stage in one line. Name stages as PacePal's, such as "PacePal × Garmin API", not as Garmin features.
+stage in one line. Name stages as PacePal's, such as "PacePal × Garmin API".
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request, its steps and its `reply_options`; the rest
-  goes before it, in short. A reply with a pairing code leaves the readings and the jobs for the reply
-  after the watch takes the code.
+  goes before it, in short. With a pairing code, the rest is at most one line on the cards waiting for
+  it.
 - `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
 **Reply options.** Offer them as the host's tappable choices ([hosts.md](hosts.md)), else as short
@@ -39,8 +39,8 @@ host job IDs. Keep credentials, codes and health readings out.
 2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
 3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape. A user who
-wanted one reading is done.
+Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
+path: with the jobs, in the reply after the code). A user who wanted one reading is done.
 
 ## Pair the watch
 
