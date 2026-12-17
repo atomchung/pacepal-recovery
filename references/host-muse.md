@@ -2,12 +2,7 @@
 
 Pass `--host muse` to `onboarding`, `pair` and `setup`.
 
-- **Garmin key.** A custom connector; `brief.py` gets a token instead (below).
-- **Bridge token.** The file `pair --wait` writes.
-- **Jobs.** Scheduled tasks and one hook.
-- **Workout recap.** The hook's wake (below).
-- **User approval.** Each of three sites, once, in chat.
-- **Daily questions.** One question per message with tappable options (below).
+Jobs are scheduled tasks and one hook, whose wake brings the workout recap.
 
 These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
 them. When Muse's own card says otherwise, follow the card.
