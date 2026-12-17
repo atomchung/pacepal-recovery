@@ -167,7 +167,8 @@ def in_conversation(kind, options):
 def recovery_reply(facts):
     """Keep measured history separate from any target the assistant proposes."""
     reply = {
-        "opening": "One short line with status and ONE concrete activity or rest for today.",
+        "opening": "One short line: status and a single activity or rest, chosen with yesterday's workout "
+                   "and the plan in mind. Skip lists of alternatives or examples.",
         "evidence": "Then up to three short lines: data date and sleep vs need, HRV vs range, resting HR vs usual. "
                     "Leave additional readings for follow-up. Safety guidance takes priority.",
         "load": "Typical training-day load is a historical median. Label any proposed load target or cap "

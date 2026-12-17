@@ -76,6 +76,9 @@ class Records(CliCase):
         self.assertEqual(facts["planned_sessions"], original["planned_sessions"])
         self.assertTrue(facts["external_review"][0]["same_load_end_drop"])
         self.assertNotIn("Private", str(facts["external_review"]))
+        morning = self.task(self.ok("morning", "--channel", "chat", "--tz", TZ,
+                                    "--now", DAY + "T09:00+08:00"), "morning_chat")
+        self.assertEqual(morning["evidence"]["reply_guide"], facts["reply_guide"])
         garmin = FakeGarmin(acts=[workout(8801, "16:00")])
         task = self.task(self.ok("activity", "--channel", "chat", *args, garmin=garmin))
         self.assertEqual(task["evidence"]["external_review"], facts["external_review"])
