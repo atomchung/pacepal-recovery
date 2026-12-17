@@ -206,7 +206,6 @@ def morning_card(ctx, task, decision, data):
     update = orch.SLEEP_UPDATE in task["evidence"]
     if decision == "skip" and update:
         state.record_chat(today, orch.SLEEP_UPDATE)
-        state.clear_late_sleep(task["for_date"])
         return Step([action("morning", "unchanged")])
     if decision == "skip":
         ctx.bridge.check_in("morning", today, "quiet", "skipped")
@@ -221,27 +220,22 @@ def morning_card(ctx, task, decision, data):
     numbers = None if unworn else morning_recovery_data(task["evidence"], fields["recovery_score"])
     card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, numbers=numbers)
     payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
+    looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
+    if snap.get("rechecks") and (looks or snap.get("replace")):
+        payload["recheck_at"] = looks  # Wrist Bridge wakes the host at these; none ends the earlier card's
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
         step = Step.stopped("morning", outcome)
         step.retry_at = orch.next_late_look(ctx)
         return step
-    looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
-    late_sleep = "arrived" if update else "pending" if looks else None
+    # A host with no schedule of its own looks again only when Wrist Bridge wakes it.
+    looked_for = looks and (snap.get("rechecks") or ctx.options.trigger in ("timer", "cron"))
+    late_sleep = "arrived" if update else "pending" if looked_for else None
     step = Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card,
                         late_sleep=late_sleep)])
-    if unworn:
-        look_for_late_sleep(ctx, step, looks)
-    else:
-        state.clear_late_sleep(task["for_date"])
+    if looks and ctx.options.trigger == "timer":
+        step.retry_at = ctx.local(looks[0])
     return step
-
-
-def look_for_late_sleep(ctx, step, looks):
-    """Today's advice went out without last night's sleep: keep the times to look for it again
-    (evidence.late_sleep_times), and tell a timer host the first."""
-    state.save_late_sleep(ctx.today, looks)
-    step.retry_at = orch.next_late_look(ctx)
 
 
 def published_score(task, step):
@@ -442,7 +436,9 @@ def chat(ctx, task, decision):
                                                if kind == "activity_chat" else {}))])
     if (kind == "morning_chat" and facts.get("no_overnight_data") and decision == "delivered"
             and task["for_date"] == ctx.today):
-        look_for_late_sleep(ctx, done_step, ev.late_sleep_times(ctx.now, ctx.tz))
+        # Today's summary went out without last night's sleep: keep the times to look for it again.
+        state.save_late_sleep(ctx.today, ev.late_sleep_times(ctx.now, ctx.tz))
+        done_step.retry_at = orch.next_late_look(ctx)
     elif kind == "morning_chat":
         state.clear_late_sleep(task["for_date"])
     elif kind == "journal_chat":  # a timer host schedules from the run's last result, which this may be
