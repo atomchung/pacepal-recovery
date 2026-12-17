@@ -18,6 +18,7 @@ import errors
 import evidence as ev
 import face_update
 import services
+import external_records
 import private_context
 import state
 import limits
@@ -388,6 +389,7 @@ def morning_chat(ctx, *, force=False):
     journal_evidence(ctx, facts)
     context_evidence(ctx, facts, chat=True)
     facts.update(daily_chat(ctx, facts))
+    external_records.enrich(facts, ctx.now)
     task = ctx.task("morning_chat", today, facts)
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task])
 
@@ -698,6 +700,7 @@ def activity_chat(ctx, *, activity_id=None, catch_up=False):
     facts.pop("pending")
     activity_context(ctx, None, facts, ctx.plan())
     context_evidence(ctx, facts, chat=True)
+    external_records.enrich(facts, ctx.now)
     task = ctx.task("activity_chat", today, facts)
     return Step([action("activity", "awaiting_agent", activity_id=str(facts["activity"]["id"]),
                         task_id=task["task_id"])], [task])

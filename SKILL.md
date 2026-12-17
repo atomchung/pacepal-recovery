@@ -1,6 +1,6 @@
 ---
 name: pacepal-recovery
-description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, or when the user feels unwell or asks whether to train today.
+description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, external records, or when the user feels unwell or asks whether to train today.
 ---
 
 # PacePal recovery
@@ -49,28 +49,30 @@ End a conversation's final reply with any `face_update`, in the user's language.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
+Run `python3 scripts/brief.py …`. Each command takes `--help`.
 
 - [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
-- [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
-  and approvals.
+- [references/hosts.md](references/hosts.md): host credentials, jobs and approvals.
 - [references/cards.md](references/cards.md): the watch card tasks.
 - [references/chat.md](references/chat.md): the chat tasks, bedtime and journal answers.
-- [references/journal.md](references/journal.md): the daily questions; answers against the score.
+- [references/journal.md](references/journal.md): daily questions and answers.
 - [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- [references/records.md](references/records.md): importing or reviewing external records.
+- [references/apple-health.md](references/apple-health.md): optional Apple Health data.
 
 ## Replying in chat
 
-Every recovery reading or workout review you write in chat has this shape:
+Use one short sentence per line, separated by line breaks. For a recovery reading:
 
-1. **Line 1:** the status and today's advice. In a review, what was recorded.
-2. **Line 2:** the date of the data, then the numbers against the user's ranges.
-3. **At most two more short lines:** the reason, or a labelled estimate.
+1. Status and one recommendation that fits yesterday's activity.
+2. Data date and sleep against need.
+3. HRV against the personal range and resting HR against its 7-day average.
+4. One short reason if needed. Save other readings for follow-up questions.
 
-Each line is one or two sentences. Then any weekly review and daily questions; more detail only when
-it helps. A reported symptom replaces this shape with the one under Safety.
+For workout reviews, lead with what was recorded, then dated comparisons and a reason or
+labelled estimate, up to four short lines per workout. Weekly reviews and questions follow.
+Reported symptoms take the Safety format instead.
 
 ## Safety
 
@@ -95,11 +97,9 @@ symptom details out of watch text.
 - **Two readings outside the user's range mean an easy day.** Two or more in
   `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
   bring back intensity.
-- **Give one recommendation for today.** Build it from last night, yesterday and the accepted
-  plan. When there is a plan, fit today's session into the advice, for example its easy fallback
+- **Fit the recommendation to last night and today's accepted session**, for example its easy fallback
   after a short night. Give alternatives only when asked.
-- **Give last night's readings in a recovery reply.** Sleep against need, HRV against its
-  range, resting HR against its 7-day average; name a missing one as missing, with no value, and
+- **Missing readings.** Name a missing one as missing, with no value, and
   leave it off cards. Skip a metric the watch does not record: a null SpO2 is not "0%". Do not
   guess why a night has no data.
   - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest

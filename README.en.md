@@ -12,6 +12,10 @@ The setup steps live in one place, on the website: [PacePal setup](https://pacea
 
 Copy the start message from step 1 of PacePal's settings in the Connect IQ app and paste it into your own assistant. It walks you through the PacePal × Garmin API key, pairing the watch and the daily schedule.
 
+## Importing a record
+
+Ask the assistant to save one workout or night of sleep from a service you have authorized, or supply a [JSON record](references/records.md). Ask to list, compare or remove local copies in your private workspace. Comparisons stay separate from Garmin totals and watch cards.
+
 ## Privacy and terms
 
 - Your Garmin key stays in your assistant's private secrets; keep it out of chat. What Wrist Bridge keeps and how to delete it: [Wrist Bridge privacy](https://wrist-bridge-production.up.railway.app/privacy?lang=en).

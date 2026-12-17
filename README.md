@@ -12,6 +12,10 @@ PacePal 恢復助理在你自己的 AI 助理裡執行，例如 Grok Bot、ChatG
 
 在手機 Connect IQ App 的 PacePal 設定複製第 1 步的開始訊息，貼給自己的助理。助理會一步步帶你完成 PacePal × Garmin API 金鑰、手錶配對和每天的排程。
 
+## 匯入其他服務的紀錄
+
+可請助理「把昨天的重訓存到 PacePal，和上次比較」。助理從你已授權的服務讀取一筆紀錄，也能使用[指定格式的 JSON](references/records.md)。支援活動、實睡時間與重訓逐組紀錄。副本留在助理的私人工作區，可請它列出或移除。比較結果只供私人聊天參考，不會加進 Garmin 總量或寫到手錶。
+
 ## 隱私與條款
 
 - Garmin 金鑰留在助理的私密設定，不要貼到聊天。Wrist Bridge 存什麼、怎麼刪除，見 [Wrist Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)。
