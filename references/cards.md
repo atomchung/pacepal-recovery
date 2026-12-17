@@ -56,9 +56,9 @@ You own today's suggestion; PacePal computes the recovery score from the user's 
 A suggestion creates no scheduled session and no missed workout. An empty activity mix does not
 establish a habit.
 
-**Without last night's data.** With `no_overnight_data` in the evidence, the user did not wear the
-watch to bed. Base today on training load, yesterday's workouts, the plan and journal answers, and
-write only the advice: the card already says the data is missing.
+**Without last night's data.** With `no_overnight_data` in the evidence, last night's sleep
+has not reached Garmin: late, or never recorded. Base today on training load, yesterday's workouts,
+the plan and journal answers, and write only the advice: the card already says so.
 
 **Choosing `skip`.** Choose it only when no card should appear today. A day the user is unwell still
 gets a card: today's advice without training, as the Safety section of SKILL.md says.

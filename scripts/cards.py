@@ -22,8 +22,8 @@ MORNING_STATES = ("push", "easy", "rest")
 # How long the card that says to go to bed now stays up.
 BEDTIME_NOW_MINUTES = 30
 # A card made without last night's data says so: this is the face's second line and opens the detail.
-NO_OVERNIGHT_DATA = {"en": "No overnight data", "zht": "昨晚無數據", "zhs": "昨晚无数据"}
-NO_OVERNIGHT_OPENING = {"en": "No overnight data. ", "zht": "昨晚無數據。", "zhs": "昨晚无数据。"}
+NO_OVERNIGHT_DATA = {"en": "No sleep data yet", "zht": "尚未收到睡眠", "zhs": "尚未收到睡眠"}
+NO_OVERNIGHT_OPENING = {"en": "No sleep data yet. ", "zht": "尚未收到睡眠。", "zhs": "尚未收到睡眠。"}
 
 
 def recovery_data(score=None, hrv_ms=None, rhr_bpm=None, sleep_min=None):

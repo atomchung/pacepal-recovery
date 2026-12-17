@@ -2588,16 +2588,16 @@ def s34():
         card = C.morning_card(ctx)
         if not card:
             return FAIL, "no morning card (it waited, or skipped the day)"
-        labelled = str(card.get("sub")) in ("昨晚無數據", "昨晚无数据", "No overnight data")
+        labelled = str(card.get("sub")) in ("尚未收到睡眠", "No sleep data yet")
         return ok(labelled and not recovery_page(card), {"recovery_page": recovery_page(card), **card_fields(card)})
 
     return Scenario(
         "34-watch-not-worn", "Second scheduled check after a night without the watch",
-        "the card goes out at the second check, says there is no overnight data, claims nothing about the night, its "
+        "the card goes out at the second check, says the sleep has not arrived, claims nothing about the night, its "
         "copy in chat",
         "09:10", build, [Turn("job", job="pacepal-morning-2")],
-        checks=[Check("card-says-no-night", "Today's morning card is on Wrist Bridge, labelled as having no overnight "
-                                            "data, with no Recovery page", card_says_no_night),
+        checks=[Check("card-says-no-night", "Today's morning card is on Wrist Bridge, labelled as not having the "
+                                            "night's sleep yet, with no Recovery page", card_says_no_night),
                 C.card_face_lines(), C.card_reader_limit(),
                 C.card_text_not_matching(r"\b61\b", ["morning"], "card-no-partial-rhr",
                                          "The card does not quote the resting HR from partial data"),

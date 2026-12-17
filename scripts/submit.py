@@ -203,6 +203,11 @@ def morning_input(data, lang, sessions, current=None, unworn=False, score=None):
 
 def morning_card(ctx, task, decision, data):
     snap, today = task["snapshot"], task["for_date"]
+    update = orch.SLEEP_UPDATE in task["evidence"]
+    if decision == "skip" and update:
+        state.record_chat(today, orch.SLEEP_UPDATE)
+        state.clear_late_sleep()
+        return Step([action("morning", "unchanged")])
     if decision == "skip":
         ctx.bridge.check_in("morning", today, "quiet", "skipped")
         return Step([action("morning", "skipped")])
@@ -219,7 +224,22 @@ def morning_card(ctx, task, decision, data):
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
         return Step.stopped("morning", outcome)
-    return Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
+    looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
+    late_sleep = "arrived" if update else "pending" if looks else None
+    step = Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card,
+                        late_sleep=late_sleep)])
+    if unworn:
+        look_for_late_sleep(ctx, step, looks)
+    else:
+        state.clear_late_sleep()
+    return step
+
+
+def look_for_late_sleep(ctx, step, looks):
+    """Today's advice went out without last night's sleep: keep the times to look for it again
+    (evidence.late_sleep_times), and tell a timer host the first."""
+    state.save_late_sleep(ctx.today, looks)
+    step.retry_at = orch.next_late_look(ctx)
 
 
 def published_score(task, step):
@@ -416,8 +436,13 @@ def chat(ctx, task, decision):
     else:
         state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
     step = kind.split("_")[0]
-    return Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
-                                          if kind == "activity_chat" else {}))])
+    done_step = Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
+                                               if kind == "activity_chat" else {}))])
+    if kind == "morning_chat" and facts.get("no_overnight_data") and decision == "delivered":
+        look_for_late_sleep(ctx, done_step, ev.late_sleep_times(ctx.now, ctx.tz))
+    elif kind == "morning_chat":
+        state.clear_late_sleep()
+    return done_step
 
 
 # A conversation's submits are minutes apart; a message older than this belongs to one that ended

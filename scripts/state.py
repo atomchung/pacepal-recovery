@@ -241,6 +241,41 @@ def save_bedtime_record(night_of, **fields):
         return record
 
 
+LATE_SLEEP = "late-sleep.json"
+
+
+def late_sleep(day):
+    """The times left to look for this day's late sleep, or None when the day's advice does not lack it."""
+    data = read_json(state_dir() / LATE_SLEEP)
+    if not isinstance(data, dict) or data.get("for_date") != day or not isinstance(data.get("times"), list):
+        return None
+    return [t for t in data["times"] if type(t) is int]
+
+
+def save_late_sleep(day, times):
+    write_private_json(state_dir() / LATE_SLEEP, {"for_date": day, "times": times})
+
+
+def clear_late_sleep():
+    (state_dir() / LATE_SLEEP).unlink(missing_ok=True)
+
+
+def take_late_sleep(now):
+    """The latest of the look times that have come by `now`, handed out once with those before it, or None."""
+    path = state_dir() / LATE_SLEEP
+    if not path.exists():
+        return None
+    with locked(path):
+        data = read_json(path)
+        times = [t for t in (data.get("times") if isinstance(data, dict) else None) or [] if type(t) is int]
+        due = [t for t in times if t <= now]
+        if not due:
+            return None
+        write_private_json(path, dict(data, times=[t for t in times if t > now]))
+    # A host that slept through them wakes for a look only while the day can still use it.
+    return max(due) if now - max(due) <= 3600 else None
+
+
 UPDATE_NOTICE = "update_notice.json"
 
 
