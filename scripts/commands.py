@@ -1,6 +1,7 @@
 """Setup, teardown, onboarding, check, watch status, wake, coach and journal commands."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -532,6 +533,9 @@ WAKE_POLL_LOCK = "wake-poll.lock"
 # again) or a wake registration ends the pause.
 WAKE_POLL_REFUSED_PAUSE_SECONDS = 3600
 WAKE_POLL_IDS_KEPT = 32
+# A wake whose run did not finish is handed over once more after this many hook intervals (15 minutes).
+# Bridge keeps a wake for 30 minutes, so the repeat still finds it.
+WAKE_POLL_RETRY_SECONDS = 3 * services.HOOK_INTERVAL_SECONDS
 _SILENT_CODES = {errors.RATE_LIMIT: "rate_limited", errors.TRANSIENT: "bridge_unreachable",
                  errors.CONFIG: "config", errors.INTERNAL: "internal"}
 
@@ -546,23 +550,74 @@ def _poll_state():
     saved = saved if isinstance(saved, dict) else {}
     handed = [i for i in saved.get("handed") or [] if isinstance(i, str)]
     refused = saved.get("refused") if isinstance(saved.get("refused"), dict) else None
-    return handed, refused
+    running = saved.get("running") if isinstance(saved.get("running"), dict) else {}
+    running = {i: w for i, w in running.items() if isinstance(w, dict) and type(w.get("at")) is int}
+    return handed, refused, running
+
+
+def _save_poll_state(handed, running, refused=None):
+    """handed: the wake ids given to the hook. running: those whose run has not finished, by id, with
+    when they were handed over and their reason. refused: the pause a refused token started."""
+    state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {
+        "handed": handed[-WAKE_POLL_IDS_KEPT:], **({"running": running} if running else {}),
+        **({"refused": refused} if refused is not None else {})})
+
+
+@contextlib.contextmanager
+def _poll_lock(wait=0):
+    """Hold the poll state for one change; yields False when another run holds it past `wait` seconds."""
+    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+        yield True
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def finish_wake(event):
+    """A `run webhook` for this event finished, so `wake poll` does not hand its wake over again. An
+    event without an id ends every open wake of its reason. Never raises: the worst case is one repeat,
+    and a repeated run finds nothing new."""
+    if not (state.state_dir() / WAKE_POLL_STATE).exists():
+        return
+    try:
+        with _poll_lock(wait=5) as held:
+            if not held:
+                return
+            handed, refused, running = _poll_state()
+            wake_id = event.get("id")
+            kept = {i: w for i, w in running.items()
+                    if (i != wake_id if wake_id else w.get("reason") != event["reason"])}
+            if kept != running:
+                _save_poll_state(handed, kept, refused)
+    except OSError:
+        pass
 
 
 def end_wake_poll_pause():
     """Pairing again or registering the wake gives the hook a token worth asking with: drop the
     pause a refused token started. The handed-over wake ids stay."""
     try:
-        handed, refused = _poll_state()
+        handed, refused, running = _poll_state()
         if refused is not None:
-            state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {"handed": handed})
+            _save_poll_state(handed, running)
     except OSError:
         pass  # no state to change: the pause also ends on its own, or with a new token
 
 
 def poll_wake(args, bridge_factory=None, now=None):
     """`wake poll`, the host hook's check: one line, `wake <event JSON>` for the oldest wake Bridge
-    keeps that no earlier poll handed over, else `silent <code>`.
+    keeps that no earlier poll handed over, else one whose run did not finish within
+    WAKE_POLL_RETRY_SECONDS (once), else `silent <code>`.
 
     Reads only the Bridge token and its own state file: no `update`, Garmin read or card write. The
     event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
@@ -573,20 +628,12 @@ def poll_wake(args, bridge_factory=None, now=None):
              or state.read_private_text(state.bridge_token_file(args.token_file)))
     if not token:
         return "silent no_token"
-    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return "silent busy"
-        return _poll_locked(args, token, bridge_factory, now)
-    finally:
-        os.close(fd)  # releases the lock
+    with _poll_lock() as held:
+        return _poll_locked(args, token, bridge_factory, now) if held else "silent busy"
 
 
 def _poll_locked(args, token, bridge_factory, now):
-    path = state.state_dir() / WAKE_POLL_STATE
-    handed, refused = _poll_state()
+    handed, refused, running = _poll_state()
     mark = _token_mark(token)
     if (refused is not None and refused.get("token") == mark and type(refused.get("at")) is int
             and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
@@ -596,18 +643,26 @@ def _poll_locked(args, token, bridge_factory, now):
         wakes = client.wakes()
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
-            state.write_private_json(path, {"handed": handed, "refused": {"at": now, "token": mark}})
+            _save_poll_state(handed, running, {"at": now, "token": mark})
             return "silent token_refused"
         return "silent " + _SILENT_CODES.get(err.kind, "error")
     fresh = sorted((w for w in wakes if w["id"] not in handed), key=lambda w: (w["at"], w["reason"]))
-    if not fresh:
+    # Wakes Bridge no longer keeps can no longer be repeated.
+    open_wakes = {w["id"]: running[w["id"]] for w in wakes if w["id"] in running}
+    unfinished = [w for w in wakes if w["id"] in open_wakes
+                  and now - open_wakes[w["id"]]["at"] >= WAKE_POLL_RETRY_SECONDS]
+    if not fresh and not unfinished:
         if refused is not None:
-            state.write_private_json(path, {"handed": handed})
+            _save_poll_state(handed, open_wakes)
         return "silent no_new_wake"
-    wake = fresh[0]
+    wake = (fresh or unfinished)[0]
+    if wake["id"] in open_wakes:
+        del open_wakes[wake["id"]]  # the one repeat
+    elif wake["reason"] != "ping":  # the test wake: setup dry-runs the hook, and no run follows
+        open_wakes[wake["id"]] = {"at": now, "reason": wake["reason"]}
     # Recorded before it is handed over: a wake that cannot be recorded would be handed over again
     # at every run.
-    state.write_private_json(path, {"handed": (handed + [wake["id"]])[-WAKE_POLL_IDS_KEPT:]})
+    _save_poll_state([i for i in handed if i != wake["id"]] + [wake["id"]], open_wakes)
     return "wake " + json.dumps({"reason": wake["reason"], "at": wake["at"], "id": wake["id"]},
                                 separators=(",", ":"))
 
@@ -621,6 +676,7 @@ def watch_status(args, bridge_factory=None):
     return {"kind": "watch_status", "paired": True, "watch_linked": onboarding.watch_linked(status),
             "setup_verified": type(status.get("setup_verified_at")) is int,
             **wake_status_fields(status), **(watch_receipts(status) if args.receipts else {}),
+            "connection": onboarding.watch_connection(status, parse_now(None, tz)),
             "app_version": status.get("app_version"), "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None}
 
@@ -723,6 +779,8 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     selection = services.saved_setup()
     tz = timezone_or_utc(args.tz)
     now = parse_now(args.now, tz)
+    if args.host:
+        state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, args.host)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
     channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" or origin == "store" else None)
@@ -748,7 +806,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=test_card_ref(ver)[1],
         selection=selection, jobs=jobs,
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
-        now_ts=int(now.timestamp()), fmt_time=fmt_time,
+        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=agent_host(args.host),
     )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
@@ -986,6 +1044,7 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         if found["outdated"]:
             steps.append("The jobs in `outdated` run commands from an older setup: set them up again "
                          "(references/setup.md, Set up again after an update).")
+    unconfirmed = False
     ctx = orch.Context(options, args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     try:
         ctx.garmin.heart_rate(ctx.today)
@@ -1000,8 +1059,15 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
             synced = status.get("last_sync_at")
             linked = onboarding.watch_linked(status)
             # Cards reach the watch only once it syncs after this pairing; None: Bridge cannot tell.
-            checks.append({"check": "bridge", "ok": linked is not False, "watch_linked": linked,
+            # A sync long ago proves the watch was linked then, not that it still is: neither ok nor a problem.
+            connection = onboarding.watch_connection(status, ctx.now)
+            ok = {"recent": True, "never_synced": False}.get(connection["state"])
+            unconfirmed = ok is None
+            checks.append({"check": "bridge", "ok": ok, "watch_linked": linked, "connection": connection,
+                           "app_version": status.get("app_version"),
                            "last_sync_local": ctx.local(synced) if type(synced) is int else None})
+            if unconfirmed:
+                steps.append(onboarding.UNCONFIRMED_SAY)
             if linked is False:
                 steps.append("The watch has not synced with Wrist Bridge since it was paired. It reaches the "
                              "internet through the phone: ask the user to open the Garmin Connect app with "
@@ -1014,6 +1080,7 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
     steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
-                 "the next card or summary comes; with nothing wrong, say PacePal is running.")
+                 "the next card or summary comes" + ("." if unconfirmed else "; with nothing wrong, say PacePal is "
+                                                     "running."))
     return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
             "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}

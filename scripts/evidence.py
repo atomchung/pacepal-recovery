@@ -41,6 +41,14 @@ SLEEP_USUAL_NIGHTS = 4
 # none during them.
 NIGHT_HOURS = (1, 5)
 
+# Garmin can receive the morning's heart rate before the night's, so an empty night there settles
+# nothing at first sight: a scheduled morning keeps waiting, with a recheck UNWORN_WAIT_MINUTES after a
+# run first saw it. Any run from UNWORN_SETTLE_MINUTES on settles it, so a fixed check that comes
+# a little earlier (the cron tier's second one, 75 minutes after the first) does not wait for the next.
+UNWORN_WAIT_MINUTES = 90
+UNWORN_SETTLE_MINUTES = 70
+EMPTY_NIGHT_FILE = "empty-night.json"
+
 WAIT_CUTOFF_MARGIN_SECONDS = 300
 
 # The one sleep read covers last night and the SLEEP_READ_NIGHTS before it (the bedtime read uses the
@@ -353,7 +361,10 @@ def night_missing_from_heart_rate(heart, tz, today):
     return any(t >= end for t in read_at) and not any(start <= t < end for t in read_at)
 
 def no_overnight_data(garmin, tz, today, status_data=None):
-    """Whether last night left nothing to wait for: the watch's answer, else Garmin's heart rate."""
+    """Whether last night shows no data right now: the watch's answer, else Garmin's heart rate.
+
+    For a reading the user asks for. A scheduled morning uses night_off_wrist, which gives a night still
+    on its way to Garmin time to arrive."""
     worn = watch_night_worn(status_data, today.isoformat())
     if worn is not None:
         return not worn
@@ -362,6 +373,39 @@ def no_overnight_data(garmin, tz, today, status_data=None):
     except errors.BriefError:
         return False  # cannot tell, so the card waits and the wait still gets reported
     return night_missing_from_heart_rate(dated_reading(heart, today), tz, today)
+
+def night_off_wrist(garmin, tz, now, status_data=None):
+    """(source, settle_at) for a scheduled morning without last night's sleep.
+
+    source: "watch" or "garmin" when it is settled that the watch was off all night, else None and the
+    card waits. settle_at: the Unix time an empty night in Garmin settles, while that is still open."""
+    today = now.date()
+    worn = watch_night_worn(status_data, today.isoformat())
+    if worn is not None:
+        return (None if worn else "watch"), None
+    if not no_overnight_data(garmin, tz, today):
+        return None, None
+    now_ts = int(now.timestamp())
+    first_seen = empty_night_seen_at(today, now_ts)
+    settle_at = first_seen + UNWORN_WAIT_MINUTES * 60
+    closes = sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS
+    if now_ts - first_seen >= UNWORN_SETTLE_MINUTES * 60 or settle_at >= closes:
+        return "garmin", None  # waited long enough, or waiting on would leave the day without a card
+    return None, settle_at
+
+def empty_night_seen_at(today, now_ts):
+    """When a run first saw this date's empty night in Garmin; recorded now when none did."""
+    path = state.state_dir() / EMPTY_NIGHT_FILE
+    try:
+        with state.locked(path, wait=2):
+            saved = state.read_json(path)
+            seen = saved.get("first_seen_at") if isinstance(saved, dict) else None
+            if type(seen) is int and saved.get("for_date") == today.isoformat() and seen <= now_ts:
+                return seen
+            state.write_private_json(path, {"for_date": today.isoformat(), "first_seen_at": now_ts})
+    except OSError:
+        pass  # nothing remembered: the card waits for the sleep, as without this check
+    return now_ts
 
 def mark_no_overnight_data(facts):
     """Swap the upload-pending flag, which asks the user to sync, for no_overnight_data."""
@@ -612,8 +656,10 @@ def percentile(values, fraction):
     low, high = math.floor(k), math.ceil(k)
     return ordered[low] + (ordered[high] - ordered[low]) * (k - low)
 
-def recheck_times(now_ts, until, anchor, lags, limit):
-    """Up to `limit` ascending Unix times for Wrist Bridge to wake the assistant again."""
+def recheck_times(now_ts, until, anchor, lags, limit, settle_at=None):
+    """Up to `limit` ascending Unix times for Wrist Bridge to wake the assistant again.
+
+    settle_at: a time that has to be among them (night_off_wrist)."""
     if len(lags) >= WAIT_MIN_LAG_NIGHTS:
         offsets = [round(percentile(lags, f)) for f in (0.5, 0.75, 0.9)]
     else:
@@ -631,6 +677,9 @@ def recheck_times(now_ts, until, anchor, lags, limit):
         if kept and when - kept[-1] <= WAIT_MERGE_SECONDS:
             continue  # within 10 minutes of an earlier check: the earlier one covers it
         kept.append(when)
+    if settle_at is not None and usable(settle_at):
+        others = [when for when in kept if abs(when - settle_at) > WAIT_MERGE_SECONDS]
+        return sorted(others[:limit - 1] + [settle_at])
     return kept[:limit]
 
 def bedtime_anchor(now, watch=False):

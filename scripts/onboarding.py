@@ -61,6 +61,12 @@ HOW = {
                       "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
 
+# Where the key goes differs by assistant: Muse has no Secrets for it. Without a known host the step says both.
+SAVE_KEY_MUSE = ("Muse keeps the key in its own secure card, not in Secrets: open the card as references/hosts.md "
+                 "(Meta Muse) says and ask the user to type `ApiKey`, one space, then the key into it. Never ask for "
+                 "the key in chat.")
+SAVE_KEY_HOST_UNKNOWN = " On Meta Muse there are no Secrets: " + SAVE_KEY_MUSE
+
 # The store listing's start message names the store and says the face is not installed yet; PacePal's settings
 # message does neither. Matched case-insensitively, in English, Traditional and Simplified Chinese.
 _STORE_PLACE = ("connect iq store", "connect iq 商店")
@@ -181,6 +187,33 @@ def watch_linked(status):
     return type(paired) is int and synced >= paired
 
 
+# The watch syncs about every 30 minutes, and every 2 hours in the quiet window of the night. Twice the daytime
+# interval, or that window and one interval more, can pass on a watch that is still linked.
+SYNC_RECENT_MINUTES = 60
+SYNC_RECENT_NIGHT_MINUTES = 150
+QUIET_HOURS = (2, 8)
+CONNECTION_NOTE = ("A sync proves only the link of the PacePal installation that made it, at that time; a card on Wrist "
+                   "Bridge, the pairing and the Garmin key prove nothing about the watch now. After a reinstall, "
+                   "another watch or a new version, only a sync later than that change counts, also when the version is "
+                   "the same.")
+UNCONFIRMED_SAY = ("Tell the user when the watch last synced and that its link now is not confirmed; do not say it is "
+                   "connected, and do not blame a delay. Ask them to open the Garmin Connect app with Bluetooth on, keep "
+                   "PacePal as the current face, and look again in about 30 minutes. If they reinstalled PacePal or "
+                   "changed watches and still no sync follows, the new installation has no pairing: offer a new code, "
+                   "which ends the old pairing.")
+
+
+def watch_connection(status, now):
+    """What the last sync says about the link now: state `recent`, `unconfirmed` or `never_synced` (since this
+    pairing), with the minutes since that sync. `now` is the user's local time."""
+    linked = watch_linked(status)
+    synced = status.get("last_sync_at") if isinstance(status, dict) else None
+    age = max(0, int(now.timestamp() - synced) // 60) if type(synced) is int else None
+    limit = SYNC_RECENT_NIGHT_MINUTES if QUIET_HOURS[0] <= now.hour < QUIET_HOURS[1] else SYNC_RECENT_MINUTES
+    state = "never_synced" if linked is False else "recent" if linked and age <= limit else "unconfirmed"
+    return {"state": state, "minutes_since_sync": age, "note": CONNECTION_NOTE}
+
+
 def _cards(status):
     """(kind, show_at, ver, fetched) for each card Bridge holds; fetched means synced at or after show_at, or viewed."""
     cards = status.get("cards") if isinstance(status, dict) else None
@@ -223,13 +256,18 @@ def install_stage(watch_reported):
     return _stage("install", "done" if watch_reported else "unconfirmed", [])
 
 
-def garmin_stage(garmin):
+def garmin_stage(garmin, host=None):
     steps = [
         _step("open_key_page", "user", "todo", url=GARMIN_KEY_URL),
         _step("create_key", "user", "todo"),
         _step("save_secret", "user", "todo", secret=GARMIN_KEY_SECRET),
         _step("verify_key", "assistant", "todo", command="python3 scripts/brief.py check"),
     ]
+    if host == "muse":
+        del steps[2]["secret"]
+        steps[2]["how"] = SAVE_KEY_MUSE
+    elif host is None:
+        steps[2]["how"] += SAVE_KEY_HOST_UNKNOWN
     if garmin == "verified":
         for step in steps:
             step["state"] = "done"
@@ -398,7 +436,7 @@ def choose_path():
 
 
 def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, selection, jobs, gaps, now_ts,
-          fmt_time):
+          fmt_time, host=None):
     """Return the stages in order, the current one with its steps, the step that comes next and, when the
     user answers it, its `reply_options`."""
     status = bridge[0]
@@ -406,7 +444,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
     if channel == "watch":
         watch_reported = bool(status and (watch_linked(status) or status.get("app_version")))
         stages.append(install_stage(watch_reported))
-    stages.append(garmin_stage(garmin))
+    stages.append(garmin_stage(garmin, host))
     if channel == "watch":
         pair, _ = pair_stage(marks, pairing, bridge, setup_card_ver)
         stages.append(pair)

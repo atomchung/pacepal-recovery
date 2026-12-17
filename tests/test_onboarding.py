@@ -54,6 +54,9 @@ class OnboardingTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.token_file = self.root / "bridge-token"
+        host = patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host")  # never the developer's own
+        host.start()
+        self.addCleanup(host.stop)
 
     def progress(self, *extra, bridge=None, garmin=True, jobs=None, opener=None):
         argv = ["onboarding", "--now", NOW, "--token-file", str(self.token_file),
@@ -87,6 +90,46 @@ class OnboardingTest(unittest.TestCase):
         self.token_file.write_text("fixture", encoding="utf-8")
         self.run_cmd(["setup", "--channel", "watch", "--trigger", "cron", "--wake", "07:00",
                       "--now", "2026-12-08T21:00"])
+
+    def test_the_key_step_names_the_place_the_host_has(self):
+        for flags, secrets, card in (((), True, True), (("--host", "grok"), True, False), (("--host", "dot"), True, False),
+                                     (("--host", "muse"), False, True)):
+            with self.subTest(flags=flags):
+                step = self.steps(self.progress("--channel", "chat", *flags, garmin=False))["save_secret"]
+                self.assertEqual("GARMIN_PERSONAL_API_KEY" in json.dumps(step), secrets)
+                self.assertEqual("secure card" in step["how"], card)
+                self.assertRegex(step["how"], "Never (paste it|ask for the key) in chat")
+                (self.root / "agent-host").unlink(missing_ok=True)
+        # A later step without the flag still knows the host: setup resumes in a new conversation.
+        self.progress("--channel", "chat", "--host", "muse", garmin=False)
+        step = self.steps(self.progress("--channel", "chat", garmin=False))["save_secret"]
+        self.assertNotIn("secret", step)
+
+    def test_an_old_sync_is_history_not_a_link_that_works_now(self):
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        at = lambda clock: dt.datetime.fromisoformat(f"2026-12-09T{clock}").replace(tzinfo=ZoneInfo(TZ))
+        status = lambda **kw: {"paired_at": NOW_TS - 10 * 86400, **kw}
+        day, night = at("12:00"), at("04:30")
+        before = lambda now, minutes: int(now.timestamp()) - minutes * 60
+        cases = {
+            "within the usual interval": (status(last_sync_at=before(day, 30)), day, "recent"),
+            "quiet window at night": (status(last_sync_at=before(night, 120)), night, "recent"),
+            "same gap by day": (status(last_sync_at=before(day, 120)), day, "unconfirmed"),
+            # Reinstalled since, also with the same version: the old sync is all Bridge has.
+            "history before a reinstall": (status(last_sync_at=before(day, 600), app_version="1.1.17"), day, "unconfirmed"),
+            "a card just written changes nothing": (status(last_sync_at=before(day, 600), cards={
+                "day": card("REVIEW", before(day, 1))}), day, "unconfirmed"),
+            "never synced": (status(last_sync_at=None), day, "never_synced"),
+            "synced only under an earlier pairing": (status(last_sync_at=NOW_TS - 20 * 86400), day, "never_synced"),
+            "first sync after pairing again": ({"paired_at": before(day, 6), "last_sync_at": before(day, 2)}, day, "recent"),
+            "Bridge could not be read": (None, day, "unconfirmed"),
+        }
+        for name, (given, now, expected) in cases.items():
+            with self.subTest(name):
+                found = onboarding.watch_connection(given, now)
+                self.assertEqual(found["state"], expected)
+                self.assertIn("reinstall", found["note"])
 
     def test_chat_path_without_key_starts_at_garmin_with_full_steps(self):
         result = self.progress("--channel", "chat", garmin=False)

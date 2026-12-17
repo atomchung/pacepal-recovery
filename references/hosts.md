@@ -83,8 +83,8 @@ covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway
 that always allows the site (Chinese interface: 「這個網站一律允許」), which covers the chat and scheduled
 jobs. The card highlights the option that allows it once, so before your first request to each site,
 tell the user a card is coming and which option to pick. The option for one scheduled task has to be
-picked again for each job and site, and a card left unanswered times out and skips that run, so do not
-suggest it. Get the three approvals during setup in chat, before any job is created.
+picked again for each job and site, and an unanswered card skips that run, so do not suggest it. Get
+the three approvals during setup in chat, before any job is created.
 A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
 tell the user where the card is, then run again.
 
@@ -93,7 +93,7 @@ tell the user where the card is, then run again.
 wakes you only when there is one. The hook contract (`$HATCH_HOOK_RUNTIME`, its `silent` and `wake`
 helpers, `hooks.add`, `hooks.dry_run`) comes from third-party descriptions
 ([muse-poller-sdk](https://github.com/jvall0228/muse-poller-sdk)), not from Meta's documentation, so
-test each step before the next:
+test each step:
 
 1. `hooks.dry_run` the script from the checkout. It has to end exactly `silent no_new_wake`. The
    script turns every failure into a `silent` code instead of an error: `no_token` (the hook cannot
@@ -106,7 +106,8 @@ test each step before the next:
 3. `hooks.dry_run` once more: it has to end `silent no_new_wake`, which shows the hook keeps its
    state between runs.
 4. Only then `hooks.add` the script with `interval_seconds` and a prompt that exchanges the Garmin
-   token as above, then runs the entry's `command` in the checkout with the hook's payload on stdin.
+   token as above, then runs the entry's `command` in the checkout with the hook's JSON on stdin. An
+   unfinished wake comes back once.
 
 If a step fails, delete the hook, run `wake remove` and `setup` again with `--trigger cron`, and tell
 the user the workout recap waits for a scheduled check.

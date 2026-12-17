@@ -29,8 +29,9 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_apple_health,
-                      run_coach, run_context, run_journal, run_onboarding, run_setup, run_teardown, watch_status)
+from commands import (check, restart_check, configure_wake, end_wake_poll_pause, finish_wake, poll_wake,
+                      run_apple_health, run_coach, run_context, run_journal, run_onboarding, run_setup,
+                      run_teardown, watch_status)
 from protocol import run_result
 
 
@@ -217,6 +218,8 @@ def parse_args(argv):
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did")
+    ob.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy: where the Garmin key goes "
+                                                         "depends on it")
     ob.add_argument("--tz", help=TZ_HELP)
     _garmin_options(ob)
     _bridge_options(ob)
@@ -377,12 +380,31 @@ def single(command, step):
     return run_result(command, [step])
 
 
+# The reason scripts/muse_hook.sh gives Muse; Bridge's own reason is in the payload.
+HOOK_WAKE_REASON = "bridge_wake"
+
+
 def read_event(stdin):
-    """Bridge's webhook event from stdin: a JSON object with a reason."""
+    """Bridge's webhook event from stdin: a JSON object with a reason.
+
+    A host hook can hand over its own record with Bridge's event inside `payload`, as an object or as
+    text: Muse sends {"decision": "wake", "reason": "bridge_wake", "payload": {...}}. The event inside
+    is the one that counts, so a run works whichever of the two the assistant pipes in."""
     try:
         event = json.loads(stdin.read() or "null")
     except ValueError as err:
         raise errors.BriefError(errors.CONFIG, f"the webhook event on stdin is not JSON: {err}") from None
+    if isinstance(event, dict) and event.get("reason") in (None, HOOK_WAKE_REASON):
+        inner = event.get("payload")
+        if isinstance(inner, str):
+            try:
+                inner = json.loads(inner)
+            except ValueError:
+                inner = None
+        if not isinstance(inner, dict) or not isinstance(inner.get("reason"), str) or not inner["reason"].strip():
+            raise errors.BriefError(errors.CONFIG, "the event on stdin has no Wrist Bridge event: pipe in the JSON "
+                                    "object the hook's payload holds, with its reason, at and id")
+        event = inner
     if not isinstance(event, dict) or not isinstance(event.get("reason"), str) or not event["reason"].strip():
         raise errors.BriefError(errors.CONFIG, "the webhook event on stdin must be a JSON object with a reason")
     return dict(event, reason=event["reason"].strip())
@@ -481,6 +503,8 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             if replaced is None:
                 raise
             return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
+        if event is not None:
+            finish_wake(event)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
         orch.forget_blocked_notice(ctx)

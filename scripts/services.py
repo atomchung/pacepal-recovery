@@ -332,7 +332,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "hook_script": "scripts/muse_hook.sh",
                 "poll_command": "python3 scripts/brief.py wake poll",
                 "command": command("webhook"),
-                "stdin": "the event JSON the hook handed over with its wake",
+                "stdin": "the JSON the hook handed over with its wake, whole or only its payload",
                 "register_command": "python3 scripts/brief.py wake register --poll",
                 "purpose": purpose + "; the hook asks Wrist Bridge every 5 minutes and wakes the assistant "
                            "only when there is a new wake",

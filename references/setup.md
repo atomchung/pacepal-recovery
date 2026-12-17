@@ -3,15 +3,15 @@
 ## What the host needs
 
 PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and private credential
-storage. If one is missing, say which before you ask for any key.
+storage. If one is missing, say so before asking for a key.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
 
 ## Progress
 
-Run `onboarding` before your first setup reply and after each step, with the flags from the user's
-answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
+Run `onboarding --host KIND` before your first setup reply and after each step, with the flags from the
+user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
 
 Tell the user where they are and what comes next, in their language: the current stage's steps as a
 numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
@@ -136,4 +136,5 @@ Read the host's PacePal jobs (Grok Routines, Dot Scheduled and Activity). Pass t
 - A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
 
 Report what's enabled and when it next runs locally. Name and offer to fix each `gaps` and
-`job_check` entry. `watch-status --receipts` adds card versions, views and the last sync.
+`job_check` entry. `watch-status --receipts` adds card versions and views. Say the watch is connected
+only when its `connection.state` is `recent`; follow its `note`.

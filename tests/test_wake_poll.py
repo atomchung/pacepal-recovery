@@ -142,6 +142,41 @@ class WakePollTest(support.CliCase):
         self.assertTrue(all(r.get_method() == "GET" and r.full_url.endswith("/v1/agent/wakes")
                             for r in self.http.requests))
 
+    def run_wake(self, event, **kwargs):
+        return self.call("run", "webhook", *support.JOB, "--channel", "watch", "--trigger", "hook", "--tz", support.TZ,
+                         "--services", "morning", "activity", "--now", "2026-01-10T09:00:00+08:00", stdin=event, **kwargs)
+
+    def test_a_wake_no_run_finished_is_handed_over_once_more(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        now, later = 1796083500, 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        first = self.poll(now=now)
+        self.assertEqual(self.poll(now=later - 1), "silent no_new_wake")
+        self.assertEqual(self.poll(now=later), first)
+        self.assertEqual(self.poll(now=later * 2), "silent no_new_wake")
+
+    def test_a_finished_run_ends_the_wake_however_the_event_is_wrapped(self):
+        wrapped = {"decision": "wake", "reason": "bridge_wake", "payload": WORKOUT}
+        for name, event in {"bare": WORKOUT, "wrapped": wrapped, "without id": {"reason": WORKOUT["reason"]}}.items():
+            with self.subTest(name):
+                (self.root / commands.WAKE_POLL_STATE).unlink(missing_ok=True)
+                self.http.reply = {"wakes": [WORKOUT]}
+                self.assertTrue(self.poll(now=1796083500).startswith("wake {"))
+                code, out = self.run_wake(event)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
+
+    def test_a_failed_run_leaves_the_wake_for_the_retry(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        self.poll(now=1796083500)
+        code, _ = self.run_wake({"reason": "bridge_wake"})
+        self.assertNotEqual(code, 0)
+        self.assertTrue(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS).startswith("wake {"))
+
+    def test_the_test_wake_is_never_repeated(self):
+        self.http.reply = {"wakes": [PING]}
+        self.poll(now=1796083500)
+        self.assertEqual(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
+
     def test_the_token_comes_from_the_token_file_and_never_reaches_the_output(self):
         self.http.reply = {"wakes": [PING]}
         self.assertTrue(self.poll(real_client=True).startswith("wake {"))
