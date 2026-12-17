@@ -51,15 +51,15 @@ End a conversation's final reply with any `face_update`, in the user's language.
 
 Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
 
-- [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
+- [setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
-- [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
-  and approvals.
-- [references/cards.md](references/cards.md): the watch card tasks.
-- [references/chat.md](references/chat.md): the chat tasks and bedtime.
-- [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
-- [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- Your host's keys, jobs and approvals: only the one `--host` names, [grok](references/host-grok.md),
+  [dot](references/host-dot.md) or [muse](references/host-muse.md). For any other host, setup.md.
+- [cards.md](references/cards.md): the watch card tasks.
+- [chat.md](references/chat.md): the chat tasks and bedtime.
+- [journal.md](references/journal.md): the daily questions; answers, also against the score.
+- [plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 
 ## Replying in chat
 

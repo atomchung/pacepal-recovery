@@ -61,10 +61,13 @@ HOW = {
                       "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
 }
 
+# The one guide with a host's own steps, by `--host` value. Other hosts have none: references/setup.md covers them.
+HOST_GUIDES = {kind: f"references/host-{kind}.md" for kind in ("grok", "dot", "muse")}
+
 # Where the key goes differs by assistant: Muse has no Secrets for it. Without a known host the step says both.
-SAVE_KEY_MUSE = ("Muse keeps the key in its own secure card, not in Secrets: open the card as references/hosts.md "
-                 "(Meta Muse) says and ask the user to type `ApiKey`, one space, then the key into it. Never ask for "
-                 "the key in chat.")
+SAVE_KEY_MUSE = ("Muse keeps the key in its own secure card, not in Secrets: open the card as "
+                 "references/host-muse.md says and ask the user to type `ApiKey`, one space, then the key into it. "
+                 "Never ask for the key in chat.")
 SAVE_KEY_HOST_UNKNOWN = ("Run `onboarding` again with --host before you give this step: where the key goes depends on the "
                          "assistant. " + SAVE_KEY_MUSE + " On every other assistant: ")
 
@@ -429,10 +432,11 @@ def daily_stage(marks, selection, jobs, gaps, bridge_status, now_ts, fmt_time, *
     return stage
 
 
-def choose_path():
+def choose_path(host=None):
     """Before anything else: the user picks the watch, daily chat or one reading."""
     return {"kind": "onboarding", "channel": None, "complete": False, "done": 0, "total": 0, "stages": [],
-            "current_stage": None, "next_step": "path", "next_by": "user", "unconfirmed": [], "while_waiting": [],
+            "host_guide": HOST_GUIDES.get(host), "current_stage": None, "next_step": "path", "next_by": "user",
+            "unconfirmed": [], "while_waiting": [],
             "reply_options": reply_options(PATH_OPTIONS)}
 
 
@@ -475,6 +479,7 @@ def build(*, channel, once, garmin, marks, pairing, bridge, setup_card_ver, sele
         "done": sum(1 for s in stages if s["state"] == "done"),
         "total": len(stages),
         "stages": stages,
+        "host_guide": HOST_GUIDES.get(host),
         "current_stage": current["key"] if current else None,
         "next_step": step["key"] if step else None,
         "next_by": step["by"] if step else ("user" if current else None),

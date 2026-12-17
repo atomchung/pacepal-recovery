@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -104,6 +105,30 @@ class OnboardingTest(unittest.TestCase):
         self.progress("--channel", "chat", "--host", "muse", garmin=False)
         step = self.steps(self.progress("--channel", "chat", garmin=False))["save_secret"]
         self.assertNotIn("secret", step)
+
+    def test_onboarding_names_the_one_guide_of_the_host_and_both_agree_on_the_key(self):
+        root = Path(onboarding.__file__).resolve().parent.parent
+        self.assertEqual({p.name for p in (root / "references").glob("host-*.md")},
+                         {Path(guide).name for guide in onboarding.HOST_GUIDES.values()})
+        for host, secrets in (("grok", True), ("dot", True), ("muse", False)):
+            for flags in ((), ("--channel", "chat")):  # before and after the user picked a path
+                with self.subTest(host=host, flags=flags):
+                    result = self.progress(*flags, "--host", host, garmin=False)
+                    self.assertEqual(result["host_guide"], f"references/host-{host}.md")
+                    named = set(re.findall(r"references/host-\w+\.md", json.dumps(result)))
+                    self.assertEqual(named, {result["host_guide"]})
+            guide = (root / result["host_guide"]).read_text(encoding="utf-8")
+            how = self.steps(result)["save_secret"]["how"]
+            for text in (guide, how):
+                with self.subTest(host=host, text=text[:40]):
+                    self.assertEqual("GARMIN_PERSONAL_API_KEY" in text, secrets)
+                    self.assertEqual("secure card" in text and "`ApiKey`, one space, then the" in re.sub(r"\s+", " ", text),
+                                     not secrets)
+            self.assertEqual("--print-token` and store" in guide, secrets)
+            self.assertEqual("~/.config/garmin/wrist-bridge-token" in guide, not secrets)
+        for flags in (("--host", "claude"), ("--host", "other")):
+            with self.subTest(flags=flags):
+                self.assertIsNone(self.progress("--channel", "chat", *flags, garmin=False)["host_guide"])
 
     def test_an_old_sync_is_history_not_a_link_that_works_now(self):
         import datetime as dt

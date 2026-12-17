@@ -70,7 +70,8 @@ def token_source():
     return "secrets" if os.environ.get("WRIST_BRIDGE_TOKEN", "").strip() else "file"
 
 
-# Hosts whose runs can start on a fresh machine (hosts.md): a run there finds the token only in Secrets.
+# Hosts whose runs can start on a fresh machine (references/host-grok.md and host-dot.md): a run there
+# finds the token only in Secrets.
 SECRETS_HOSTS = ("grok", "dot")
 
 
