@@ -22,8 +22,8 @@ import private_context
 import state
 import limits
 import weekly_review as wr
-from bridge_client import (agent_host, assistant_name, make_bridge, slot_card, slot_checked_in, token_kept,
-                           token_source)
+from bridge_client import (agent_host, assistant_name, is_setup_card, make_bridge, slot_card, slot_checked_in,
+                           token_kept, token_source)
 from cards import NO_OVERNIGHT_DATA, build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
 from errors import done, later
 from garmin_client import make_garmin
@@ -495,14 +495,14 @@ def morning_card_task(ctx, status, history=None, *, replace=False, unworn=False,
     return Step([action("morning", "awaiting_agent", task_id=task["task_id"])], [task]), facts
 
 
-def refresh(ctx, *, first_card=False, on_face=False):
+def refresh(ctx, *, first_card=False, on_face=False, status=None):
     """Evidence for a rewrite of today's advice for the rest of the day.
 
     on_face: no other card carries the rewrite (the chat changed the day), so it goes on the face
     as a new card; otherwise it is quiet, for the long-press only. With first_card, a day without
     a morning card gets its first card now, without the wait for sleep: the morning run then finds
-    it published, whatever that run can read of the chat."""
-    status = watch_status(ctx)
+    it published, whatever that run can read of the chat. status: the Bridge status just read."""
+    status = status if status is not None else watch_status(ctx)
     today = ctx.today
     current = slot_card(status, "morning", today)
     if current is None:
@@ -723,8 +723,8 @@ def tonight_bedtime_card(ctx, status):
 def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
     """The oldest workout not handled yet goes to the agent; the rest follow as further tasks.
 
-    The task also carries today's advice and tonight's bedtime card when Wrist Bridge has them, so
-    the agent rewrites them together with the review. catch_up: after pairing or a submit, say
+    The task also carries tonight's bedtime card when Wrist Bridge has one, so the agent rewrites it
+    together with the review; today's advice follows as its own task (after_activity_card). catch_up: after pairing or a submit, say
     nothing to Bridge when no workout is new."""
     status = status if status is not None else watch_status(ctx)
     today = ctx.today
@@ -760,8 +760,7 @@ def activity_watch(ctx, *, activity_id=None, catch_up=False, status=None):
     task = ctx.task("activity_card", today, facts, card_lang=lang, plan=plan,
                     # for_date stays: the planned card names the next session only under today's card.
                     morning_card=dict(visible_card(morning), for_date=today) if morning else None,
-                    current=morning if "morning" in wanted else None,
-                    expected_slot_ver=slot_revision(status, "morning"),
+                    refresh_today=morning is not None and "morning" in wanted,
                     bedtime_card=night if "bedtime" in wanted else None,
                     expected_bedtime_ver=slot_revision(status, "bedtime"),
                     activity_key=key(item["id"]),
@@ -926,11 +925,24 @@ def after_morning_card(ctx, task, *, stopped=False):
     return steps
 
 
-def after_activity_card(ctx):
-    """Follow-up of a submitted workout: the next workout not handled yet."""
+def after_activity_card(ctx, task):
+    """Follow-up of a submitted workout: the next workout not handled yet; after the last one, today's
+    advice for what is left of the day. A failed read there leaves the advice as it is."""
     if ctx.options.channel != "watch":
         return [activity_chat(ctx)]
-    return [activity_watch(ctx, catch_up=True)]
+    steps = [activity_watch(ctx, catch_up=True)]
+    if not steps[0].tasks and task["snapshot"].get("refresh_today"):
+        sweep(steps, "morning_refresh", lambda: refresh_after_workout(ctx))
+    return steps
+
+
+def refresh_after_workout(ctx):
+    """The rewrite of today's advice: quiet while a workout review is on the watch, else on the face."""
+    status = watch_status(ctx)
+    if slot_card(status, "morning", ctx.today, ctx.now_ts) is None:
+        return []
+    review = slot_card(status, "day", ctx.today, ctx.now_ts)
+    return [refresh(ctx, on_face=review is None or is_setup_card(review), status=status)]
 
 
 def update_notice(ctx, slot, mismatch, choices):

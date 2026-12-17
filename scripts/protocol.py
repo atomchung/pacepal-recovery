@@ -53,9 +53,6 @@ _FIELDS = {
              "0-33 rest)",
     "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
-    "today": "today's advice rewritten for the rest of the day, as an object with the morning_refresh fields "
-             "(detail, sub or suggest, and optionally headline, state, plan); only when the "
-             "evidence has morning_context; leave it out when today's advice does not change",
     "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
                "only when the evidence has bedtime_context; leave it out to keep the card",
     "message": "the whole chat message, written from the evidence, as the user will read it",
@@ -82,14 +79,13 @@ _INPUT = {
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {
-        "publish": {"required": ["detail"], "optional": ["plan", "night_action", "today", "bedtime"],
-                    "rules": ["detail reviews this workout only; what is left of today goes in today.",
+        "publish": {"required": ["detail"], "optional": ["plan", "night_action", "bedtime"],
+                    "rules": ["detail reviews this workout only; after the last workout today's advice comes as its own "
+                              "task.",
                               "plan confirms the remaining session with its reviewed title; omit it if "
-                              "the session is cancelled or uncertain.",
-                              "today goes on the long-press after the review; the face shows the review."]},
-        "record_only": {"required": [], "optional": ["today", "bedtime"],
-                        "rules": ["Records the workout without a card: only when this workout adds nothing.",
-                                  "A today sent with record_only goes on the face, since no review carries it."]},
+                              "the session is cancelled or uncertain."]},
+        "record_only": {"required": [], "optional": ["bedtime"],
+                        "rules": ["Records the workout without a card: only when this workout adds nothing."]},
     },
     "bedtime_card": {
         "publish": {"required": ["detail"], "optional": ["headline", "sub"],

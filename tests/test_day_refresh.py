@@ -377,14 +377,16 @@ class DayRefreshTest(support.CliCase):
                       garmin=garmin, bridge=bridge)
         return self.task(out, "activity_card")
 
-    def test_no_refresh_task_follows_a_review(self):
-        # Today's advice rides in the workout answer (`today`): no separate refresh task follows.
+    def test_a_refresh_task_follows_a_workout_and_may_change_nothing(self):
         for answer in ({"detail": "Nice easy run."}, {"decision": "record_only"}):
             with self.subTest(answer=answer):
                 garmin = LoadGarmin(acts=[run_workout(101, "07:00")])
                 bridge = support.FakeBridge(cards={"morning": morning_card()})
                 task = self.activity_task(bridge, garmin)
                 code, out = self.submit(task, answer, now=f"{DAY}T08:00", garmin=garmin, bridge=bridge)
+                self.assertEqual((code, out["status"]), (0, "needs_agent"))
+                code, out = self.submit(self.task(out, "morning_refresh"), {"decision": "skip"}, now=f"{DAY}T08:01",
+                                        garmin=garmin, bridge=bridge)
                 self.assertEqual((code, out["tasks"], out["status"]), (0, [], "done"))
                 self.assertEqual([s for s, _ in bridge.put_calls], ["day"])
 
@@ -396,9 +398,6 @@ class DayRefreshTest(support.CliCase):
                                      "--services", "bedtime", "activity",
                                      event={"reason": "activity_completed"}, bridge=bridge, garmin=garmin)
         task = self.task(res, "activity_card")
-        code, out = self.submit(task, {"detail": "Nice easy run.", "today": {"detail": "Rest.", "sub": "Rest"}},
-                                now=f"{DAY}T16:01", garmin=garmin, bridge=bridge)
-        self.assertEqual((code, out.get("field")), (CONFIG, "today"))
         code, out = self.submit(task, {"detail": "Nice easy run."}, now=f"{DAY}T16:01", garmin=garmin, bridge=bridge)
         self.assertEqual((code, out["actions_taken"][0]["result"], out["tasks"]), (0, "published", []))
         self.assertNotIn("morning_refresh", [a["step"] for a in out["actions_taken"]])
@@ -412,7 +411,7 @@ class DayRefreshTest(support.CliCase):
         nxt = self.task(out, "activity_card")
         self.assertEqual((code, nxt["evidence"]["activity"]["id"]), (0, 102))
         code, out = self.submit(nxt, {"detail": "Second run done."}, now=f"{DAY}T09:01", garmin=garmin, bridge=bridge)
-        self.assertEqual((code, out["tasks"]), (0, []))
+        self.assertEqual((code, [t["kind"] for t in out["tasks"]]), (0, ["morning_refresh"]))
         self.assertEqual([s for s, _ in bridge.put_calls], ["day", "day"])
 
     def test_contract_lists_the_recall_decay_and_step_goal_event(self):

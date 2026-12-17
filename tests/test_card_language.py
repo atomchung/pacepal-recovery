@@ -104,13 +104,11 @@ class ActivityNamesOnChineseCardsTest(Case):
     def test_rewrites_inside_a_workout_answer_are_named_too(self):
         task = {"snapshot": {"card_lang": "zht"}, "evidence": {"activity": {"type": "running"}}}
         named = submit.in_card_language({"detail": "running 40分鐘完成。",
-                                         "today": {"sub": "walking 20分鐘", "detail": "晚上 yoga。"},
                                          "bedtime": {"detail": "今晚早睡。", "sub": "hiking 後早睡"}}, task)
-        self.assertEqual((named["detail"], named["today"]["sub"], named["today"]["detail"], named["bedtime"]["sub"]),
-                         ("跑步 40分鐘完成。", "步行 20分鐘", "晚上瑜珈。", "健行後早睡"))
+        self.assertEqual((named["detail"], named["bedtime"]["sub"]), ("跑步 40分鐘完成。", "健行後早睡"))
         with self.assertRaises(errors.BriefError) as caught:
-            submit.in_card_language({"today": {"sub": "indoor_climbing 20分鐘"}}, task)
-        self.assertEqual(caught.exception.field, "today.sub")
+            submit.in_card_language({"bedtime": {"sub": "indoor_climbing 20分鐘"}}, task)
+        self.assertEqual(caught.exception.field, "bedtime.sub")
 
     def test_every_type_key_coach_knows_has_a_name_in_both_scripts(self):
         known = coach._RUN_TYPES | coach._STRENGTH_TYPES | coach._CROSS_TYPES

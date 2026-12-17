@@ -56,7 +56,7 @@ def parse_input(raw, kind, conversation=False):
         raise invalid("decision", f"a {kind} task accepts decision {', '.join(decisions)}")
     allowed = set()
     if kind == "activity_card":
-        allowed = {"today", "bedtime"} | ({"detail", "plan", "night_action"} if decision == "publish" else set())
+        allowed = {"bedtime"} | ({"detail", "plan", "night_action"} if decision == "publish" else set())
     elif kind == "bedtime_card" and decision == "publish":
         allowed = {"detail", "headline", "sub"}
     elif decision == "publish":
@@ -94,7 +94,7 @@ def in_card_language(data, task, prefix=""):
         except ValueError as err:
             raise invalid(prefix + field, f"{prefix + field} has {err}: name the activity in the card's language "
                                           f"({lang}), such as 輕鬆跑 for running") from None
-        if field in ("today", "bedtime") and isinstance(value, dict):
+        if field == "bedtime" and isinstance(value, dict):
             named[field] = in_card_language(value, task, prefix=f"{field}.")
     return named
 
@@ -256,16 +256,12 @@ def published_score(task, step):
 
 
 def morning_refresh(ctx, task, decision, data):
-    snap = task["snapshot"]
+    """Replace today's morning card: quietly (long-press only) when another card carries it,
+    otherwise as a card the face shows."""
+    snap, today = task["snapshot"], task["for_date"]
     if decision == "skip":
         return Step([action("morning_refresh", "unchanged")])
-    return rewrite_today(ctx, task["for_date"], data, snap, quiet=snap.get("quiet", True),
-                         sessions=task["evidence"].get("planned_sessions"))
-
-
-def rewrite_today(ctx, today, data, snap, *, quiet, sessions):
-    """Replace today's morning card: quietly (long-press only) when another card carries it,
-    otherwise as a card the face shows. snap holds card_lang, current and expected_slot_ver."""
+    quiet, sessions = snap.get("quiet", True), task["evidence"].get("planned_sessions")
     if ctx.today != today:
         return Step.stopped("morning_refresh", done("expired", f"the morning card for {today} has ended"))
     lang, current = snap["card_lang"], snap["current"]
@@ -330,27 +326,16 @@ def bedtime_card(ctx, task, decision, data):
 
 
 def activity_card(ctx, task, decision, data):
-    """The workout review, then today's advice and tonight's bedtime card when the answer rewrites
-    them. Today goes quietly to the long-press when the review is on the watch, else on the face."""
-    snap, facts, today = task["snapshot"], task["evidence"], task["for_date"]
-    if "today" in data and snap.get("current") is None:
-        raise invalid("today", "today needs today's morning card on Wrist Bridge (morning_context)")
+    """The workout review, then tonight's bedtime card when the answer rewrites it."""
+    snap = task["snapshot"]
     if "bedtime" in data and snap.get("bedtime_card") is None:
         raise invalid("bedtime", "bedtime needs tonight's bedtime card on Wrist Bridge (bedtime_context)")
-    # Check every rewrite before the review is written, so a wrong answer leaves nothing half done.
-    if "today" in data:
-        fields = morning_input(data["today"], snap["card_lang"], facts.get("planned_sessions"), current=snap["current"])
-        build_morning_card(fields, snap["card_lang"], ctx.tz, ctx.now, today, current=snap["current"], quiet=True)
+    # Check the rewrite before the review is written, so a wrong answer leaves nothing half done.
     if "bedtime" in data:
         night = snap["bedtime_card"]
         bedtime_rewrite(night["for_date"], data["bedtime"], night)
     review = activity_review(ctx, task, decision, data)
     actions = list(review.actions)
-    # A review on the watch, from this answer or an earlier attempt of it, carries Today.
-    on_watch = decision == "publish" and actions[-1]["result"] in ("published", "already_sent")
-    if "today" in data:
-        actions += rewrite_today(ctx, today, data["today"], snap, quiet=on_watch,
-                                 sessions=facts.get("planned_sessions")).actions
     if "bedtime" in data:
         night = snap["bedtime_card"]
         actions += rewrite_bedtime(ctx, night["for_date"], data["bedtime"],
@@ -556,7 +541,7 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     if kind == "morning_card":
         followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None)
     elif kind in ("activity_card", "activity_chat"):
-        followups = orch.after_activity_card(ctx)
+        followups = orch.after_activity_card(ctx, task)
     steps = [primary, *followups]
     if question:
         steps.append(Step([], mirror=question))  # last, after every card copy, for the user to answer

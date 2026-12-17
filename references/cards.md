@@ -73,7 +73,7 @@ For example, after a long run yesterday and an hour less sleep: "比平常少睡
 
 Today's advice is the morning card rewritten for the rest of the day. It reaches you in three ways:
 
-- `today` in your workout answer (see Workout review);
+- a `morning_refresh` task after you submit the last workout;
 - a `morning_refresh` task after the user reaches the step goal;
 - a `morning_refresh` task from `morning --refresh`, run when the chat changed the day.
 
@@ -112,16 +112,13 @@ until local midnight, and tonight's bedtime card replaces it.
   sentence. Leave it out when the session was cancelled, moved or is uncertain.
 - `night_action`: only for an action within 30 minutes of a late workout. The card then leaves 30
   minutes after the workout; past those 30 minutes `submit` refuses it.
-- `today`: today's advice for the rest of the day, with the fields of a refresh. Give it in the same
-  answer when the workout changes what is left of today; the review covers only the workout. It
-  needs `morning_context`.
 - `bedtime`: tonight's bedtime card rewritten (`detail`, optional `headline` and `sub`) when the
   workout changes the night, for example a hard late session. Its time window stays. It needs
   `bedtime_context`.
 
 **What `brief.py` handles.** It matches workouts to the plan only where one match is clear. It
 hands later workouts out as further tasks, oldest first, and it waits for Garmin when a workout has
-not synced. A wrong `today` or `bedtime` refuses the whole answer before anything is written.
+not synced. A wrong `bedtime` refuses the whole answer before anything is written.
 
 ## Bedtime card
 
