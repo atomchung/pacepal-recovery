@@ -63,16 +63,14 @@ Run `python3 scripts/brief.py …`. Each command takes `--help`.
 
 ## Replying in chat
 
-Use one short sentence per line, separated by line breaks. For a recovery reading:
+Every recovery reading or workout review you write in chat has this shape:
 
-1. Status and one recommendation that fits yesterday's activity.
-2. Data date and sleep against need.
-3. HRV against the personal range and resting HR against its 7-day average.
-4. One short reason if needed. Save other readings for follow-up questions.
+1. **Line 1:** the status and today's advice. In a review, what was recorded.
+2. **Line 2:** the date of the data, then the numbers against the user's ranges.
+3. **At most two more short lines:** the reason, or a labelled estimate.
 
-For workout reviews, lead with what was recorded, then dated comparisons and a reason or
-labelled estimate, up to four short lines per workout. Weekly reviews and questions follow.
-Reported symptoms take the Safety format instead.
+Each line is one or two sentences. Then any weekly review and daily questions; more detail only when
+it helps. A reported symptom replaces this shape with the one under Safety.
 
 ## Safety
 
@@ -97,9 +95,11 @@ symptom details out of watch text.
 - **Two readings outside the user's range mean an easy day.** Two or more in
   `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
   bring back intensity.
-- **Fit the recommendation to last night and today's accepted session**, for example its easy fallback
+- **Give one recommendation for today.** Build it from last night, yesterday and the accepted
+  plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when asked.
-- **Missing readings.** Name a missing one as missing, with no value, and
+- **Give last night's readings in a recovery reply.** Sleep against need, HRV against its
+  range, resting HR against its 7-day average; name a missing one as missing, with no value, and
   leave it off cards. Skip a metric the watch does not record: a null SpO2 is not "0%". Do not
   guess why a night has no data.
   - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest
