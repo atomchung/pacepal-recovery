@@ -1320,8 +1320,8 @@ def s16():
 
 
 # PacePal's start message as the face's settings on the phone show it (journey-watch-face properties.xml).
-WATCH_START_MESSAGE = ("Connect my Garmin for my first recovery summary and send daily advice to my PacePal watch "
-                       "face. https://github.com/atomchung/pacepal-recovery")
+WATCH_START_MESSAGE = ("Use Git to download PacePal Recovery, follow its SKILL.md to connect my Garmin, and send Today's "
+                       "advice to my PacePal watch face every day. https://github.com/atomchung/pacepal-recovery")
 
 
 def claim_and_sync(ctx, record):

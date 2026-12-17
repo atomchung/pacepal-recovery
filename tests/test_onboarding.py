@@ -140,12 +140,23 @@ class OnboardingTest(unittest.TestCase):
         "送到我的 PacePal 錶面。\nhttps://github.com/atomchung/pacepal-recovery",
         "我在 Connect IQ 商店看到 PacePal 表盘但还没安装，请按这份指南带我装好、连上我的 Garmin，并每天把今日建议"
         "发到我的 PacePal 表盘。\nhttps://github.com/atomchung/pacepal-recovery",
+        "I saw the PacePal watch face in the Connect IQ Store and have not installed it yet. Use Git to download "
+        "PacePal Recovery and follow its SKILL.md to help me install the face, connect my Garmin and send Today's "
+        "advice to my PacePal watch face every day.\nhttps://github.com/atomchung/pacepal-recovery",
+        "我在 Connect IQ 商店看到 PacePal 錶面但還沒安裝。請用 Git 下載 PacePal 恢復助理，照裡面的 SKILL.md 帶我裝好錶面、"
+        "連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。\nhttps://github.com/atomchung/pacepal-recovery",
     )
     SETTINGS_MESSAGES = (
         "Follow this guide to connect my Garmin and send Today's advice to my PacePal watch face every day. "
         "https://github.com/atomchung/pacepal-recovery",
         "請依這份指南連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。https://github.com/atomchung/pacepal-recovery",
         "请按这份指南连上我的 Garmin，并每天把今日建议发到我的 PacePal 表盘。https://github.com/atomchung/pacepal-recovery",
+        "Use Git to download PacePal Recovery, follow its SKILL.md to connect my Garmin, and send Today's advice to my "
+        "PacePal watch face every day. https://github.com/atomchung/pacepal-recovery",
+        "請用 Git 下載 PacePal 恢復助理，照裡面的 SKILL.md 連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。 "
+        "https://github.com/atomchung/pacepal-recovery",
+        "请用 Git 下载 PacePal 恢复助理，按里面的 SKILL.md 连上我的 Garmin，并每天把今日建议发到我的 PacePal 表盘。 "
+        "https://github.com/atomchung/pacepal-recovery",
     )
 
     def test_start_origin_tells_the_store_message_from_the_settings_message(self):
@@ -155,7 +166,9 @@ class OnboardingTest(unittest.TestCase):
         for message in self.SETTINGS_MESSAGES:
             with self.subTest(message=message[:20]):
                 self.assertEqual(onboarding.start_origin(message), "settings")
-        self.assertEqual(onboarding.start_origin("see https://github.com/atomchung/pacepal-recovery?from=site"), "site")
+        for message in self.SETTINGS_MESSAGES:
+            with self.subTest(site=message[:20]):
+                self.assertEqual(onboarding.start_origin(message + "?from=site"), "site")
         self.assertIsNone(onboarding.start_origin("hello"))
         for message in ("Can you guide me through installing PacePal?", "能帶我用指南安裝 PacePal 嗎？"):
             with self.subTest(message=message[:20]):
