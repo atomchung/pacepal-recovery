@@ -996,6 +996,23 @@ class NoOvernightDataTest(MorningWaitTest.__bases__[0]):
         _, (code, out) = self.card_for(bridge, garmin, clock="08:30")
         self.assertEqual(code, 0, out)
 
+    def test_a_fresh_machine_for_each_run_keeps_the_same_90_minutes(self):
+        bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT)
+        self.wait_then(bridge, garmin, "07:15")
+        self.tearDown_state()
+        self.wait_then(bridge, garmin, "08:00")
+        self.assertEqual(len(bridge.morning_checkins()), 1)
+        self.tearDown_state()
+        _, (code, out) = self.card_for(bridge, garmin, clock="08:45")
+        self.assertEqual(code, 0, out)
+
+    def test_a_wait_that_could_not_settle_before_the_window_closes_is_not_started(self):
+        for clock, waits in (("16:10", True), ("16:11", False), ("16:24", False)):
+            with self.subTest(clock):
+                self.tearDown_state()
+                code, out = self.prepare(WaitBridge(), SeriesGarmin(*UNWORN_NIGHT), clock)
+                self.assertEqual(out["status"], "awaiting_sleep" if waits else "needs_agent", out)
+
     def test_an_empty_night_found_too_late_for_the_wait_gets_its_card_at_once(self):
         _, (code, out) = self.card_for(WaitBridge(), SeriesGarmin(*UNWORN_NIGHT), clock="16:40")
         self.assertEqual(code, 0, out)

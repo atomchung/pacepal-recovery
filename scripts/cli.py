@@ -29,8 +29,8 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, restart_check, configure_wake, end_wake_poll_pause, finish_wake, poll_wake,
-                      run_apple_health, run_coach, run_context, run_journal, run_onboarding, run_setup,
+from commands import (check, restart_check, configure_wake, end_wake_poll_pause, finish_wake,
+                      finish_wake_task, poll_wake, run_apple_health, run_coach, run_context, run_journal, run_onboarding, run_setup,
                       run_teardown, watch_status)
 from protocol import run_result
 
@@ -504,14 +504,16 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
                 raise
             return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
         if event is not None:
-            finish_wake(event)
+            finish_wake(event, result)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
         orch.forget_blocked_notice(ctx)
         return result
     if command == "submit":
-        return submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
-                          bridge_factory=bridge_factory)
+        result = submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
+                            bridge_factory=bridge_factory)
+        finish_wake_task(args.task, result)
+        return result
     if command == "teardown":
         return run_teardown(args, bridge_factory=bridge_factory)
     if command == "services":

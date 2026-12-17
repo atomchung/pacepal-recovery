@@ -48,6 +48,11 @@ NIGHT_HOURS = (1, 5)
 UNWORN_WAIT_MINUTES = 90
 UNWORN_SETTLE_MINUTES = 70
 EMPTY_NIGHT_FILE = "empty-night.json"
+# The reason the wait's check-in carries. Wrist Bridge keeps it with its time, so a run on a fresh machine
+# knows when the empty night was first seen.
+EMPTY_NIGHT_REASON = "sleep_not_synced"
+# The recheck that settles it has to leave a hook's poll and the run time to start before the window closes.
+UNWORN_LAST_START_SECONDS = 15 * 60
 
 WAIT_CUTOFF_MARGIN_SECONDS = 300
 
@@ -386,12 +391,21 @@ def night_off_wrist(garmin, tz, now, status_data=None):
     if not no_overnight_data(garmin, tz, today):
         return None, None
     now_ts = int(now.timestamp())
-    first_seen = empty_night_seen_at(today, now_ts)
+    reported = empty_night_reported_at(status_data, today)
+    first_seen = min(empty_night_seen_at(today, now_ts), now_ts if reported is None else reported)
     settle_at = first_seen + UNWORN_WAIT_MINUTES * 60
     closes = sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS
-    if now_ts - first_seen >= UNWORN_SETTLE_MINUTES * 60 or settle_at >= closes:
+    if now_ts - first_seen >= UNWORN_SETTLE_MINUTES * 60 or settle_at > closes - UNWORN_LAST_START_SECONDS:
         return "garmin", None  # waited long enough, or waiting on would leave the day without a card
     return None, settle_at
+
+def empty_night_reported_at(status_data, today):
+    """When a run reported this date's empty night to Wrist Bridge, while that wait is open; else None."""
+    checkin = ((status_data or {}).get("checkins") or {}).get("morning")
+    if (not isinstance(checkin, dict) or checkin.get("for_date") != today.isoformat()
+            or checkin.get("result") != "awaiting_sleep" or checkin.get("reason") != EMPTY_NIGHT_REASON):
+        return None
+    return checkin.get("at") if type(checkin.get("at")) is int else None
 
 def empty_night_seen_at(today, now_ts):
     """When a run first saw this date's empty night in Garmin; recorded now when none did."""

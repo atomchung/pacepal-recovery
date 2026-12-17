@@ -212,7 +212,7 @@ class FakeBridge:
         return {"ver": self.ver}
 
     def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
-        entry = {"slot": slot, "for_date": for_date, "result": result, "reason": reason}
+        entry = {"slot": slot, "for_date": for_date, "result": result, "reason": reason, "at": self.now()}
         if until is not None:
             entry.update(until=until, recheck_at=list(recheck_at or []))
         if host_next_run_at is not None:

@@ -101,7 +101,9 @@ class RestartTest(support.CliCase):
                 self.assertEqual(found["connection"]["state"], state)
                 self.assertEqual(found["ok"], True if state == "recent" else None)
                 steps = " ".join(out["next_steps"])
-                self.assertEqual("not confirmed" in steps, state == "unconfirmed")
+                self.assertIn("not confirmed", steps)
+                # A recent sync says nothing about an installation made after it.
+                self.assertEqual("If the user reinstalled PacePal or changed watches after" in steps, state == "recent")
                 self.assertNotIn("`pair`", steps)
                 self.assertEqual("say PacePal is running" in steps, state == "recent")
 

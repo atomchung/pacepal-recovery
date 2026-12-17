@@ -70,7 +70,9 @@ REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired wit
                     "no longer sends it cards and says so on its next scheduled run.")
 REPLACED_SAME = (" In the same reply, tell the user this replaced the watch's earlier pairing, also with {assistant}: "
                  "if another copy of PacePal ran there, it no longer sends cards.")
-SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
+SETUP_CARD_ON_WATCH = (" {headline} is already on the watch. If the user already said they see it, do not ask again: "
+                       "that the watch showed it reaches Wrist Bridge with a later sync. Say the watch is connected, "
+                       "go on with the next setup step, and run `pair --wait` again after it.")
 SETUP_CARD_NEXT_SYNC = (" If it is not there yet, holding the center asks the watch to fetch it within about "
                         "{wait} minutes; then the user holds the center again.")
 SETUP_CARD_FAILED = ("The watch has synced, but the {headline} card was not sent, so there is nothing to look at "

@@ -302,10 +302,13 @@ def wait_for_sleep(ctx, status, history, host_jobs=None, settle_at=None):
     recheck = ev.recheck_times(ctx.now_ts, until, anchor, lags, max_rechecks, settle_at)
     details = {"date": today.isoformat(), "until_local": ctx.local(until),
                "recheck_local": [ev.hhmm(dt.datetime.fromtimestamp(t, ctx.tz)) for t in recheck]}
-    if until - ctx.now_ts <= max_ahead:
+    if settle_at is not None and ev.empty_night_reported_at(status, today) is not None:
+        pass  # Bridge has this wait with its rechecks; reporting it again would lose when it began
+    elif until - ctx.now_ts <= max_ahead:
         host_next = services.next_host_morning_run(host_jobs, ctx.now_ts, until)
-        ctx.bridge.check_in("morning", today.isoformat(), "awaiting_sleep", until=until, recheck_at=recheck,
-                            host_next_run_at=host_next)
+        ctx.bridge.check_in("morning", today.isoformat(), "awaiting_sleep",
+                            ev.EMPTY_NIGHT_REASON if settle_at is not None else None, until=until,
+                            recheck_at=recheck, host_next_run_at=host_next)
         details["checkin"] = {"result": "awaiting_sleep", "until": until, "recheck_at": recheck,
                               **({"host_next_run_at": host_next} if host_next is not None else {})}
     # Otherwise (before 01:00 on a day whose clocks fall back) the cutoff is beyond what Bridge

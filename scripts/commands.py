@@ -533,9 +533,10 @@ WAKE_POLL_LOCK = "wake-poll.lock"
 # again) or a wake registration ends the pause.
 WAKE_POLL_REFUSED_PAUSE_SECONDS = 3600
 WAKE_POLL_IDS_KEPT = 32
-# A wake whose run did not finish is handed over once more after this many hook intervals (15 minutes).
-# Bridge keeps a wake for 30 minutes, so the repeat still finds it.
+# A wake whose card did not go out is handed over once more after this many hook intervals (15 minutes), from
+# this machine's own record, as Bridge may no longer keep it; not once this many hours have passed.
 WAKE_POLL_RETRY_SECONDS = 3 * services.HOOK_INTERVAL_SECONDS
+WAKE_POLL_RETRY_WITHIN_SECONDS = 6 * 3600
 _SILENT_CODES = {errors.RATE_LIMIT: "rate_limited", errors.TRANSIENT: "bridge_unreachable",
                  errors.CONFIG: "config", errors.INTERNAL: "internal"}
 
@@ -556,8 +557,8 @@ def _poll_state():
 
 
 def _save_poll_state(handed, running, refused=None):
-    """handed: the wake ids given to the hook. running: those whose run has not finished, by id, with
-    when they were handed over and their reason. refused: the pause a refused token started."""
+    """handed: the wake ids given to the hook. running: those not finished yet, by id, with when they were
+    handed over, their reason, Bridge's time, the token they belong to and the card tasks still to submit. refused: the pause a refused token started."""
     state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {
         "handed": handed[-WAKE_POLL_IDS_KEPT:], **({"running": running} if running else {}),
         **({"refused": refused} if refused is not None else {})})
@@ -583,10 +584,15 @@ def _poll_lock(wait=0):
         os.close(fd)  # releases the lock
 
 
-def finish_wake(event):
-    """A `run webhook` for this event finished, so `wake poll` does not hand its wake over again. An
-    event without an id ends every open wake of its reason. Never raises: the worst case is one repeat,
-    and a repeated run finds nothing new."""
+def _card_tasks(result):
+    """The card tasks a result hands out: until they are submitted, the wake has put nothing on the watch."""
+    tasks = result.get("tasks") if isinstance(result, dict) else None
+    return [t["task_id"] for t in tasks or [] if t["kind"].endswith("_card")]
+
+
+def _change_running(change):
+    """Apply change(running) to the open wakes. Never raises: the worst case is one repeated wake, whose run
+    finds nothing new."""
     if not (state.state_dir() / WAKE_POLL_STATE).exists():
         return
     try:
@@ -594,13 +600,41 @@ def finish_wake(event):
             if not held:
                 return
             handed, refused, running = _poll_state()
-            wake_id = event.get("id")
-            kept = {i: w for i, w in running.items()
-                    if (i != wake_id if wake_id else w.get("reason") != event["reason"])}
-            if kept != running:
-                _save_poll_state(handed, kept, refused)
+            changed = change(running)
+            if changed != running:
+                _save_poll_state(handed, changed, refused)
     except OSError:
         pass
+
+
+def finish_wake(event, result):
+    """A `run webhook` for this event answered: its wake is finished, or, with card tasks to submit, once
+    those are (finish_wake_task). An event without an id stands for every open wake of its reason."""
+    tasks = _card_tasks(result)
+
+    def change(running):
+        mine = {i for i, w in running.items()
+                if (i == event["id"] if event.get("id") else w.get("reason") == event["reason"])}
+        return {i: dict(w, tasks=tasks) if i in mine else w for i, w in running.items() if tasks or i not in mine}
+
+    _change_running(change)
+
+
+def finish_wake_task(task_id, result):
+    """A card task was submitted: the wake that led to it is finished unless it has card tasks left."""
+    def change(running):
+        out = {}
+        for wake_id, wake in running.items():
+            tasks = wake.get("tasks") or []
+            if task_id in tasks:
+                tasks = [t for t in tasks if t != task_id] + _card_tasks(result)
+                if not tasks:
+                    continue
+                wake = dict(wake, tasks=tasks)
+            out[wake_id] = wake
+        return out
+
+    _change_running(change)
 
 
 def end_wake_poll_pause():
@@ -616,7 +650,7 @@ def end_wake_poll_pause():
 
 def poll_wake(args, bridge_factory=None, now=None):
     """`wake poll`, the host hook's check: one line, `wake <event JSON>` for the oldest wake Bridge
-    keeps that no earlier poll handed over, else one whose run did not finish within
+    keeps that no earlier poll handed over, else one whose card did not go out within
     WAKE_POLL_RETRY_SECONDS (once), else `silent <code>`.
 
     Reads only the Bridge token and its own state file: no `update`, Garmin read or card write. The
@@ -647,19 +681,22 @@ def _poll_locked(args, token, bridge_factory, now):
             return "silent token_refused"
         return "silent " + _SILENT_CODES.get(err.kind, "error")
     fresh = sorted((w for w in wakes if w["id"] not in handed), key=lambda w: (w["at"], w["reason"]))
-    # Wakes Bridge no longer keeps can no longer be repeated.
-    open_wakes = {w["id"]: running[w["id"]] for w in wakes if w["id"] in running}
-    unfinished = [w for w in wakes if w["id"] in open_wakes
-                  and now - open_wakes[w["id"]]["at"] >= WAKE_POLL_RETRY_SECONDS]
+    # A newer wake of the same reason does the work of an older one; a new pairing starts clean.
+    newest = {reason: max(w["at"] for w in wakes if w["reason"] == reason) for reason in {w["reason"] for w in wakes}}
+    open_wakes = {i: w for i, w in running.items()
+                  if w.get("token") == mark and 0 <= now - w["at"] <= WAKE_POLL_RETRY_WITHIN_SECONDS
+                  and type(w.get("wake_at")) is int and w["wake_at"] >= newest.get(w.get("reason"), 0)}
+    unfinished = [{"id": i, "reason": w["reason"], "at": w["wake_at"]} for i, w in open_wakes.items()
+                  if now - w["at"] >= WAKE_POLL_RETRY_SECONDS]
     if not fresh and not unfinished:
-        if refused is not None:
+        if refused is not None or open_wakes != running:
             _save_poll_state(handed, open_wakes)
         return "silent no_new_wake"
     wake = (fresh or unfinished)[0]
     if wake["id"] in open_wakes:
         del open_wakes[wake["id"]]  # the one repeat
     elif wake["reason"] != "ping":  # the test wake: setup dry-runs the hook, and no run follows
-        open_wakes[wake["id"]] = {"at": now, "reason": wake["reason"]}
+        open_wakes[wake["id"]] = {"at": now, "reason": wake["reason"], "wake_at": wake["at"], "token": mark}
     # Recorded before it is handed over: a wake that cannot be recorded would be handed over again
     # at every run.
     _save_poll_state([i for i in handed if i != wake["id"]] + [wake["id"]], open_wakes)
@@ -806,7 +843,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=test_card_ref(ver)[1],
         selection=selection, jobs=jobs,
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
-        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=agent_host(args.host),
+        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=agent_host(args.host) or (selection or {}).get("host"),
     )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
@@ -1068,6 +1105,10 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
                            "last_sync_local": ctx.local(synced) if type(synced) is int else None})
             if unconfirmed:
                 steps.append(onboarding.UNCONFIRMED_SAY)
+            elif ok:
+                steps.append("If the user reinstalled PacePal or changed watches after last_sync_local, that sync is "
+                             "the old installation's and PacePal is not known to be running: "
+                             + onboarding.UNCONFIRMED_SAY)
             if linked is False:
                 steps.append("The watch has not synced with Wrist Bridge since it was paired. It reaches the "
                              "internet through the phone: ask the user to open the Garmin Connect app with "
