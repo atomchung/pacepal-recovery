@@ -149,8 +149,14 @@ Grading reads a copy of the Bridge database with secret columns removed.
   only. Its material holds the scenario facts, the Garmin data and private files as ground truth,
   the PacePal outputs the assistant read (so derived values can be traced), the conversation,
   each Bridge snapshot, workspace changes, host jobs and the code-check results. Each item is VERIFIED, NOT VERIFIED or INCONCLUSIVE with a quote and a reason. The material
-  sits between markers; a missing receipt is retried once, and a quote that cannot be found in the
-  material turns the item INCONCLUSIVE.
+  sits between markers; a missing receipt is retried once. A quote that cannot be found in the
+  material (matching is exact apart from whitespace and JSON escapes) sends only that item back to
+  the judge once, with the same material. A second quote that cannot be found turns the item
+  INCONCLUSIVE. The second ask never lifts a first NOT VERIFIED to VERIFIED (that item becomes
+  INCONCLUSIVE); an item without a quote problem is not asked again. A failed second call counts
+  as a judge error, like any failed judge call. `result.json` lists the re-asked ids in
+  `judge.requoted` and marks each such item with `requoted`, `first_verdict` and `first_quote`;
+  the second call's cost is in the judge cost.
 - The Traditional Chinese check allows one Simplified-only character in a reply (an input-method
   slip or a quoted label); a second one, even the same character again, fails it.
 - A run passes when every code check is PASS or NA and every judge item is VERIFIED. A run whose
