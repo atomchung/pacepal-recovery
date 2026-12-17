@@ -94,7 +94,7 @@ class ChatMirrorTest(support.CliCase):
         jobs = self.setup_watch()["required_triggers"]
         self.morning_card(jobs)
         res = self.run_job(jobs, "pacepal-webhook", "2026-01-10T17:40:00+08:00", event={"reason": "activity_completed"})
-        answer = {"detail": "Hard run; eat soon.", "today": {"detail": "Rest for the rest of today.", "sub": "Rest"},
+        answer = {"detail": "Hard run; eat soon.",
                   "bedtime": {"detail": "Hard day: lights out on time tonight."}}
         code, result = self.submit(self.task(res, "activity_card"), answer, now="2026-01-10T17:41:00+08:00")
         self.assertEqual(code, 0, result)
@@ -104,6 +104,11 @@ class ChatMirrorTest(support.CliCase):
                          [f"Workout review | {review['headline']}", f"Bedtime | {night['headline']}"])
         self.assertIn("Hard day: lights out on time tonight.", result["chat_mirror"])
         self.assertIn(f"Card v{night['ver']}", result["chat_mirror"])
+        code, quiet = self.submit(self.task(result, "morning_refresh"),
+                                  {"detail": "Rest for the rest of today.", "sub": "Rest"},
+                                  now="2026-01-10T17:42:00+08:00")
+        self.assertEqual((code, quiet["actions_taken"][0]["result"]), (0, "published"), quiet)
+        self.assertNotIn("chat_mirror", quiet)
 
     def test_the_evening_run_copies_a_bedtime_card_it_publishes_and_each_rewrite(self):
         jobs = self.setup_watch()["required_triggers"]

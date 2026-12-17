@@ -211,7 +211,7 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertTrue(undated[0]["record_only"])
         # The delivery key reveals no Garmin ID.
         self.assertFalse(any("101" in p["activity_key"] for _, p in self.bridge.put_calls))
-    def test_one_answer_reviews_the_workout_and_rewrites_today_quietly(self):
+    def test_todays_advice_follows_the_last_review_as_its_own_quiet_task(self):
         self.rows[0] = workout(101, "18:00", "strength_training")
         self.bridge.cards["morning"] = self.morning_card()
         out, task = self.prepare("19:40")
@@ -219,44 +219,56 @@ class ActivityDeliveryTest(support.CliCase):
         self.assertEqual(task["evidence"]["morning_context"],
                          {"ver": 5, "state": "easy", "tone": "good", "headline": "EASY DAY", "sub": "Easy 30min",
                           "detail": "Keep it easy."})
-        code, result = self.submit(task, {"detail": "Strong lift; stretch tonight.",
-                                          "today": {"detail": "Lift done; keep the run very easy.", "sub": "Easy 20min"}},
-                                   now=at("19:41"))
+        code, result = self.submit(task, {"detail": "Strong lift; stretch tonight."}, now=at("19:41"))
         self.assertEqual(code, 0, result)
-        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]][:2],
-                         [("activity", "published"), ("morning_refresh", "published")])
+        self.assertEqual((result["actions_taken"][0]["step"], result["actions_taken"][0]["result"]),
+                         ("activity", "published"))
         self.assertEqual(result["actions_taken"][0]["activity_id"], "101")
         card = self.sent("day")
         support.assert_card_valid(self, "day", card, support.epoch(at("19:41")))
         self.assertEqual((card["detail"], card["state"]), ("Strong lift; stretch tonight.", "payoff"))
-        # The review is on the face: today's advice goes to the long-press only.
-        today = self.sent("morning")
-        self.assertEqual((today["detail"], today["quiet"], today["replace"], today["headline"]),
-                         ("Lift done; keep the run very easy.", True, True, "EASY DAY"))
-        self.assertFalse(result["actions_taken"][1]["on_face"])
-        # Garmin is not read again for the card: the follow-up reads it for the next workout only.
+        # The next workout comes first; today's advice waits for the last one.
+        self.assertEqual([t["kind"] for t in result["tasks"]], ["activity_card"])
         nxt = self.task(result, "activity_card")
         self.assertEqual(nxt["evidence"]["activity"]["id"], 102)
-        self.assertEqual(nxt["evidence"]["morning_context"]["detail"], "Lift done; keep the run very easy.")
-        code, result = self.submit(nxt, {"detail": "Easy run done."}, now=at("19:45"))
+        code, result = self.submit(nxt, {"decision": "record_only"}, now=at("19:45"))
         self.assertEqual(code, 0, result)
-        # Today was not in the answer: no refresh task follows.
-        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]], [("activity", "published")])
-        self.assertEqual(result["tasks"], [])
+        refresh = self.task(result, "morning_refresh")
+        self.assertEqual([a["id"] for a in refresh["evidence"]["today_activities"]], [101, 102])
+        self.assertEqual(refresh["evidence"]["current_card"]["detail"], "Keep it easy.")
+        code, result = self.submit(refresh, {"detail": "Both done; rest tonight.", "sub": "Rest"}, now=at("19:46"))
+        self.assertEqual((code, result["tasks"]), (0, []), result)
+        # The first review is still on the face: today's advice goes to the long-press only.
+        today = self.sent("morning")
+        self.assertEqual((today["detail"], today["quiet"], today["replace"], today["headline"]),
+                         ("Both done; rest tonight.", True, True, "EASY DAY"))
+        self.assertFalse(result["actions_taken"][0]["on_face"])
         # After the last workout no wait was reported to Bridge: catching up says nothing.
         self.assertEqual(self.bridge.checkin_calls, [])
 
-    def test_record_only_with_a_today_rewrite_puts_today_on_the_face(self):
+    def test_after_a_workout_without_a_review_todays_advice_goes_on_the_face(self):
         self.rows.pop(0)
         self.bridge.cards["morning"] = self.morning_card()
         _, task = self.prepare("19:40")
-        code, result = self.submit(task, {"decision": "record_only", "today": {"detail": "Run done; rest now.", "sub": "Rest"}},
-                                   now=at("19:41"))
+        code, result = self.submit(task, {"decision": "record_only"}, now=at("19:41"))
+        self.assertEqual((code, result["actions_taken"][0]["result"]), (0, "recorded"), result)
+        code, result = self.submit(self.task(result, "morning_refresh"), {"detail": "Run done; rest now.", "sub": "Rest"},
+                                   now=at("19:42"))
         self.assertEqual(code, 0, result)
-        self.assertEqual([a["result"] for a in result["actions_taken"]], ["recorded", "published"])
         today = self.sent("morning")
         self.assertNotIn("quiet", today)
-        self.assertTrue(result["actions_taken"][1]["on_face"])
+        self.assertTrue(result["actions_taken"][0]["on_face"])
+
+    def test_a_failed_read_for_todays_advice_keeps_the_review(self):
+        self.rows.pop(0)
+        self.bridge.cards["morning"] = self.morning_card()
+        _, task = self.prepare("19:40")
+        failure = errors.BriefError(errors.TRANSIENT, "synthetic failure")
+        with mock.patch.object(orchestrator, "refresh", side_effect=failure):
+            code, result = self.submit(task, {"detail": "Run done."}, now=at("19:41"))
+        self.assertEqual((code, result["tasks"]), (0, []), result)
+        self.assertEqual([(a["step"], a["result"]) for a in result["actions_taken"]],
+                         [("activity", "published"), ("morning_refresh", "error")])
 
     def test_the_answer_rewrites_tonights_bedtime_card_keeping_its_window(self):
         self.rows.pop(0)
@@ -277,7 +289,7 @@ class ActivityDeliveryTest(support.CliCase):
                          ("Hard run: in bed on time.", "BED 23:30", "Lights out", night["show_at"],
                           night["expires_at"]))
 
-    def test_a_retried_answer_keeps_today_quiet_next_to_the_review(self):
+    def test_a_retried_answer_finds_the_review_and_still_asks_for_todays_advice(self):
         self.rows.pop(0)
         self.bridge.cards["morning"] = self.morning_card()
         night = {"for_date": DAY, "ver": 7, "state": "bedtime", "tone": "calm", "headline": "BED 23:30",
@@ -285,43 +297,39 @@ class ActivityDeliveryTest(support.CliCase):
                  "expires_at": support.epoch(at("23:30"))}  # the in-bed time the run sizes again, so it stays
         self.bridge.cards["bedtime"] = night
         _, task = self.prepare("19:40")
-        today = {"detail": "Run done; rest now.", "sub": "Rest"}
         # A bedtime line too long for the face is refused before anything is written.
-        code, out = self.submit(task, {"detail": "Run done.", "today": today,
-                                       "bedtime": {"detail": "Sleep.", "sub": "x" * 40}}, now=at("19:41"))
+        code, out = self.submit(task, {"detail": "Run done.", "bedtime": {"detail": "Sleep.", "sub": "x" * 40}},
+                                now=at("19:41"))
         self.assertEqual((code, out.get("field")), (CONFIG, "sub"))
         self.assertEqual(self.bridge.put_calls, [])
-        # The review lands, then Bridge fails on Today: the task stays open.
+        # The review lands, then Bridge fails on the bedtime card: the task stays open.
         original = self.bridge.put_card
 
-        def fail_on_morning(slot, card):
-            if slot == "morning":
+        def fail_on_bedtime(slot, card):
+            if slot == "bedtime":
                 raise errors.BriefError(errors.TRANSIENT, "synthetic failure")
             return original(slot, card)
-        self.bridge.put_card = fail_on_morning
-        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:42"))
+        self.bridge.put_card = fail_on_bedtime
+        answer = {"detail": "Run done.", "bedtime": {"detail": "Sleep."}}
+        code, out = self.submit(task, answer, now=at("19:42"))
         self.assertEqual(code, errors.exit_code(errors.TRANSIENT))
         self.bridge.put_card = original
-        # The retry finds the review already sent and still writes Today quietly.
+        # The retry finds the review already sent; today's advice still follows, quietly.
         answer_once(self.bridge, {"duplicate": True, "disposition": None})
-        code, out = self.submit(task, {"detail": "Run done.", "today": today}, now=at("19:43"))
+        code, out = self.submit(task, answer, now=at("19:43"))
         self.assertEqual(code, 0, out)
-        self.assertEqual([a["result"] for a in out["actions_taken"]], ["already_sent", "published"])
+        self.assertEqual([a["result"] for a in out["actions_taken"]][:2], ["already_sent", "rewritten"])
+        code, out = self.submit(self.task(out, "morning_refresh"), {"detail": "Run done; rest now.", "sub": "Rest"},
+                                now=at("19:44"))
+        self.assertEqual(code, 0, out)
         self.assertTrue(self.sent("morning")["quiet"])
 
     def test_a_wrong_rewrite_writes_nothing(self):
         self.rows.pop(0)
         _, task = self.prepare("19:40")
-        # No morning card and no bedtime card: there is nothing to rewrite.
-        for answer, field in (({"detail": "Run done.", "today": {"detail": "Rest."}}, "today"),
-                              ({"detail": "Run done.", "bedtime": {"detail": "Sleep."}}, "bedtime")):
-            with self.subTest(field=field):
-                code, out = self.submit(task, answer, now=at("19:41"))
-                self.assertEqual((code, out.get("field")), (CONFIG, field))
-        self.bridge.cards["morning"] = self.morning_card()
-        _, task = self.prepare("19:42")
-        code, out = self.submit(task, {"detail": "Run done.", "today": {"detail": "x" * 121}}, now=at("19:43"))
-        self.assertEqual((code, out.get("field")), (CONFIG, "detail"))
+        # No bedtime card: there is nothing to rewrite.
+        code, out = self.submit(task, {"detail": "Run done.", "bedtime": {"detail": "Sleep."}}, now=at("19:41"))
+        self.assertEqual((code, out.get("field")), (CONFIG, "bedtime"))
         self.assertEqual(self.bridge.put_calls, [])
     def test_without_a_morning_card_the_last_workout_needs_no_refresh(self):
         self.rows.pop(0)
