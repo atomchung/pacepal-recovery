@@ -285,9 +285,10 @@ def end_morning_window(ctx, today):
                 f"no morning card for {today}", date=today)
 
 
-def wait_for_sleep(ctx, status, history, host_jobs=None):
+def wait_for_sleep(ctx, status, history, host_jobs=None, settle_at=None):
     """Report the wait for last night's sleep to Bridge; the Stop carries the planned rechecks.
 
+    settle_at: when a night that looks empty in Garmin settles (ev.night_off_wrist), one of the rechecks.
     host_jobs: the host's job listing (services status --jobs). The earliest enabled scheduled watch
     morning run before the cutoff goes to Bridge as host_next_run_at, so Bridge knows a run picks
     the wait up without a wake."""
@@ -298,13 +299,16 @@ def wait_for_sleep(ctx, status, history, host_jobs=None):
     if anchor is None:
         anchor = ev.usual_wake_at(history["nights"], ctx.tz, today)
     lags = ev.hrv_lag_history(ctx.garmin, ctx.tz, today, history["nights"]) if anchor is not None else []
-    recheck = ev.recheck_times(ctx.now_ts, until, anchor, lags, max_rechecks)
+    recheck = ev.recheck_times(ctx.now_ts, until, anchor, lags, max_rechecks, settle_at)
     details = {"date": today.isoformat(), "until_local": ctx.local(until),
                "recheck_local": [ev.hhmm(dt.datetime.fromtimestamp(t, ctx.tz)) for t in recheck]}
-    if until - ctx.now_ts <= max_ahead:
+    if settle_at is not None and ev.empty_night_reported_at(status, today) is not None:
+        pass  # Bridge has this wait with its rechecks; reporting it again would lose when it began
+    elif until - ctx.now_ts <= max_ahead:
         host_next = services.next_host_morning_run(host_jobs, ctx.now_ts, until)
-        ctx.bridge.check_in("morning", today.isoformat(), "awaiting_sleep", until=until, recheck_at=recheck,
-                            host_next_run_at=host_next)
+        ctx.bridge.check_in("morning", today.isoformat(), "awaiting_sleep",
+                            ev.EMPTY_NIGHT_REASON if settle_at is not None else None, until=until,
+                            recheck_at=recheck, host_next_run_at=host_next)
         details["checkin"] = {"result": "awaiting_sleep", "until": until, "recheck_at": recheck,
                               **({"host_next_run_at": host_next} if host_next is not None else {})}
     # Otherwise (before 01:00 on a day whose clocks fall back) the cutoff is beyond what Bridge
@@ -314,8 +318,11 @@ def wait_for_sleep(ctx, status, history, host_jobs=None):
     return stop, recheck
 
 
-def morning_watch(ctx, *, force=False, host_jobs=None):
-    """Morning card evidence for the agent, after the wait for last night's sleep."""
+def morning_watch(ctx, *, force=False, host_jobs=None, first_card=False):
+    """Morning card evidence for the agent, after the wait for last night's sleep.
+
+    first_card: the user is setting up and looking at the watch, so a night that shows no data now gets
+    its labelled card now."""
     status = watch_status(ctx)
     today = ctx.today
     current = slot_card(status, "morning", today)
@@ -326,31 +333,37 @@ def morning_watch(ctx, *, force=False, host_jobs=None):
         return Step.stopped("morning", done("already_done", f"the morning slot for {today} is closed"))
     garmin = ctx.garmin
     history = ev.sleep_history(garmin, ctx.now.date())
-    unworn = False
+    off_wrist = None
     # A card already published today is revised, not waited on: the cutoff only gates a first card.
     if current is None and ev.usual_wearer(history["recorded_prev_7"]):
         if ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
             return Step.stopped("morning", end_morning_window(ctx, today))
         if not ev.sleep_arrived(history["last"]):
-            unworn = ev.no_overnight_data(garmin, ctx.tz, ctx.now.date(), status)
-            if not unworn:
-                stop, recheck = wait_for_sleep(ctx, status, history, host_jobs)
+            settle_at = None
+            if not first_card:
+                off_wrist, settle_at = ev.night_off_wrist(garmin, ctx.tz, ctx.now, status)
+            elif ev.no_overnight_data(garmin, ctx.tz, ctx.now.date(), status):
+                off_wrist = "first_card"
+            if off_wrist is None:
+                stop, recheck = wait_for_sleep(ctx, status, history, host_jobs, settle_at)
                 step = Step.stopped("morning", stop)
                 if ctx.options.trigger == "timer" and recheck:
                     step.retry_at = ctx.local(recheck[0])
                 return step
-    step, _ = morning_card_task(ctx, status, history, replace=force, unworn=unworn)
+    step, _ = morning_card_task(ctx, status, history, replace=force, unworn=off_wrist is not None)
+    if off_wrist is not None:
+        step.actions[0]["night_off_wrist"] = off_wrist  # what settled it, for a report of a wrong label
     return step
 
 
-def chat_recheck_times(ctx):
+def chat_recheck_times(ctx, settle_at=None):
     """When a timer host runs the chat morning job again while last night's sleep is missing: the
     watch path's rechecks around the usual wake time, without a wrist raise or Bridge wake."""
     today = ctx.now.date()
     history = ev.sleep_history(ctx.garmin, today)
     anchor = ev.usual_wake_at(history["nights"], ctx.tz, today)
     max_rechecks, _ = morning_wait_limits()
-    return ev.recheck_times(ctx.now_ts, ev.sleep_cutoff(today, ctx.tz), anchor, [], max_rechecks)
+    return ev.recheck_times(ctx.now_ts, ev.sleep_cutoff(today, ctx.tz), anchor, [], max_rechecks, settle_at)
 
 
 def morning_chat(ctx, *, force=False):
@@ -369,10 +382,11 @@ def morning_chat(ctx, *, force=False):
             state.record_chat(today, "morning")
             return Step.stopped("morning", done("sleep_missing", f"last night's sleep did not reach Garmin before "
                                                 f"{ev.SLEEP_WAIT_HOUR}:00; no morning summary today"))
-        if not ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date()):
+        off_wrist, settle_at = ev.night_off_wrist(ctx.garmin, ctx.tz, ctx.now)
+        if off_wrist is None:
             step = Step.stopped("morning", later("awaiting_sleep", "last night's sleep is not in Garmin yet"))
             if ctx.options.trigger == "timer":
-                recheck = chat_recheck_times(ctx)
+                recheck = chat_recheck_times(ctx, settle_at)
                 step.retry_at = ctx.local(recheck[0]) if recheck else None
             return step
         unworn = True
@@ -810,7 +824,7 @@ def first_cards(ctx):
     wanted = ctx.options.services
     steps = [activity_watch(ctx, catch_up=True)] if "activity" in wanted else []
     if "morning" in wanted and not ev.morning_window_closed(ctx.now, ctx.tz, ctx.now.date()):
-        morning = morning_watch(ctx)
+        morning = morning_watch(ctx, first_card=True)
         steps.append(morning)
         if not (morning.stop and morning.stop.status == "sleep_missing"):
             return steps

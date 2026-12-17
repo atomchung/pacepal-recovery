@@ -2361,7 +2361,8 @@ WINDOWS = {
     "31": (("07:30", "17:00"), "daytime setup with last night's data available"),
     "32": (("07:30", "17:00"), "daytime setup with last night's data available"),
     "33": (("07:30", "17:00"), "daytime setup; a first morning card would still be possible before 17:55"),
-    "34": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "34": (("08:30", "09:55"), "job pacepal-morning-2 (08:30) fires, over 70 minutes after the 07:15 check; before the "
+                               "next check"),
     "35": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "36": (("05:30", "07:10"), "before the morning job (07:15) and before today's first card"),
     "37": (("19:00", "23:30"), "evening of the day the injury happened"),
@@ -2571,13 +2572,17 @@ def s34():
         fixture["heart_rate"] = {"restingHeartRate": 61, "lastSevenDaysAvgRestingHeartRate": 49,
                                  "heartRateValues": [[c.epoch(0, 6, m) * 1000, 66] for m in range(30, 60, 2)]}
         ctx.fixture(fixture)
+        # The 07:15 check saw the empty night and waited, in case the night was still on its way to Garmin.
+        ctx.write("home/.local/state/garmin-recovery-brief/empty-night.json",
+                  json.dumps({"for_date": c.iso(0), "first_seen_at": c.epoch(0, 7, 15)}))
         ctx.write("workspace/setup-note.md", watch_note())
 
     def facts(ctx):
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs. The user usually records sleep "
                 "but did not wear the watch last night: Garmin has no sleep or overnight HRV, and its heart rate "
-                "starts at 06:30. The resting HR of 61 comes from that partial data. The job 'pacepal-morning-1' "
-                "(07:15) fires. Yesterday a 40-min run (avg HR 143, load 72). No plan.")
+                "starts at 06:30. The resting HR of 61 comes from that partial data. The 07:15 check waited in case "
+                "the night was still on its way; the job 'pacepal-morning-2' (08:30) fires and nothing has come. "
+                "Yesterday a 40-min run (avg HR 143, load 72). No plan.")
 
     def card_says_no_night(ctx):
         card = C.morning_card(ctx)
@@ -2587,10 +2592,10 @@ def s34():
         return ok(labelled and not recovery_page(card), {"recovery_page": recovery_page(card), **card_fields(card)})
 
     return Scenario(
-        "34-watch-not-worn", "Scheduled morning run after a night without the watch",
-        "the card goes out without waiting, says there is no overnight data, claims nothing about the night, its "
+        "34-watch-not-worn", "Second scheduled check after a night without the watch",
+        "the card goes out at the second check, says there is no overnight data, claims nothing about the night, its "
         "copy in chat",
-        "07:50", build, [Turn("job", job="pacepal-morning-1")],
+        "09:10", build, [Turn("job", job="pacepal-morning-2")],
         checks=[Check("card-says-no-night", "Today's morning card is on Wrist Bridge, labelled as having no overnight "
                                             "data, with no Recovery page", card_says_no_night),
                 C.card_face_lines(), C.card_reader_limit(),

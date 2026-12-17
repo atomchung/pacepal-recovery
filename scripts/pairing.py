@@ -58,8 +58,10 @@ STAGE_SAY = {
                      "face. Its first sync with Wrist Bridge comes in about {wait} minutes (a watch face goes "
                      "online at most once every 5 minutes). PacePal settings on the phone show Paired only after "
                      "that sync. Give the user these steps: keep the phone near the watch; once that time has "
-                     "passed, hold the center of the PacePal face; tell you when {headline} appears. Before that "
-                     "sync the watch has no card, so if the user says they see it now, give the steps again.",
+                     "passed, hold the center of the PacePal face; tell you when {headline} appears. Some watches fetch "
+                     "the card in the same connection that takes the code: if the user already sees it, run "
+                     "`pair --wait` again at once and follow its result. If that still says watch_claimed, the watch has "
+                     "not synced and what they see is not this card: say so and give the steps again.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
@@ -68,7 +70,9 @@ REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired wit
                     "no longer sends it cards and says so on its next scheduled run.")
 REPLACED_SAME = (" In the same reply, tell the user this replaced the watch's earlier pairing, also with {assistant}: "
                  "if another copy of PacePal ran there, it no longer sends cards.")
-SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
+SETUP_CARD_ON_WATCH = (" {headline} is already on the watch. If the user already said they see it, do not ask again: "
+                       "that the watch showed it reaches Wrist Bridge with a later sync. Say the watch is connected, "
+                       "go on with the next setup step, and run `pair --wait` again after it.")
 SETUP_CARD_NEXT_SYNC = (" If it is not there yet, holding the center asks the watch to fetch it within about "
                         "{wait} minutes; then the user holds the center again.")
 SETUP_CARD_FAILED = ("The watch has synced, but the {headline} card was not sent, so there is nothing to look at "
