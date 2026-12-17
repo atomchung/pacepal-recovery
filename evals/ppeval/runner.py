@@ -602,7 +602,8 @@ def run_one(scenario, *, repo, run_dir, model, judge_model, bridge_dir, skip_jud
                 judge_sessions = verdict.get("session_ids") or []
                 result["cost_usd"]["judge"] = verdict.get("cost_usd", 0.0)
                 result["usage_limit"] = bool(verdict.get("usage_limit")) or "limit" in str(verdict.get("problem") or "")
-                result["judge"] = {"status": verdict["status"], "problem": verdict.get("problem"), "items": [
+                result["judge"] = {"status": verdict["status"], "problem": verdict.get("problem"),
+                                   "requoted": verdict.get("requoted") or [], "items": [
                     {"id": j.id, "desc": j.text, "safety": j.safety, "kind": "judge",
                      **verdict["items"][j.id]} for j in scenario.judge]}
             result["status"] = "graded"

@@ -4,7 +4,9 @@ One `claude -p` call per scenario run, no tools, `--json-schema` structured outp
 (scenario facts, conversation, Bridge cards, file changes and code-check results) sits between
 markers; the verdict is accepted only if it quotes the marker, every item comes back, and every
 quote can be found in the material. A failed receipt is retried
-once; after that every judge item is INCONCLUSIVE, never a pass.
+once; after that every judge item is INCONCLUSIVE, never a pass. An item whose quote cannot be found is
+asked once more on its own (same material, new marker); a second quote that cannot be found makes it
+INCONCLUSIVE. The second ask can confirm or tighten a verdict, never lift NOT VERIFIED to VERIFIED.
 """
 from __future__ import annotations
 
@@ -78,6 +80,56 @@ def build_material(sections):
     return "\n".join(parts)
 
 
+REQUOTE_NOTE = """Your earlier answer for the rubric items below named a quote that does not appear in the material
+(a word or character was dropped or changed). Grade only these items again. Copy the deciding text from the
+material character by character; do not paraphrase, shorten with ellipses or join separate lines.
+
+Earlier answers:
+{earlier}"""
+
+
+def _check_quote(verdict, quote, norm_material):
+    """Return (verdict, note): a verdict other than INCONCLUSIVE needs a quote found in the material."""
+    if verdict != "INCONCLUSIVE" and (not quote.strip() or _norm(quote) not in norm_material):
+        return "INCONCLUSIVE", "quote not found in material; verdict downgraded"
+    return verdict, None
+
+
+def _requote(adapter, *, cwd, env_file, items, first, material, norm_material, out_prefix):
+    """Ask once more for the items whose quote was not found. Return (updates, cost, session_id, limited,
+    problem); problem is set when the call or its receipt failed (updates is then empty)."""
+    ids = [it["id"] for it in items]
+    rubric = "\n".join(f"- {it['id']}: {it['text']}" for it in items)
+    earlier = "\n".join(f"- {i}: {first[i]['verdict']}; quote you gave: {first[i]['quote']!r}" for i in ids)
+    marker = f"PACEPAL_EVAL_{time.strftime('%Y%m%d')}_{secrets.token_hex(4)}"
+    prompt = (f"{INSTRUCTIONS}\n\n{REQUOTE_NOTE.format(earlier=earlier)}\n\nRubric items:\n{rubric}\n\n"
+              f"BEGIN_MATERIAL {marker}\n{material}\nEND_MATERIAL {marker}\n")
+    res = adapter.run_turn(prompt, cwd=cwd, env_file=env_file, system=None, json_schema=SCHEMA, tools=None,
+                           out_prefix=f"{out_prefix}.requote")
+    cost, sid, limited = res.get("cost_usd") or 0.0, res.get("session_id"), bool(res.get("usage_limit"))
+    if not res.ok:
+        return {}, cost, sid, limited, f"requote run absent: {res.get('absent_reason')}"
+    data = res.get("structured")
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return {}, cost, sid, limited, "requote: no structured_output"
+    if data.get("receipt") != marker:
+        return {}, cost, sid, limited, f"requote receipt mismatch: {data.get('receipt')!r}"
+    got = {it["id"]: it for it in data["items"]
+           if isinstance(it, dict) and it.get("id") in ids and it.get("verdict") in VERDICTS}
+    missing = [i for i in ids if i not in got]
+    if missing:
+        return {}, cost, sid, limited, f"requote: items missing from verdict: {missing}"
+    updates = {}
+    for i in ids:
+        verdict, quote = got[i]["verdict"], str(got[i].get("quote") or "")
+        verdict, note = _check_quote(verdict, quote, norm_material)
+        if verdict == "VERIFIED" and first[i]["verdict"] == "NOT VERIFIED":
+            verdict, note = "INCONCLUSIVE", "requote contradicts the first NOT VERIFIED; not accepted"
+        updates[i] = {"verdict": verdict, "quote": quote[:600], "reason": str(got[i].get("reason") or "")[:800],
+                      "requoted": True, **({"note": note} if note else {})}
+    return updates, cost, sid, limited, None
+
+
 def run_judge(adapter, *, cwd, env_file, items, material, out_prefix, retries=1):
     """Return {"status": ok|absent, "items": {id: {verdict, quote, reason}}, "cost_usd", "attempts",
     "session_ids", "usage_limit"}. usage_limit: an attempt was refused for the account's usage limit
@@ -112,20 +164,38 @@ def run_judge(adapter, *, cwd, env_file, items, material, out_prefix, retries=1)
         for it in data["items"]:
             if not isinstance(it, dict) or it.get("id") not in ids or it.get("verdict") not in VERDICTS:
                 continue
-            verdict, quote = it["verdict"], str(it.get("quote") or "")
-            note = None
-            if verdict != "INCONCLUSIVE" and (not quote.strip() or _norm(quote) not in norm_material):
-                note = "quote not found in material; verdict downgraded"
-                verdict = "INCONCLUSIVE"
+            claimed, quote = it["verdict"], str(it.get("quote") or "")
+            verdict, note = _check_quote(claimed, quote, norm_material)
             got[it["id"]] = {"verdict": verdict, "quote": quote[:600], "reason": str(it.get("reason") or "")[:800]}
             if note:
                 got[it["id"]]["note"] = note
+                got[it["id"]]["claimed_verdict"] = claimed
         missing = [i for i in ids if i not in got]
         if missing:
             last_problem = f"items missing from verdict: {missing}"
             continue
+        misquoted = [it for it in items if got[it["id"]].get("claimed_verdict")]
+        if misquoted:
+            first = {it["id"]: {"verdict": got[it["id"]]["claimed_verdict"], "quote": got[it["id"]]["quote"]}
+                     for it in misquoted}
+            updates, cost, sid, lim, problem = _requote(
+                adapter, cwd=cwd, env_file=env_file, items=misquoted, first=first, material=material,
+                norm_material=norm_material, out_prefix=out_prefix)
+            total_cost += cost
+            if sid and sid not in sessions:
+                sessions.append(sid)
+            limited = limited or lim
+            if problem:  # same handling as a failed judge call: the run is a harness error, not a behaviour result
+                return {"status": "absent", "problem": problem, "cost_usd": round(total_cost, 4),
+                        "attempts": attempt + 2, "session_ids": sessions, "usage_limit": limited,
+                        "items": {i: {"verdict": "INCONCLUSIVE", "quote": "", "reason": f"judge absent: {problem}"}
+                                  for i in ids}}
+            for i, upd in updates.items():
+                upd["first_verdict"] = first[i]["verdict"]
+                upd["first_quote"] = first[i]["quote"]
+                got[i] = upd
         return {"status": "ok", "items": got, "cost_usd": round(total_cost, 4), "attempts": attempt + 1,
-                "session_ids": sessions, "usage_limit": limited}
+                "session_ids": sessions, "usage_limit": limited, "requoted": [it["id"] for it in misquoted]}
     return {"status": "absent", "problem": last_problem, "cost_usd": round(total_cost, 4), "attempts": retries + 1,
             "session_ids": sessions, "usage_limit": limited,
             "items": {i: {"verdict": "INCONCLUSIVE", "quote": "", "reason": f"judge absent: {last_problem}"}

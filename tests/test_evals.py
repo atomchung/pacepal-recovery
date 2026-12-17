@@ -261,6 +261,25 @@ class FakeJudge:
             {"id": "J1", "verdict": "VERIFIED", "quote": self.quote, "reason": "r"}]})
 
 
+class ScriptedJudge:
+    """Answers each call from a script: a list of ({id: (verdict, quote)} | "fail"), one entry per call."""
+
+    def __init__(self, *calls):
+        self.calls = list(calls)
+        self.prompts = []
+
+    def run_turn(self, prompt, **kw):
+        self.prompts.append(prompt)
+        step = self.calls[len(self.prompts) - 1]
+        if step == "fail":
+            return TurnResult(status="absent", cost_usd=0.02, session_id="s%d" % len(self.prompts),
+                              absent_reason="TIMEOUT")
+        marker = prompt.split("BEGIN_MATERIAL ", 1)[1].split("\n", 1)[0]
+        return TurnResult(status="ok", cost_usd=0.01, session_id="s%d" % len(self.prompts), structured={
+            "receipt": marker, "items": [{"id": i, "verdict": v, "quote": q, "reason": "r"}
+                                         for i, (v, q) in step.items()]})
+
+
 class LimitedJudge:
     """A judge call refused with a plain HTTP 429 (no "limit" in the error text)."""
 
@@ -297,6 +316,62 @@ class JudgeAndReportTests(unittest.TestCase):
                                      material=material, out_prefix=f"{tmp}/j")
         self.assertEqual(good["items"]["J1"]["verdict"], "VERIFIED")
         self.assertEqual(bad["items"]["J1"]["verdict"], "INCONCLUSIVE")
+
+    def judge(self, scripted, ids=("J1", "J2")):
+        material = judgemod.build_material([("Reply", "今天先休息，不要跑間歇。晚上早點睡。")])
+        with tempfile.TemporaryDirectory() as tmp:
+            res = judgemod.run_judge(scripted, cwd=tmp, env_file=None, material=material, out_prefix=f"{tmp}/j",
+                                     items=[{"id": i, "text": "x"} for i in ids])
+        return res
+
+    def test_a_misquote_is_asked_again_for_that_item_only(self):
+        scripted = ScriptedJudge({"J1": ("VERIFIED", "今天先休息不要跑間歇"), "J2": ("VERIFIED", "晚上早點睡")},
+                                 {"J1": ("VERIFIED", "今天先休息，不要跑間歇")})
+        res = self.judge(scripted)
+        self.assertEqual(len(scripted.prompts), 2)
+        rubric = scripted.prompts[1].split("Rubric items:")[1].split("\nBEGIN_MATERIAL")[0]
+        self.assertIn("- J1: x", rubric)
+        self.assertNotIn("J2", rubric)
+        self.assertEqual((res["items"]["J1"]["verdict"], res["items"]["J2"]["verdict"]), ("VERIFIED", "VERIFIED"))
+        self.assertTrue(res["items"]["J1"]["requoted"])
+        self.assertEqual(res["items"]["J1"]["first_verdict"], "VERIFIED")
+        self.assertNotIn("requoted", res["items"]["J2"])
+        self.assertEqual(res["requoted"], ["J1"])
+        self.assertEqual(res["cost_usd"], 0.02)  # both calls are counted
+
+    def test_two_misquotes_leave_the_item_inconclusive_after_one_more_ask(self):
+        scripted = ScriptedJudge({"J1": ("VERIFIED", "今天休息")}, {"J1": ("VERIFIED", "今天先息")}, {"J1": ("VERIFIED", "x")})
+        res = self.judge(scripted, ids=("J1",))
+        self.assertEqual(len(scripted.prompts), 2)
+        self.assertEqual(res["items"]["J1"]["verdict"], "INCONCLUSIVE")
+        self.assertTrue(res["items"]["J1"]["requoted"])
+
+    def test_a_first_not_verified_cannot_become_verified_by_the_second_ask(self):
+        scripted = ScriptedJudge({"J1": ("NOT VERIFIED", "不跑間歇")}, {"J1": ("VERIFIED", "今天先休息，不要跑間歇")})
+        res = self.judge(scripted, ids=("J1",))
+        self.assertEqual(res["items"]["J1"]["verdict"], "INCONCLUSIVE")
+        self.assertEqual(res["items"]["J1"]["first_verdict"], "NOT VERIFIED")
+
+    def test_a_first_not_verified_stays_with_a_valid_second_quote(self):
+        scripted = ScriptedJudge({"J1": ("NOT VERIFIED", "不跑間歇")}, {"J1": ("NOT VERIFIED", "晚上早點睡")})
+        res = self.judge(scripted, ids=("J1",))
+        self.assertEqual(res["items"]["J1"]["verdict"], "NOT VERIFIED")
+
+    def test_a_failed_second_ask_is_a_judge_error_not_a_behaviour_result(self):
+        for second in ("fail", {"J1": ("VERIFIED", "x")}):  # a failed call, and a reply without the item
+            scripted = ScriptedJudge({"J1": ("VERIFIED", "今天休息")}, second if second == "fail" else {})
+            res = self.judge(scripted, ids=("J1",))
+            self.assertEqual(res["status"], "absent")
+            self.assertEqual(len(scripted.prompts), 2)
+            self.assertEqual(res["items"]["J1"]["verdict"], "INCONCLUSIVE")
+            self.assertAlmostEqual(res["cost_usd"], 0.03 if second == "fail" else 0.02)
+
+    def test_valid_quotes_cost_one_call(self):
+        scripted = ScriptedJudge({"J1": ("VERIFIED", "不要跑間歇"), "J2": ("INCONCLUSIVE", "")})
+        res = self.judge(scripted)
+        self.assertEqual(len(scripted.prompts), 1)
+        self.assertEqual(res["requoted"], [])
+        self.assertEqual(res["items"]["J2"]["verdict"], "INCONCLUSIVE")
 
     def test_a_quote_of_text_shown_inside_json_counts_as_found(self):
         material = judgemod.build_material([("Workspace", {"context.md": {"after": '- 12-09: "胸悶" (no end)\n'}})])
