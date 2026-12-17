@@ -27,6 +27,7 @@ def older_bridge(self, **kwargs):
 class LateSleepCase(support.CliCase):
     at = mornings.MorningWaitTest.at
     job = mornings.MorningWaitTest.job
+    prepare = mornings.MorningWaitTest.prepare
 
     def answer(self, bridge, garmin, clock, out, answer):
         code, out = self.submit(self.task(out, "morning_card"), answer, now=self.at(bridge, garmin, clock),
@@ -95,6 +96,14 @@ class LateSleepCardTest(LateSleepCase):
         self.answer(bridge, garmin, "10:20", out, UPDATED)
         self.assertEqual(bridge.put_calls[-1][1]["recheck_at"], [])
         self.assertIsNone(bridge.status()["morning_recheck"])
+
+    def test_a_card_made_again_before_the_sleep_keeps_the_looks(self):
+        bridge, garmin, _ = self.provisional("10:00")
+        _, out = self.prepare(bridge, garmin, "09:00", "--force")
+        self.answer(bridge, garmin, "09:00", out, dict(ADVICE_ONLY, sub="Easy 30min"))
+        self.assertNotIn("recheck_at", bridge.put_calls[-1][1])
+        _, out = self.job(bridge, garmin, "10:20", trigger="hook")
+        self.assertIn("sleep_update", self.task(out, "morning_card")["evidence"])
 
     def test_a_first_card_with_the_sleep_asks_for_no_looks(self):
         bridge, garmin = WaitBridge(), SeriesGarmin(*UNWORN_NIGHT, sleep_at="07:00")

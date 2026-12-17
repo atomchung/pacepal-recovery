@@ -221,8 +221,11 @@ def morning_card(ctx, task, decision, data):
     card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, numbers=numbers)
     payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
     looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
-    if snap.get("rechecks") and (looks or snap.get("replace")):
-        payload["recheck_at"] = looks  # Wrist Bridge wakes the host at these; none ends the earlier card's
+    sleep = task["evidence"].get("sleep") or {}
+    arrived = sleep.get("minutes") is not None or sleep.get("end") is not None
+    # Wrist Bridge wakes the host at these. None ends the earlier card's, so it goes only with the sleep.
+    if snap.get("rechecks") and (looks or (snap.get("replace") and arrived)):
+        payload["recheck_at"] = looks
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
         step = Step.stopped("morning", outcome)
