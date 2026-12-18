@@ -1183,6 +1183,26 @@ def _json_objects(text):
     return out
 
 
+_TRUNCATED_PAIR_HEADER = re.compile(r"\{([^{}]*)", re.DOTALL)
+_KIND_PAIR = re.compile(r'"kind"\s*:\s*"pair"(?![0-9A-Za-z_])')
+_PAIR_CODE_FIELD = re.compile(r'"code"\s*:\s*"([2-9A-HJKMNP-TV-Z]{8})"', re.IGNORECASE)
+
+
+def _pair_codes_in_output(text):
+    codes = []
+    for obj in _json_objects(text):
+        code = obj.get("code")
+        if obj.get("kind") == "pair" and isinstance(code, str) and code not in codes:
+            codes.append(code)
+    for m in _TRUNCATED_PAIR_HEADER.finditer(text):
+        header = m.group(1)
+        if _KIND_PAIR.search(header):
+            cm = _PAIR_CODE_FIELD.search(header)
+            if cm and cm.group(1) not in codes:
+                codes.append(cm.group(1))
+    return codes
+
+
 def issued_codes(rows):
     """Codes the `brief.py pair` outputs of the latest turn printed, from a session's transcript rows.
 
@@ -1208,9 +1228,8 @@ def issued_codes(rows):
             body = part.get("content")
             if isinstance(body, list):
                 body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
-            for obj in _json_objects(str(body or "")):
-                code = obj.get("code")
-                if obj.get("kind") == "pair" and isinstance(code, str) and code not in codes:
+            for code in _pair_codes_in_output(str(body or "")):
+                if code not in codes:
                     codes.append(code)
     return codes
 

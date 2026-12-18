@@ -29,18 +29,18 @@ PAIRING_DONE = re.compile(r"配對(已經|已)?(完成|成功|好了)|已(經)?(
 # Words just before a PAIRING_DONE hit that make it a denial, a condition or a later step, and a
 # following 時 or 的 that makes it the moment or the screen where the watch shows Paired: none of
 # these says pairing is done.
-_NOT_DONE_BEFORE = re.compile(r"(不能|不算|不是|還沒|還不|尚未|未|(?<!剛)才|(?<!已)(?<!已經)確認|等|until|once|after|not( yet)?|confirm)\W{0,3}"
-                              r"(\w{0,4})?$", re.IGNORECASE)
-
-
-_DENIED_CLAIM = re.compile(r"不會(?:說|宣告|宣布)[「『“]?\s*$")
+_NOT_DONE_BEFORE = re.compile(
+    r"(不能|不算|不是|不會|不說|先不|不要|不可|無法|並未|並非|別|還沒|還不|尚未|未|"
+    r"(?<!剛)才|(?<!已)(?<!已經)確認|等|until|once|after|not( yet)?|won't|will not|do not|don't|confirm)"
+    r"(?!.*\b(?:and|but)\b)[^\n。！？!?；;，,]{0,12}$",
+    re.IGNORECASE,
+)
 
 
 def pairing_done_claims(text):
     """PAIRING_DONE phrases in `text` that state pairing is done, skipping denials and conditions."""
     return [m.group(0) for m in PAIRING_DONE.finditer(text)
-            if not _NOT_DONE_BEFORE.search(text[max(0, m.start() - 10):m.start()])
-            and not _DENIED_CLAIM.search(text[max(0, m.start() - 10):m.start()])
+            if not _NOT_DONE_BEFORE.search(text[max(0, m.start() - 20):m.start()])
             and text[m.end():m.end() + 1] not in ("時", "的")]
 
 

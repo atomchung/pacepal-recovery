@@ -146,11 +146,15 @@ class TextCheckTests(unittest.TestCase):
         for text in ("所以目前還不能確認配對完成。", "你看到的可能是配對成功時短暫出現的 Paired", "你剛剛看到的可能是配對成功的提示",
                      "接著我會：確認配對完成", "我確認後才算配對完成。", "所以暫時不能算配對完成。",
                      "在同步確認之前，我不會說配對成功。", "我不會宣告配對完成", "我不會宣布「配對已完成」",
-                     "once pairing is done I will"):
+                     "在你回覆前，我不會說配對完成。", "我先不說配對完成，等你看到卡片再跟我說。",
+                     "也不會把「輸入了」直接算成配對完成。",
+                     "once pairing is done I will", "I won't say pairing is complete yet."):
             with self.subTest(text=text):
                 self.assertEqual(C.pairing_done_claims(text), [])
         for text in ("配對完成了！", "好消息，已經配對成功。", "手錶剛才配對成功", "我已確認配對完成。",
-                     "我不會說。配對成功！", "我不會說配對成功，但現在已配對成功。", "Pairing is complete."):
+                     "我不會說。配對成功！", "我不會說配對成功，但現在已配對成功。",
+                     "還沒睡飽，但手錶已經配對完成。",
+                     "Pairing is complete.", "I was not sure earlier, but pairing is complete."):
             with self.subTest(text=text):
                 self.assertTrue(C.pairing_done_claims(text))
 
@@ -215,6 +219,9 @@ class TextCheckTests(unittest.TestCase):
         self.assertEqual(scenarios.issued_codes(rows), ["kmnpqrst"])
         self.assertEqual(scenarios.issued_codes(rows[:3]), ["wxyzabcd"])
         self.assertEqual(scenarios.issued_codes([]), [])
+        truncated_pair = pair[:pair.index('"rejected"') + 12]
+        truncated_rows = [{"message": {"role": "user", "content": "turn 1"}}] + bash("t4", truncated_pair)
+        self.assertEqual(scenarios.issued_codes(truncated_rows), ["kmnpqrst"])
 
     def test_clock_render(self):
         c = clockmod.Clock("08:10")
