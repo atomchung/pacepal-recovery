@@ -67,11 +67,16 @@ def enqueue(review):
     if host not in ("Page", "Space"):
         return
     report = review["report"]
-    path = state.state_dir() / "weekly-outbox" / host / (report["weekStart"] + ".json")
+    directory = state.state_dir() / "weekly-outbox" / host
+    binding = state.read_json(directory / "binding")
+    if not binding:
+        return  # First use waits for host-confirmed ownership.
+    path = directory / (report["weekStart"] + ".json")
+    record = dict(binding=binding, report=report)
     with state.locked(path, wait=5):
         if not path.exists():
-            state.write_private_json(path, report)
-        if state.read_json(path) != report:
+            state.write_private_json(path, record)
+        if state.read_json(path) != record:
             raise ValueError
 
 
@@ -83,10 +88,21 @@ def deliver(task, request):
         raise ValueError
     directory = state.state_dir() / "weekly-outbox" / host
     with state.locked(directory / "delivery", wait=5):
+        identity, page = destination(host, request)
+        binding = digest([identity, page])
+        key = directory / "binding"
+        if not key.exists() and not any(directory.glob("*.json")):
+            state.write_private_json(key, binding)
+        if state.read_json(key) != binding:
+            raise ValueError
+        enqueue(review)
         for path in sorted(directory.glob("*.json")):
             if path.stem > review["report"]["weekStart"]:
                 break
-            report = state.read_json(path)
+            record = state.read_json(path)
+            if not record or record.get("binding") != binding:
+                raise ValueError
+            report = record["report"]
             if not report or report["weekStart"] != path.stem:
                 raise ValueError
             pending = {"evidence": {"weekly_review": {"page": host, "report": report}}}
@@ -100,10 +116,8 @@ def deliver(task, request):
         return prepare(task, request)
 
 
-def prepare(task, request):
-    """Require host-supplied owner, private access and a complete read before replacing a collection."""
-    review = task["evidence"]["weekly_review"]
-    report, host = review["report"], review["page"]
+def destination(host, request):
+    """Check the host's private owner and stable destination before persisting any payload."""
     owner, page = request["owner"], request["page"]
     if host not in ("Space", "Page") or request.get("private") is not True:
         raise ValueError
@@ -112,6 +126,14 @@ def prepare(task, request):
     if owner != request["viewer"]:
         raise ValueError
     identity = hashlib.sha256(json.dumps([host, owner]).encode()).hexdigest()
+    return identity, page
+
+
+def prepare(task, request):
+    """Require host-supplied owner, private access and a complete read before replacing a collection."""
+    review = task["evidence"]["weekly_review"]
+    report, host = review["report"], review["page"]
+    identity, page = destination(host, request)
     if host == "Page":
         return grok_update(request, identity, page, report)
     if request.get("complete") is not True:

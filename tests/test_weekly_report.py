@@ -120,13 +120,19 @@ class ReportTest(unittest.TestCase):
             first = example()
             last = dict(first, weekStart="2026-12-14", asOf="2026-12-21T08:00:00+08:00")
             for host in ("Space", "Page"):
-                for report in (first, last):
-                    review = dict(page=host, report=report)
-                    weekly_page.enqueue(review)
+                review = dict(page=host, report=first)
                 task = dict(evidence=dict(weekly_review=review))
                 request = dict(page="one", private=True, owner="a", viewer="a",
                                complete=True, reports=[], newEmptyPage=True)
                 pending = Path(root) / "weekly-outbox" / host
+                weekly_page.enqueue(review)
+                self.assertFalse(list(pending.glob("*.json")))
+                weekly_page.deliver(task, request)
+                review["report"] = last
+                weekly_page.enqueue(review)
+                for changes in [dict(owner="b", viewer="b"), dict(page="two")]:
+                    with self.assertRaises(ValueError):
+                        weekly_page.deliver(task, dict(request, **changes))
                 with self.assertRaises(ValueError):
                     weekly_page.deliver(task, dict(request, private=False))
                 self.assertEqual(len(list(pending.glob("*.json"))), 2)
