@@ -439,6 +439,7 @@ class OnboardingTest(unittest.TestCase):
         steps = self.steps(listed)
         self.assertEqual((steps["schedule"]["state"], steps["first_auto_run"]["state"]), ("done", "waiting"))
         self.assertEqual(steps["first_auto_run"]["when"], "2026-12-10T07:15+08:00")
+        self.assertIn("services the user requested", steps["first_auto_run"]["how"])
         self.assertEqual((listed["done"], listed["total"]), (3, 4))
 
         # A scheduled run's card is not enough: the stage is done once the user heard how the first run went.

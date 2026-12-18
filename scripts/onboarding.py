@@ -59,7 +59,9 @@ HOW = {
                       "or recovery and wants to note each day: a common one, one of their own, or none. It "
                       "becomes the third of the daily questions.",
     "first_auto_run": "The first scheduled run completes on its own and the assistant tells the user its result; on "
-                      "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
+                      "the watch path it also shows that a run reads the Bridge token where the host keeps it. "
+                      "Close setup with the next scheduled update and how to change or stop it. "
+                      "Keep the closing reply limited to the services the user requested.",
 }
 
 # The one guide with a host's own steps, by `--host` value. Other hosts have none: references/setup.md covers them.
