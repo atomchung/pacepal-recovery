@@ -59,8 +59,8 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
    run `pair --new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
-**Keep the token.** If jobs run on fresh machines, save the Bridge token in Secrets when issuing
-the code. The first scheduled run checks access.
+**Keep the token.** A private file shared with future jobs suffices. Only fresh machines need
+Secrets at code issue. Pending means awaiting the watch. The first job checks access.
 
 ## Daily service
 
