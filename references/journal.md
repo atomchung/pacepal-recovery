@@ -24,7 +24,9 @@ or in a separate `journal_chat` message after the morning card. Write that messa
    when yesterday's training explains the night, such as a race, or the user has just told you how
    they feel.
 3. One sentence per entry of `journal_ask.changes`: what changed, in the words of its `out_prompt`,
-   `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
+   `in_prompt` or `question_prompt`, and why (`reason`).
+   For `same_answer`, say the last 14 valid answers were identical (「最近 14 次答案都一樣」).
+   Say「連續兩週答案都一樣」only when the answer dates confirm 14 consecutive days.
    The user asking for it back is enough to undo it.
 4. Ask `symptoms` first. In plain text send all questions together, listing every option
    under each question for a one-line reply. Omit sample answer strings. Use each question’s `observation_date`.

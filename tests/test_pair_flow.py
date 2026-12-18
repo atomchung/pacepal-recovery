@@ -286,6 +286,8 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual(out["wait_min"], 7)
         self.assertIn("about 7 minutes", out["next"]["say"])
+        self.assertIn("hold the center of the PacePal face and look for", out["next"]["say"])
+        self.assertIn("If nothing appears, turn on Bluetooth", out["next"]["say"])
         self.assertNotIn("Updating", out["next"]["say"])
         self.assertNotIn("Garmin Connect app", out["next"]["say"])
 
@@ -294,6 +296,9 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "watch_claimed")
         self.assertIn("13 minutes", out["next"]["say"])
+        say = out["next"]["say"]
+        self.assertLess(say.index("Garmin Connect app"), say.index("wait about 5 minutes"))
+        self.assertIn("look for 連線成功", say)
         self.assertIn("Garmin Connect app", out["next"]["say"])
 
         # The SETUP OK card was written after the last sync: holding the face fetches it.
@@ -363,6 +368,8 @@ class PairFlowTest(support.CliCase):
         self.assertIn("before showing the code", say)
         self.assertIn("queued until the watch syncs", say)
         self.assertIn("any caveats before the pairing steps", say)
+        self.assertIn("Never claim it reached the face at code issue", say)
+        self.assertIn("Move any status note above the steps", say)
         self.assertIn("End with the code", say)
         self.assertIn("once they tap Save", say)
         self.assertNotIn("While the user enters the code", say)
@@ -718,6 +725,8 @@ class PairFlowTest(support.CliCase):
         self.assertIn("before showing the code", say)
         self.assertIn("queued until the watch syncs", say)
         self.assertIn("any caveats before the pairing steps", say)
+        self.assertIn("Never claim it reached the face at code issue", say)
+        self.assertIn("Move any status note above the steps", say)
         self.assertIn("End with the code", say)
         self.assertIn("once they tap Save", say)
         self.assertNotIn("While the user enters the code", say)

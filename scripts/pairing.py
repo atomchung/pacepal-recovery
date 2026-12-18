@@ -63,11 +63,13 @@ STAGE_SAY = {
                    "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
                    "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch took the code but has not synced. Ask the user to keep the phone near the watch, "
-                     "wait about {wait} minutes, then hold the center of the PacePal face and look for {headline}. "
-                     "Some watches sync immediately: if the user already sees it, run `pair --wait` again at once. "
-                     "If that still says watch_claimed, the watch has not synced. Repeat the watch check in full: "
-                     "wait about {wait} minutes with the phone close, then hold the center and look for {headline}.",
+    "watch_claimed": "The watch took the code. Some watches sync immediately: if the user already sees it, "
+                     "run `pair --wait` again at once. If that still says watch_claimed, the watch has not synced. "
+                     "While waiting for sync, translate this entire message for the user, keeping the title: "
+                     "“Your code was accepted. Keep your phone nearby and wait about {wait} minutes, then "
+                     "hold the center of the PacePal face and look for {headline}. "
+                     "If nothing appears, turn on Bluetooth, open Garmin Connect on your phone with PacePal "
+                     "as the current face and tell me so I can check again.”",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
@@ -102,10 +104,11 @@ def expected_wait(stage, details, now):
     return None, None
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
 FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
-                         "can fetch today's card. The card is queued until the watch syncs. "
+                         "can fetch today's card. The card is queued until the watch syncs. Never claim it reached the face at code issue. "
                          "Start the reply with sleep, HRV and resting heart rate against their ranges and one "
                          "suggestion. Put the daily schedule and any caveats before the pairing steps. "
-                         "End with the code and ask the user to tell you once they tap Save. Stop there.")
+                         "End with the code and ask the user to tell you once they tap Save. "
+                         "The final line is that request alone. Move any status note above the steps.")
 
 CODE_PENDING_WITH_CARDS = (
     "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
@@ -490,7 +493,9 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
     if overdue_since is not None:
-        say += SYNC_OVERDUE.format(since=overdue_since)
+        say = SYNC_OVERDUE.format(since=overdue_since).strip()
+        say += (f" Then wait about {wait_min} minutes with the phone nearby, hold the center of "
+                f"the PacePal face and look for {headline}. Run `pair --wait` again to verify sync.")
     if stage == "test_card_seen":
         say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":
