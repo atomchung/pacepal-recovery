@@ -32,7 +32,8 @@ card reaches the watch until then. By `evidence.reason`:
   never entered, expired, or the pairing was lost. Offer a new code with `pair`, or to stop the daily
   jobs (`teardown --all`, then delete them).
 
-Tell the user once, in their language and plain words, what stopped and the step that fixes it.
+Tell the user once, in plain words in their language, what stopped and how to fix it.
+A new Garmin key takes effect on the next run. Give a time only from a verified schedule.
 
 ## A morning without last night's data
 
