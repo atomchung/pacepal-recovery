@@ -147,6 +147,12 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(weekly_page.deliver(task, request)["weekStart"], last["weekStart"])
                 self.assertFalse(list(pending.glob("*.json")))
 
+    def test_workout_category_excludes_private_titles(self):
+        items = [dict(activityName=name, activityType="running", startTimeLocal=WEEK[0],
+                      activityId=i, duration=1200) for i, name in enumerate(["Intervals", "Private address"])]
+        sessions = evidence.weekly_sessions(items, NOW.date() - dt.timedelta(days=7), NOW.date())
+        self.assertEqual(sessions[WEEK[0]], [("間歇跑", 1200), ("跑步", 1200)])
+
     def test_unknown_step_coverage(self):
         rows = [dict(calendarDate=d, totalSteps=5000, dailyStepGoal=4000) for d in WEEK[:2]]
         rows[1]["isComplete"] = None

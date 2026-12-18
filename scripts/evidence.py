@@ -1280,6 +1280,10 @@ def weekly_sessions(items, start, end):
         if day in sessions:
             label = {"running": "跑步", "walking": "健走", "strength_training": "重訓",
                      "cycling": "騎車", "swimming": "游泳", "yoga": "瑜伽"}.get(kind, "運動")
+            # Keep only known workout categories. Free-form names may contain private locations.
+            if kind == "running" and str(item.get("activityName")).strip().casefold() in (
+                    "intervals", "interval run", "interval training", "間歇跑", "间歇跑"):
+                label = "間歇跑"
             sessions[day].append((label, item.get("duration")))
     return sessions
 
