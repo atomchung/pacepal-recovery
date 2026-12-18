@@ -490,6 +490,27 @@ def next_host_morning_run(jobs, now_ts, until):
     return min(times) if times else None
 
 
+def next_runs_local(jobs, selected, now):
+    """First future scheduled check per service from host rows, never the setup template."""
+    from evidence import timezone  # evidence also reads saved_setup from this module
+
+    try:
+        tz = timezone(selected["timezone"] if selected else None)
+    except (errors.BriefError, ValueError):
+        return {}  # No trustworthy local time. The host rows still carry their original offsets.
+    earliest = {}
+    for job in jobs:
+        service = job["service"]
+        if not job["enabled"] or job["trigger"] != "schedule" or not job["next_run"]:
+            continue
+        if selected and (job["channel"] != selected["channel"] or service not in selected["services"]):
+            continue
+        when = dt.datetime.fromisoformat(job["next_run"].replace("Z", "+00:00"))
+        if when > now and (service not in earliest or when < earliest[service]):
+            earliest[service] = when
+    return {name: when.astimezone(tz).isoformat() for name, when in earliest.items()}
+
+
 def run(args):
     """Reading never schedules, pairs, posts, or verifies a host run."""
     selected = saved_setup(strict=True)
@@ -499,7 +520,12 @@ def run(args):
             jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
         except (OSError, ValueError) as err:
             raise errors.BriefError(errors.CONFIG, f"invalid --jobs listing: {err}") from None
-    result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+    result = {"kind": "service_status", "selection": selected}
+    if jobs is not None:
+        result["next_run_local"] = next_runs_local(jobs, selected, dt.datetime.now(dt.timezone.utc))
+    if selected and "journal" in selected["services"]:
+        result["journal_delivery"] = "chat_only"
+    result.update(host_jobs=jobs, gaps=service_gaps(selected, jobs))
     if selected is not None:
         expected = plan_for(selected)
         result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",

@@ -193,13 +193,14 @@ class SectionsTest(unittest.TestCase):
         self.assertEqual([(d["date"], d["feel"]) for d in days if d["feel"]],
                          [("2026-12-07", "4"), ("2026-12-08", "4"), ("2026-12-09", "4"), ("2026-12-10", "4")])
 
-    def test_plan_completed_and_missed(self):
-        sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Easy", "status": "completed"},
+    def test_plan_reports_recorded_sport_without_claiming_prescribed_work(self):
+        sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Tempo 20 min", "actual_minutes": 42, "status": "completed"},
                     {"date": LAST_WEEK[2], "sport": "run", "title": "Tempo", "status": "missed"},
                     {"date": LAST_WEEK[3], "sport": "rest", "status": "rest_honored"},
                     {"date": MONDAY.isoformat(), "sport": "run", "title": "Next", "status": "pending_today"}]
         plan = wr.review(MONDAY, nights(14), plan_sessions=sessions)["sections"][-1]["plan"]
-        self.assertEqual(plan, {"completed": [{"date": LAST_WEEK[0], "title": "Easy"}],
+        self.assertEqual(plan, {"recorded": [{"date": LAST_WEEK[0], "sport": "run", "actual_minutes": 42}],
+                                "different_sport": [],
                                 "missed": [{"date": LAST_WEEK[2], "title": "Tempo"}]})
 
     def test_nothing_is_stored(self):

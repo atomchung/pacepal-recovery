@@ -63,14 +63,14 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 
 ## Replying in chat
 
-Every recovery reading or workout review you write in chat has this shape:
+Use up to four short lines, one sentence each, for a recovery reading or workout review:
 
-1. **Line 1:** the status and today's advice. In a review, what was recorded.
-2. **Line 2:** the date of the data, then the numbers against the user's ranges.
-3. **At most two more short lines:** the reason, or a labelled estimate.
+1. Open with the status and one concrete action for today. For a review, name the activities recorded.
+2. Give the data date and compare the key numbers with personal ranges.
+3. Explain why or label an estimate.
 
-Each line is one or two sentences. Then any [weekly review](references/weekly.md) and daily questions. More detail only when
-it helps. A reported symptom replaces this shape with the one under Safety.
+Put any [weekly review](references/weekly.md) and daily questions after that. A reported symptom
+uses the Safety format instead.
 
 ## Safety
 
@@ -108,8 +108,9 @@ symptom details out of watch text.
 - **Advise for what is left of today.** `today_activities` lists finished workouts: do not
   prescribe them again. Steps and the step goal describe movement, not training; they never
   replace a planned run.
-- **A review starts from what was recorded.** A planned session counts as done only when the
-  record shows its prescribed content.
+- **Check each session against the plan.**
+  A run alone does not prove a tempo block. Say what was recorded and what remains
+  unknown, including in the summary.
 - **Plans.** Use accepted plans. Only introduce planning for `chat_intro=plan`. Draft on request.
 
 ## The user's private context

@@ -59,8 +59,8 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
    run `pair --new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
-**Keep the token.** If jobs run on fresh machines, save the Bridge token in Secrets when issuing
-the code. The first scheduled run checks access.
+**Keep the token.** A private file shared with future jobs suffices. Only fresh machines need
+Secrets at code issue. Pending means awaiting the watch. The first job checks access.
 
 ## Daily service
 
@@ -87,9 +87,9 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Say in a line which daily updates you created, the wake time used and how to change or stop them,
-without every job's time. Tell the user they can ask about recovery any time. On the watch path, say
-you'll report the first run. Ask only what the result's `next` asks.
+Confirm the daily updates, wake time and how to change or stop them. Skip the list of jobs.
+For daily chat, include an invitation in their language:「隨時在這裡問『今天恢復如何？』就能看。」
+For the watch, mention on-demand advice and the first run report. Ask only what `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -108,10 +108,9 @@ morning.
 
 ## Set up again after an update
 
-A `setup_outdated` task comes with a run of a job an older setup made. If the chat shows
-this notice, submit `delivered` without repeating it. Otherwise tell the user, in their language,
-that PacePal was updated and cards keep coming: what each of the evidence's `changes` does, how
-to turn it off. Offer to set the jobs up again. When they agree:
+For `setup_outdated`, submit `delivered` if the chat already shows the notice. Otherwise
+explain in the user's language that cards continue, what each item in `changes` does and
+how to turn it off. Offer to update the jobs. If they agree, follow these steps.
 
 1. Run `setup` with the task's `job_choices` and the setup note; ask only for the rest.
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the entry of the same `id`, else
@@ -120,23 +119,25 @@ to turn it off. Offer to set the jobs up again. When they agree:
    never worked. Create unpaired entries, delete unpaired jobs.
 3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
    steps in Daily service.
-4. Check the jobs with `services status --jobs FILE`.
+4. Verify with `services status --jobs FILE`. Confirm only observed job changes. A scheduled
+   time proves neither delivery nor which card first used an update.
 
 ## Status
 
-Read the host's PacePal jobs. Pass their real values to `services status --jobs -` as a JSON array.
+Pass actual host job rows to `services status --jobs -` as JSON.
 
 ```json
 [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
   "enabled": true, "next_run": "2030-01-02T07:15:00+08:00"}]
 ```
 
-- The evening job gives one row for each enabled service among `bedtime` and `activity`.
-- The webhook job or hook gives one row for each enabled service among `morning` and `activity`,
-  with its `trigger` (`webhook` or `hook`) and no `next_run`.
-- `jobs_version`: the number after `--jobs-version` in its command, else 0.
-- A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
+- Split evening by enabled service (`bedtime`, `activity`).
+- Split `webhook` or `hook` by enabled service (`morning`, `activity`), without `next_run`.
+- `jobs_version` is the command's `--jobs-version` or 0.
+- No listing available? Omit `--jobs`. Status is unknown.
 
-For each active service, name the earliest upcoming enabled `next_run` in local time when known.
-Name and offer to fix each `gaps` and `job_check` entry. `watch-status --receipts` adds card
-versions and views. Say the watch is connected only when its `connection.state` is `recent`; follow its `note`.
+Lead with each service's next check from `next_run_local` when available.
+Use only saved settings and host jobs for status. Journal questions appear only in chat.
+Name and offer to fix each `gaps` and `job_check` entry. For watch queries use
+`watch-status --receipts` for versions and views. Call it connected only for
+`connection.state` of `recent` and follow its `note`.

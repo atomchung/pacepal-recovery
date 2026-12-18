@@ -46,7 +46,9 @@ Write the available sections briefly:
    the score agreed with how the user felt, naming each `opposite` day, for example「7 天裡分數和你的
    體感 5 天一致；週三分數 82，你說 1 很差」; say a `calibrating` score was still calibrating. Then one
    sentence per comparison. A comparison shows an association, never a cause.
-4. `next_week`: always close the review with one sentence on next week’s focus, even without a plan. With `plan`, include completed and missed sessions before that sentence.
+4. `next_week`: always close the review with one sentence on next week’s focus, even without a plan. With `plan`, first
+   report recorded sports and durations, missed sessions and substitutions. A sport match
+   alone cannot confirm the planned intensity, intervals or sets.
 
 In private chat, relate the recorded week to an active goal in `private_context` only
 when those records measure the goal. If the goal is two walks and two walks were recorded,
