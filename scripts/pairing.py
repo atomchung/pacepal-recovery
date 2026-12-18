@@ -490,6 +490,9 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if stage == "watch_synced" and not failed:
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
+    if stage == "watch_claimed" and overdue_since is None and wait_min:
+        say += (f" Even if the user reports seeing the card, give the remaining {wait_min} minutes "
+                "in this reply. Keep the existing code while the watch syncs.")
     if overdue_since is not None:
         say += SYNC_OVERDUE.format(since=overdue_since)
     if stage == "test_card_seen":
