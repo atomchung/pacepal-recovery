@@ -516,6 +516,19 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}
     if wait_min is not None:
         result["wait_min"] = wait_min
+    if stage == "watch_claimed" and overdue_since is None and not failed:
+        # A claim can precede the first sync. Keep the user-facing checks together across retries.
+        result["reply"] = (
+            f"手錶已收到配對碼，還在等首次同步。請把手機放在手錶附近，等約 {wait_min} 分鐘，"
+            f"再長按 PacePal 錶面中央找「{headline}」。如果沒看到，請開啟藍牙和 Garmin Connect，"
+            "保持 PacePal 為目前錶面，再告訴我，我會重新檢查。"
+            if lang == "zht" else
+            f"The watch accepted your code. Keep your phone nearby for about {wait_min} minutes, "
+            f"then hold the center of the PacePal face and look for “{headline}”. "
+            "If it is missing, turn on Bluetooth, open Garmin Connect, keep PacePal as the current "
+            "face and let me know so I can check again."
+        )
+        step["say"] += " When still waiting, send reply in full in the user's language without changing the title."
     if stage == "test_card_seen":
         # `setup` reads this to send the first cards a run without a timezone could not.
         state.mark_onboarding(test_card_seen_at=int(when.timestamp()))

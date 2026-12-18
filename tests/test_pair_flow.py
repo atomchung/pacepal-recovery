@@ -286,6 +286,8 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual(out["wait_min"], 7)
         self.assertIn("about 7 minutes", out["next"]["say"])
+        for text in ("7", "連線成功", "Garmin Connect"):
+            self.assertIn(text, out["reply"])
         self.assertIn("hold the center of the PacePal face and look for", out["next"]["say"])
         self.assertIn("If nothing appears, turn on Bluetooth", out["next"]["say"])
         self.assertNotIn("Updating", out["next"]["say"])
@@ -296,6 +298,7 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "watch_claimed")
         self.assertIn("13 minutes", out["next"]["say"])
+        self.assertNotIn("reply", out)
         say = out["next"]["say"]
         self.assertLess(say.index("Garmin Connect app"), say.index("wait about 5 minutes"))
         self.assertIn("look for 連線成功", say)

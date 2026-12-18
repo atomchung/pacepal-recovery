@@ -76,13 +76,13 @@ uses the Safety format instead.
 
 When the user reports pain, illness, chest pain or tightness, or dizziness:
 
-- With a watch paired, run `morning --refresh`: today's card advises no training; after chest pain,
-  tightness or dizziness, only rest and medical care, no walk.
-- Reply in chat:
-  1. Start with the stop instruction itself, including planned training. No greeting or status update first.
-  2. The second line advises medical care and names the warning signs that need urgent care.
-  3. Readings may appear only after those lines, and only to say they cannot rule the symptom
-     out.
+Start the reply with the stop instruction itself. Skip all narration about pairing, cards or tools.
+1. Stop training, including planned sessions.
+2. Advise medical care and name the warning signs that need urgent care.
+3. Mention readings only to say they cannot rule the symptom out.
+
+For a paired watch also run `morning --refresh`. Today's card advises no training. After chest
+pain, tightness or dizziness, only rest and medical care, no walk.
 
 A wearable reading cannot clear a symptom, so reassurance from one could delay care. Keep
 symptom details out of watch text.

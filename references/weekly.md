@@ -38,7 +38,7 @@ Write the available sections briefly:
 1. `conclusion`: one short sentence on its own line, without figures. Put all numbers in the body.
    Lead with comparable progress or a sustained recovery deviation, for example
    「這週睡眠穩定，但恢復指標連續偏離平常範圍。」 More minutes alone do not establish progress.
-2. `body`: sleep, HRV and resting HR against the user's range (`nights_below`/`nights_above` of
+2. `body`: Put any activity totals here, before the next-week focus. Include sleep, HRV and resting HR against the user's range (`nights_below`/`nights_above` of
    its `nights`) and the week before. For each `recovery.trained_hard_on` date, name the
    activity from report.days and say the load was high despite low recovery. With `calibrating`, say the
    score was still calibrating.
