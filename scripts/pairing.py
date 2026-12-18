@@ -63,11 +63,13 @@ STAGE_SAY = {
                    "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
                    "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch took the code but has not synced. Ask the user to keep the phone near the watch, "
-                     "wait about {wait} minutes, then hold the center of the PacePal face and look for {headline}. "
-                     "Some watches sync immediately: if the user already sees it, run `pair --wait` again at once. "
-                     "If that still says watch_claimed, the watch has not synced. Repeat the watch check in full: "
-                     "wait about {wait} minutes with the phone close, then hold the center and look for {headline}.",
+    "watch_claimed": "The watch took the code. Some watches sync immediately: if the user already sees it, "
+                     "run `pair --wait` again at once. If that still says watch_claimed, the watch has not synced. "
+                     "While waiting for sync, translate this entire message for the user, keeping the title: "
+                     "“Your code was accepted. Keep your phone nearby and wait about {wait} minutes, then "
+                     "hold the center of the PacePal face and look for {headline}. "
+                     "If nothing appears, turn on Bluetooth, open Garmin Connect on your phone with PacePal "
+                     "as the current face and tell me so I can check again.”",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
@@ -490,11 +492,6 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if stage == "watch_synced" and not failed:
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
-    if stage == "watch_claimed" and overdue_since is None and wait_min:
-        say += (f" Even if the user reports seeing the card, give the remaining {wait_min} minutes "
-                "in this reply. Keep the existing code while the watch syncs. Explain the fallback now: "
-                "if nothing appears after that wait, have the user open Garmin Connect on the nearby phone with "
-                "Bluetooth on, keep PacePal as the current face and ask for another check.")
     if overdue_since is not None:
         say += SYNC_OVERDUE.format(since=overdue_since)
     if stage == "test_card_seen":
