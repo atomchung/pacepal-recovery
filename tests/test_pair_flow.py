@@ -287,6 +287,7 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["wait_min"], 7)
         self.assertIn("about 7 minutes", out["next"]["say"])
         self.assertIn("remaining 7 minutes", out["next"]["say"])
+        self.assertIn("if nothing appears after that wait", out["next"]["say"])
         self.assertNotIn("Updating", out["next"]["say"])
         self.assertNotIn("Garmin Connect app", out["next"]["say"])
 

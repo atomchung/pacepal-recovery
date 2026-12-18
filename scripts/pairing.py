@@ -492,7 +492,9 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
                                                                                       wait=wait_min)
     if stage == "watch_claimed" and overdue_since is None and wait_min:
         say += (f" Even if the user reports seeing the card, give the remaining {wait_min} minutes "
-                "in this reply. Keep the existing code while the watch syncs.")
+                "in this reply. Keep the existing code while the watch syncs. Explain the fallback now: "
+                "if nothing appears after that wait, have the user open Garmin Connect on the nearby phone with "
+                "Bluetooth on, keep PacePal as the current face and ask for another check.")
     if overdue_since is not None:
         say += SYNC_OVERDUE.format(since=overdue_since)
     if stage == "test_card_seen":
