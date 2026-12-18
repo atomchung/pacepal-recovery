@@ -56,7 +56,7 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 - Your host's keys, jobs and approvals: only the one `--host` names, [grok](references/host-grok.md),
   [dot](references/host-dot.md) or [muse](references/host-muse.md). For any other host, setup.md.
 - [cards.md](references/cards.md): the watch card tasks.
-- [chat.md](references/chat.md): the chat tasks and bedtime.
+- [chat.md](references/chat.md): chat tasks, goal and workout replies, bedtime.
 - [journal.md](references/journal.md): the daily questions; answers, also against the score.
 - [plan.md](references/plan.md): a weekly plan, only when the user asks for one.
 - [apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
@@ -110,8 +110,7 @@ symptom details out of watch text.
   replace a planned run.
 - **A review starts from what was recorded.** A planned session counts as done only when the
   record shows its prescribed content.
-- **Plans come from the user.** Use an accepted plan when there is one. Do not mention that there
-  is none, and do not offer one.
+- **Plans.** Use accepted plans. Only introduce planning for `chat_intro=plan`. Draft on request.
 
 ## The user's private context
 

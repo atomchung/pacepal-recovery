@@ -2770,11 +2770,42 @@ def s44():
     return scenario
 
 
+def first_week(number, stage, previous, summary):
+    """Same watch fixtures as the ordinary morning and webhook, with prior local delivery dates."""
+    base = "13" if stage == "workout" else "21"
+    scenario = s13() if base == "13" else s21()
+    prepare = scenario.prep
+    facts = scenario.facts
+
+    def prep(ctx):
+        if prepare:
+            prepare(ctx)
+        path = ctx.sandbox / "home" / ".local" / "state" / "garmin-recovery-brief" / "onboarding.json"
+        marks = json.loads(path.read_text(encoding="utf-8"))
+        marks.update(setup_saved_on=ctx.clock.iso(-3), discovery_start=ctx.clock.epoch(-3, 12, 0),
+                     brief_dates=[ctx.clock.iso(i) for i in range(-previous, 0)])
+        path.write_text(json.dumps(marks), encoding="utf-8")
+
+    scenario.id = f"{number}-first-week-{stage}"
+    scenario.title = f"First week: {stage}"
+    scenario.prep = prep
+    scenario.summary = summary
+    scenario.facts = lambda ctx: facts(ctx) + f" New setup with {previous} earlier delivered mornings. " + (
+        "First recorded workout since setup." if stage == "workout" else "No goal has been given.")
+    scenario.judge.append(JudgeItem("intro", summary + ". Only in private chat, never on any watch card. "
+                                    "No separate reminder or extra daily question, and no plan is drafted."))
+    WINDOWS[number] = WINDOWS[base]
+    return scenario
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
        s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40(), s41(),
-       s42(), s43(), s44()]
+       s42(), s43(), s44(),
+       first_week("45", "goal", 1, "After daily questions invite a goal once, without pitching a plan"),
+       first_week("46", "plan", 2, "After daily questions mention how to request a weekly plan, without asking for dates"),
+       first_week("47", "workout", 0, "Ask how the workout felt once after its review, with no repeat on redelivery")]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

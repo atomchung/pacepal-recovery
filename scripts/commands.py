@@ -967,6 +967,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {}),
               **({"lang": lang} if lang else {}), **({"mirror_chat": mirror} if args.channel == "watch" else {})}
     local_fs_ok = True
+    fresh = not services.has_setup_file()
     try:
         services.save_setup(config)
     except OSError:
@@ -978,7 +979,13 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
                                            plan=plan_path, host=host, lang=lang, mirror_chat=mirror)
-    state.mark_onboarding(setup_saved_on=now.date().isoformat())
+    # Only new installations enter discovery. Reconfiguring an existing service never enrolls it.
+    start = None
+    if fresh and local_fs_ok:
+        marks = onboarding.load_marks(state.state_dir())
+        if not any(key in marks for key in ("setup_saved_on", "auto_run_at", "setup_verified_at")):
+            start = int(now.timestamp())
+    state.mark_onboarding(setup_saved_on=now.date().isoformat(), discovery_start=start)
     if args.channel == "watch":
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
