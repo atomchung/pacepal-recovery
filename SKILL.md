@@ -36,7 +36,7 @@ Only that copy and chat tasks reach the user.
   - `rate_limit` or `transient`: leave it to the next run.
   - `internal`: report it.
 
-End a conversation's final reply with any `face_update`, in the user's language.
+Outside Safety, end with any `face_update` in the user's language.
 
 ## Conversation commands
 

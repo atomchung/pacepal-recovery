@@ -63,13 +63,9 @@ STAGE_SAY = {
                    "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
                    "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch took the code. Some watches sync immediately: if the user already sees it, "
-                     "run `pair --wait` again at once. If that still says watch_claimed, the watch has not synced. "
-                     "While waiting for sync, translate this entire message for the user, keeping the title: "
-                     "“Your code was accepted. Keep your phone nearby and wait about {wait} minutes, then "
-                     "hold the center of the PacePal face and look for {headline}. "
-                     "If nothing appears, turn on Bluetooth, open Garmin Connect on your phone with PacePal "
-                     "as the current face and tell me so I can check again.”",
+    "watch_claimed": "Some watches sync immediately: if the user already sees it, run `pair --wait` again at once. "
+                     "If that still says watch_claimed, the watch has not synced. "
+                     "Send only the complete reply once, in the user's language. Keep the minutes and exact title.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
@@ -90,6 +86,28 @@ SYNC_OVERDUE = (
     "through the phone: ask the user to open the Garmin Connect app with Bluetooth on, keep PacePal as the "
     "current face and update PacePal in Connect IQ if an update is offered."
 )
+
+
+CLAIM_REPLY = {
+    "zht": ("手錶已收到配對碼，還在等首次同步。請把手機放在手錶附近，等約 {wait} 分鐘，"
+            "再長按 PacePal 錶面中央找「{title}」。如果沒看到，請開啟藍牙和 Garmin Connect，"
+            "保持 PacePal 為目前錶面，再告訴我，我會重新檢查。"),
+    "zhs": ("手表已收到配对码，正在等待首次同步。请把手机放在手表附近，等约 {wait} 分钟，"
+            "再长按 PacePal 表盘中央找“{title}”。如果没看到，请打开蓝牙和 Garmin Connect，"
+            "保持 PacePal 为当前表盘，再告诉我，我会重新检查。"),
+    "en": ("Your watch accepted the code and is waiting for its first sync. Keep your phone nearby "
+           "for about {wait} minutes, then hold the center of the PacePal face and look for “{title}”. "
+           "If it is missing, turn on Bluetooth, open Garmin Connect with PacePal as the current face "
+           "and let me know so I can check again."),
+    "fr": ("La montre a accepté le code et attend la première synchronisation. Gardez le téléphone à proximité "
+           "pendant environ {wait} minutes, puis appuyez longuement au centre du cadran PacePal pour voir "
+           "« {title} ». Si rien ne s’affiche, activez le Bluetooth, ouvrez Garmin Connect, gardez PacePal "
+           "comme cadran actif et dites-le-moi pour que je vérifie à nouveau."),
+    "ja": ("時計がコードを受け取り、初回の同期を待っています。スマホを近くに置いて約{wait}分待ち、"
+           "PacePal の文字盤の中央を長押しして「{title}」を確認してください。表示されない場合は、"
+           "PacePal の文字盤のまま Bluetooth をオンにして Garmin Connect を開いてください。"
+           "もう一度確認するので、お知らせください。"),
+}
 
 
 def expected_wait(stage, details, now):
@@ -509,6 +527,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         step = nxt(say, WAIT_COMMAND)
     if failed:
         if stage != "watch_synced":
+            if stage == "watch_claimed" and overdue_since is None:
+                step["say"] = "The code was accepted but the first sync is pending."
             step["say"] += " The SETUP OK card was not sent; the next `pair --wait` retries it."
         step.update(command=WAIT_COMMAND, run="now")
         step.pop("reply_options", None)
@@ -517,18 +537,7 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if wait_min is not None:
         result["wait_min"] = wait_min
     if stage == "watch_claimed" and overdue_since is None and not failed:
-        # A claim can precede the first sync. Keep the user-facing checks together across retries.
-        result["reply"] = (
-            f"手錶已收到配對碼，還在等首次同步。請把手機放在手錶附近，等約 {wait_min} 分鐘，"
-            f"再長按 PacePal 錶面中央找「{headline}」。如果沒看到，請開啟藍牙和 Garmin Connect，"
-            "保持 PacePal 為目前錶面，再告訴我，我會重新檢查。"
-            if lang == "zht" else
-            f"The watch accepted your code. Keep your phone nearby for about {wait_min} minutes, "
-            f"then hold the center of the PacePal face and look for “{headline}”. "
-            "If it is missing, turn on Bluetooth, open Garmin Connect, keep PacePal as the current "
-            "face and let me know so I can check again."
-        )
-        step["say"] += " When still waiting, send reply in full in the user's language without changing the title."
+        result["reply"] = CLAIM_REPLY[card_lang(lang, details)].format(wait=wait_min, title=headline)
     if stage == "test_card_seen":
         # `setup` reads this to send the first cards a run without a timezone could not.
         state.mark_onboarding(test_card_seen_at=int(when.timestamp()))

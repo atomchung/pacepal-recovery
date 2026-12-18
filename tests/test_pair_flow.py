@@ -235,12 +235,13 @@ class PairFlowTest(support.CliCase):
     def test_a_user_who_already_sees_the_card_is_not_sent_to_wait_again(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"
-        say = self.pair("--wait", "0")["next"]["say"]
+        out = self.pair("--wait", "0")
+        say = out["next"]["say"]
         self.assertIn("if the user already sees it, run `pair --wait` again at once", say)
         self.assertIn("If that still says watch_claimed, the watch has not synced", say)  # really offline
         retry = say.split("If that still says watch_claimed", 1)[1]
         self.assertIn("minutes", retry)
-        self.assertIn("look for 連線成功", retry)
+        self.assertIn("找「連線成功」", out["reply"])
         self.assertNotIn("settings", say.lower())
         # Claim and first sync in one connection: the next check moves on at once.
         self.endpoints.stage, self.agent.views = "watch_synced", 1
@@ -253,8 +254,9 @@ class PairFlowTest(support.CliCase):
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["seen", "not_yet"])
         # Either tap leads to the assistant's own check, never to taking the user's word for it.
         self.assertEqual({o["command"] for o in out["next"]["reply_options"]}, {pairing.WAIT_COMMAND})
-        self.assertIn("hold the center", say)
-        self.assertIn("連線成功", say)
+        self.assertIn("長按 PacePal 錶面中央", out["reply"])
+        self.assertIn("連線成功", out["reply"])
+        self.assertIn("only the complete reply once", say)
 
     def test_setup_card_bridge_wrote_at_the_claim_is_used_not_sent_again(self):
         self.pair()
@@ -274,6 +276,17 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["stage"], "test_card_seen")
         self.assertIn("first_cards", out)
 
+    def test_claim_reply_preserves_title_wait_and_fallback_in_every_language(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        self.agent.paired_at = support.epoch(NOW) - 3 * 60
+        for lang, word in (("en", "hold the center"), ("zht", "長按"), ("zhs", "长按"),
+                           ("fr", "appuyez longuement"), ("ja", "長押し")):
+            with self.subTest(lang=lang):
+                out = self.pair("--wait", "0", "--lang", lang)
+                for item in (word, out["test_card_headline"], "7", "Garmin Connect"):
+                    self.assertIn(item, out["reply"])
+
     def test_wait_says_how_long_each_watch_step_takes(self):
         self.pair()
         out = self.pair("--wait", "0")
@@ -285,11 +298,11 @@ class PairFlowTest(support.CliCase):
         self.agent.paired_at = support.epoch(NOW) - 3 * 60
         out = self.pair("--wait", "0")
         self.assertEqual(out["wait_min"], 7)
-        self.assertIn("about 7 minutes", out["next"]["say"])
+        self.assertIn("約 7 分鐘", out["reply"])
         for text in ("7", "連線成功", "Garmin Connect"):
             self.assertIn(text, out["reply"])
-        self.assertIn("hold the center of the PacePal face and look for", out["next"]["say"])
-        self.assertIn("If nothing appears, turn on Bluetooth", out["next"]["say"])
+        self.assertIn("長按 PacePal 錶面中央找", out["reply"])
+        self.assertIn("如果沒看到，請開啟藍牙", out["reply"])
         self.assertNotIn("Updating", out["next"]["say"])
         self.assertNotIn("Garmin Connect app", out["next"]["say"])
 
