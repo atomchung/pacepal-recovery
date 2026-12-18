@@ -87,9 +87,9 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Say in a line which daily updates you created, the wake time used and how to change or stop them,
-without every job's time. Tell the user they can ask about recovery any time. On the watch path, say
-you'll report the first run. Ask only what the result's `next` asks.
+Confirm the daily updates, wake time and how to change or stop them. Skip the list of jobs.
+For daily chat, include an invitation in their language:「隨時在這裡問『今天恢復如何？』就能看。」
+For the watch, mention on-demand advice and the first run report. Ask only what `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
