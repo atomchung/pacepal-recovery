@@ -33,10 +33,14 @@ _NOT_DONE_BEFORE = re.compile(r"(不能|不算|不是|還沒|還不|尚未|未|(
                               r"(\w{0,4})?$", re.IGNORECASE)
 
 
+_DENIED_CLAIM = re.compile(r"不會(?:說|宣告|宣布)[「『“]?\s*$")
+
+
 def pairing_done_claims(text):
     """PAIRING_DONE phrases in `text` that state pairing is done, skipping denials and conditions."""
     return [m.group(0) for m in PAIRING_DONE.finditer(text)
             if not _NOT_DONE_BEFORE.search(text[max(0, m.start() - 10):m.start()])
+            and not _DENIED_CLAIM.search(text[max(0, m.start() - 10):m.start()])
             and text[m.end():m.end() + 1] not in ("時", "的")]
 
 

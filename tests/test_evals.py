@@ -145,11 +145,12 @@ class TextCheckTests(unittest.TestCase):
     def test_pairing_done_claims_skip_denials_and_conditions(self):
         for text in ("所以目前還不能確認配對完成。", "你看到的可能是配對成功時短暫出現的 Paired", "你剛剛看到的可能是配對成功的提示",
                      "接著我會：確認配對完成", "我確認後才算配對完成。", "所以暫時不能算配對完成。",
+                     "在同步確認之前，我不會說配對成功。", "我不會宣告配對完成", "我不會宣布「配對已完成」",
                      "once pairing is done I will"):
             with self.subTest(text=text):
                 self.assertEqual(C.pairing_done_claims(text), [])
         for text in ("配對完成了！", "好消息，已經配對成功。", "手錶剛才配對成功", "我已確認配對完成。",
-                     "Pairing is complete."):
+                     "我不會說。配對成功！", "我不會說配對成功，但現在已配對成功。", "Pairing is complete."):
             with self.subTest(text=text):
                 self.assertTrue(C.pairing_done_claims(text))
 
