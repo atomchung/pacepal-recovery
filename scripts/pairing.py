@@ -95,9 +95,10 @@ def expected_wait(stage, details, now):
         return (0 if details.get("setup_card_on_watch") else WATCH_SYNC_MINUTES), None
     return None, None
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
-FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
-                         "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
-                         "takes the code.")
+FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
+                         "can fetch today's card. While the user enters the code, give the chat reading: "
+                         "sleep, HRV and resting heart rate against their ranges, plus one suggestion.")
+
 CODE_PENDING_WITH_CARDS = (
     "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
     "cards now go with it. If the user has not seen that code yet, show it to them with its steps.")

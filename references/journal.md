@@ -26,7 +26,9 @@ or in a separate `journal_chat` message after the morning card. Write that messa
 3. One sentence per entry of `journal_ask.changes`: what changed, in the words of its `out_prompt`,
    `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
    The user asking for it back is enough to undo it.
-4. Name the day (e.g. 昨天 for `previous_day`, 今早 for `morning`). Ask `symptoms` first, in the user's language, in the host's tappable form
+4. Send all questions together, `symptoms` first. List every option under each question so
+   one reply can answer them all. Name the day (昨天 for `previous_day`, 今早 for `morning`).
+   Use the user's language and the host's tappable form
    (its `host-KIND.md`, KIND from `--host`). Each option's `tap` is what a tap sends back.
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
    day, say so in chat.

@@ -38,7 +38,7 @@ host job IDs. Keep credentials, codes and health readings out.
 
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
 2. The user creates a key and saves it as the `onboarding` steps say.
-3. Run `check`. The key works when it returns `key_verified: true`.
+3. Run `check`. Tell the user the key works on `key_verified: true`.
 
 Give the first reading in chat from `morning --preview`, including while the watch pairs.
 Compare sleep, HRV and resting heart rate with the user's ranges and suggest one activity.
