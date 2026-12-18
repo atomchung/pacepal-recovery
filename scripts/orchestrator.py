@@ -17,11 +17,13 @@ import coach
 import errors
 import evidence as ev
 import face_update
+import onboarding
 import services
 import private_context
 import state
 import limits
 import weekly_review as wr
+import weekly_report
 from bridge_client import (agent_host, assistant_name, is_setup_card, make_bridge, slot_card, slot_checked_in,
                            token_kept, token_source)
 from cards import NO_OVERNIGHT_DATA, build_activity_card, build_bedtime_card, card_lang, morning_wait_limits
@@ -182,20 +184,38 @@ def deviation_opening(ctx, facts):
 
 
 def weekly_review(ctx, facts):
-    """Monday's weekly review in a job run, once a day; None on other days or when last week has too
-    few nights of sleep. Recomputed from Garmin, the readings log and the answers each time."""
+    """Build Monday’s review once from available records, including partial weeks."""
     if not wr.is_review_day(ctx.now.date()) or state.chat_delivered(ctx.today, "weekly_review"):
+        return None
+    marks = onboarding.load_marks(state.state_dir())
+    connected = marks.get("garmin_verified_at")
+    start = dt.datetime.fromtimestamp(connected, ctx.tz).date().isoformat() if connected else None
+    if start and start >= ctx.today:
         return None
     hrv = facts.get("hrv") or {}
     given = ((hrv["balanced_low"], hrv["balanced_high"])
              if hrv.get("balanced_low") is not None and hrv.get("balanced_high") is not None else None)
     inputs = ev.weekly_review_inputs(ctx.garmin, ctx.now.date(), ctx.plan(),
                                      with_journal="journal" in ctx.options.services)
+    if start:
+        inputs["nights"] = {day: row for day, row in inputs["nights"].items() if day >= start}
+        if start in inputs["nights"]:
+            inputs["nights"][start] = {k: v for k, v in inputs["nights"][start].items() if k != "sleep_minutes"}
     review = wr.review(ctx.now.date(), inputs["nights"], inputs.get("questions", ()), inputs.get("by_date"),
                        link_entries=inputs.get("link_entries"), hrv_range=given, loads=inputs.get("loads"),
                        typical_load=inputs.get("typical_load"), plan_sessions=inputs.get("plan_sessions"))
-    if review is None:
-        return None
+    week = wr.last_week(ctx.now.date())
+    review["report"] = weekly_report.report(week, ctx.now, inputs["nights"],
+                                            inputs.get("activities"), inputs.get("summaries", {}), start)
+    review["report"].update(weekly_report.comparable_run(inputs.get("runs", ()), week, start))
+    # Use the same rounded display figures in the conversation and in the host projection.
+    summary = review["report"]["summary"]
+    sleep = next((s.get("sleep_minutes") for s in review["sections"] if s["name"] == "body"), None)
+    if sleep:
+        sleep["week_avg"] = summary["sleep"]
+        sleep["change"] = summary["delta"].get("sleep")
+        sleep["previous_week_avg"] = summary["sleep"] - sleep["change"] if sleep["change"] is not None else None
+    review["page"] = {"muse": "Space", "grok": "Page"}.get(agent_host(ctx.options.host), "text")
     if facts.get("apple_health"):
         review["apple_health"] = facts["apple_health"]
     elif apple_health.should_prompt(ctx.options.apple_health_status, ctx.now.date(), is_weekly_review=True):
@@ -788,6 +808,29 @@ def activity_chat(ctx, *, activity_id=None, catch_up=False):
 
 # ---------- flows ----------
 
+def weekly_fallback(ctx, step):
+    """Use the existing final Bridge wake or timer. Do not reopen a card or ask a question."""
+    if not ctx.options.trigger or not wr.is_review_day(ctx.now.date()) or not step.stop:
+        return
+    if state.chat_delivered(ctx.today, "weekly_review"):
+        return
+    cutoff = ev.sleep_cutoff(ctx.now.date(), ctx.tz)
+    if ctx.now_ts < cutoff:
+        if ctx.options.trigger == "timer" and not step.retry_at:
+            step.retry_at = ctx.local(cutoff)
+        return
+    try:
+        review = weekly_review(ctx, {})
+    except errors.BriefError as err:
+        if err.kind not in SWEEP_DROPPED_KINDS:
+            raise
+        review = {"kind": "weekly_review", "unavailable": True, "sections": []}
+    if review:
+        task = ctx.task("journal_chat", ctx.today, {"date": ctx.today, "weekly_review": review})
+        step.actions.append(action("journal", "awaiting_agent", task_id=task["task_id"]))
+        step.tasks.append(task)
+
+
 def morning_flow(ctx, host_jobs=None):
     """The morning job: the card (or chat summary), the bedtime card when the morning is settled,
     and a catch-up check for today's completed workouts so midday workouts are reviewed on the next
@@ -804,6 +847,7 @@ def morning_flow(ctx, host_jobs=None):
         settled = step.stop is not None and step.stop.status in ("sleep_missing", "already_published", "already_done")
         if settled and "bedtime" in ctx.options.services:
             steps.append(bedtime_watch(ctx))
+    weekly_fallback(ctx, steps[0])
     if "activity" in ctx.options.services:
         # Reuse the run's Bridge status when morning_watch read it and bedtime_watch did not write.
         cached = ctx.status if watch and len(steps) == 1 else None

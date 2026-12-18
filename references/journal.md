@@ -18,7 +18,7 @@ off nothing is asked, and the review still comes.
 They come as `journal_ask` in a `morning_chat` task, after the reading and any fact's `question`,
 or in a separate `journal_chat` message after the morning card. Write that message in this order:
 
-1. `weekly_review`, when present (below).
+1. [Weekly review](weekly.md), only with `weekly_review`.
 2. With `journal_ask.overnight_deviation`, open with what moved, each number against the user's
    range, for example「昨晚靜止心率 58，比平常高 6 下；HRV 41，低於你的 45–60」. Leave the numbers out
    when yesterday's training explains the night, such as a race, or the user has just told you how
@@ -75,19 +75,3 @@ was `calibrating`, and their feel. It holds their answers, so it stays in the ch
 
 During setup, record the onboarding answer with `journal change --kind add --question ID` (or
 `--custom`) before the first scheduled morning: it becomes the third question of the first set.
-
-## Weekly review
-
-`weekly_review` comes on Monday only when last week had enough sleep data. Write its `sections` in
-order, one or two sentences each, and leave out what the evidence leaves out:
-
-1. `conclusion`: the week in one sentence.
-2. `body`: sleep, HRV and resting HR against the user's range (`nights_below`/`nights_above` of
-   its `nights`) and the week before; from
-   `recovery`, the low-recovery days the user still trained hard on. With `calibrating`, say the
-   score was still calibrating.
-3. `journal`: the days with symptoms, naming each `label`. With `score_vs_feel`, one sentence on how many of its `days`
-   the score agreed with how the user felt, naming each `opposite` day, for example「7 天裡分數和你的
-   體感 5 天一致；週三分數 82，你說 1 很差」; say a `calibrating` score was still calibrating. Then one
-   sentence per comparison. A comparison shows an association, never a cause.
-4. `next_week`: one focus; with `plan`, the sessions completed and missed.

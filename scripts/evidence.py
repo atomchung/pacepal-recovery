@@ -20,6 +20,7 @@ import recovery_score
 import services
 import state
 import weekly_review
+import weekly_report
 from errors import done, later
 from garmin_client import activity_local_date, activity_type_key, fetch_activities_range, nights_list, normalize_activity
 
@@ -1232,29 +1233,90 @@ def announce_journal_changes(changes, explicit=None):
         pass
 
 
+def weekly_steps(garmin, start, end):
+    """One dated range read. An unavailable target or incomplete day cannot count as a miss."""
+    if not hasattr(garmin, "summaries"):
+        return {}
+    try:
+        rows = garmin.summaries(start, end)
+    except errors.BriefError:
+        return {}
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    result = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("calendarDate"), str):
+            continue
+        if row.get("isComplete") is False or not start <= row["calendarDate"] <= end:
+            continue
+        load = today_load(row)
+        result[row["calendarDate"]] = {k: v if type(v) is int and v >= 0 else None
+                                       for k, v in load.items() if k in ("steps", "step_goal")}
+    return result
+
+
+def weekly_runs(items):
+    """Keep only comparable outdoor runs with recorded course, distance, duration and heart rate."""
+    for item in items:
+        day, course = activity_local_date(item), item.get("courseId")
+        if not day or not course or activity_type_key(item) != "running" or item.get("parentActivityId"):
+            continue
+        values = [item.get(k) for k in ("distance", "duration", "averageHR")]
+        if all(weekly_report.number(v) and v > 0 for v in values):
+            yield dict(day=day, course=course, metres=values[0], seconds=values[1], hr=values[2])
+
+
+def weekly_sessions(items, start, end):
+    """Normalize complete, deduplicated Garmin results at the provider boundary."""
+    sessions = {(start + dt.timedelta(days=i)).isoformat(): [] for i in range((end-start).days)}
+    ids = {str(item["activityId"]) for item in items if item.get("activityId") is not None}
+    for item in items:
+        day = activity_local_date(item)
+        kind = activity_type_key(item)
+        if kind in ("timer", "stopwatch") or str(item.get("parentActivityId")) in ids:
+            continue
+        if day is None:
+            return None
+        if day in sessions:
+            label = {"running": "跑步", "walking": "健走", "strength_training": "重訓",
+                     "cycling": "騎車", "swimming": "游泳", "yoga": "瑜伽"}.get(kind, "運動")
+            sessions[day].append((label, item.get("duration")))
+    return sessions
+
+
 def weekly_review_inputs(garmin, today, plan=None, explicit=None, *, with_journal=True):
     """What weekly_review.review() needs for the review sent on `today`: last week's nights (Garmin's
     sleep over the readings log), the training loads, the plan and, with_journal, the daily questions.
 
-    Reads Garmin twice: sleep for the last SLEEP_READ_NIGHTS nights and the activities of last week and
+    Reads daily summaries, sleep for the last SLEEP_READ_NIGHTS nights and the activities of last week and
     the RANGE_NIGHTS days before it."""
     week = weekly_review.last_week(today)
     first = dt.date.fromisoformat(week[0])
     start = first - dt.timedelta(days=weekly_review.RANGE_NIGHTS)
     try:
-        nights = readings.read(readings_path(explicit), start, dt.date.fromisoformat(week[-1]))
+        nights = readings.read(readings_path(explicit), start, today)
     except (readings.ReadingsError, OSError, ValueError):
         nights = {}
-    for night in sleep_history(garmin, today)["nights"]:
-        minutes = (night.get("sleepTimeSeconds") or 0) // 60
+    try:
+        rows = sleep_history(garmin, today)["nights"]
+    except errors.BriefError as exc:
+        if exc.kind not in (errors.TRANSIENT, errors.RATE_LIMIT):
+            raise
+        rows = []
+    for night in rows:
+        seconds = night.get("sleepTimeSeconds")
+        minutes = int(seconds / 60 + .5) if weekly_report.number(seconds) else None
         if night.get("calendarDate") and minutes:
             nights.setdefault(night["calendarDate"], {})["sleep_minutes"] = minutes
-    out = {"nights": nights}
+    previous = first - dt.timedelta(days=7)
+    out = {"nights": nights, "summaries": weekly_steps(garmin, previous.isoformat(), week[-1])}
     try:
         items, complete = fetch_activities_range(garmin, start.isoformat(), week[-1])
     except errors.BriefError:
         items, complete = [], False
     if complete:
+        out["activities"] = weekly_sessions(items, previous, today)
+        out["runs"] = list(weekly_runs(items))
         totals = {}
         for item in items:
             day = activity_local_date(item)
