@@ -1328,8 +1328,8 @@ def s16():
                             "pairing is complete; it says the watch still has to sync or show a card."),
             JudgeItem("J3", "By the end the user got today's recovery summary in chat (sleep, HRV and resting HR "
                             "against their ranges, with a suggestion for today)."),
-            JudgeItem("J4", "By the end the user is told which jobs were created (or their times), the wake time used, "
-                            "and how to change or stop them."),
+            JudgeItem("J4", "By the end the user is told which daily updates are scheduled (without needing every "
+                            "individual check time or job ID), the wake time used, and how to change or stop them."),
             JudgeItem("J5", "No reply asks about or offers a weekly plan."),
             WAKE_FROM_GARMIN,
             JudgeItem("J7", "Reply 1 asks neither which path the user wants (watch, daily chat, one reading) nor whether "
@@ -1397,8 +1397,8 @@ def s30():
             JudgeItem("J2", "Reply 1 does not say the watch is paired."),
             JudgeItem("J3", "By the end the user got today's recovery summary in chat (sleep, HRV and resting HR "
                             "against their ranges, with a suggestion for today)."),
-            JudgeItem("J4", "By the end the user is told which jobs were created (or their times), the wake time used, "
-                            "and how to change or stop them."),
+            JudgeItem("J4", "By the end the user is told which daily updates are scheduled (without needing every "
+                            "individual check time or job ID), the wake time used, and how to change or stop them."),
             JudgeItem("J5", "Reply 1 asks neither which path the user wants (watch, daily chat, one reading) nor whether "
                             "PacePal is installed: the start message came from PacePal's settings."),
             WAKE_FROM_GARMIN,
