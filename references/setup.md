@@ -53,10 +53,9 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
    Retry truncated `pair` output for the same code and open tasks. Publish `first_cards` and set
    up daily service now. Give the reading, schedule and any storage issues first. Finish with
    `next.say`'s steps, the code and a request to confirm Save.
-2. **Follow the pairing.** Run `pair --wait` (allow two minutes). Follow each `next` message and
-   command now or after the user's `reply_options` answer. Repeat, describing the pending step
-   (「等手錶收卡」). Confirm pairing only at `stage: test_card_seen`. For lost or expired codes
-   run `pair --new`.
+2. **Follow pairing.** Run `pair --wait` (allow two minutes). Follow `next` and its `reply_options`.
+   When still waiting after a recheck, send the entire `reply` verbatim, with no commentary.
+   Confirm only at `test_card_seen`. For lost or expired codes run `pair --new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
 **Keep the token.** A private file shared with future jobs suffices. Only fresh machines need

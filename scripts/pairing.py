@@ -512,8 +512,9 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
                                                                                       wait=wait_min)
     if overdue_since is not None:
         say = SYNC_OVERDUE.format(since=overdue_since).strip()
-        say += (f" Then wait about {wait_min} minutes with the phone nearby, hold the center of "
-                f"the PacePal face and look for {headline}. Run `pair --wait` again to verify sync.")
+        if not failed:
+            say += (f" Then wait about {wait_min} minutes with the phone nearby, hold the center of "
+                    f"the PacePal face and look for {headline}. Run `pair --wait` again to verify sync.")
     if stage == "test_card_seen":
         say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":

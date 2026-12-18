@@ -276,6 +276,18 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["stage"], "test_card_seen")
         self.assertIn("first_cards", out)
 
+    def test_overdue_failed_card_does_not_send_the_user_to_find_an_unsent_card(self):
+        self.pair()
+        self.endpoints.stage = "watch_claimed"
+        self.agent.paired_at = support.epoch(NOW) - 13 * 60
+        self.agent.put_answers = [{}]
+        out = self.pair("--wait", "0")
+        self.assertEqual(out["setup_card"], "failed")
+        self.assertEqual(out["next"]["run"], "now")
+        self.assertNotIn("reply", out)
+        self.assertIn("Garmin Connect app", out["next"]["say"])
+        self.assertNotIn("hold the center", out["next"]["say"])
+
     def test_claim_reply_preserves_title_wait_and_fallback_in_every_language(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"
