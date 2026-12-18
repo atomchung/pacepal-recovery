@@ -259,6 +259,13 @@ class BridgeClient:
             raise bad_answer("reading the wakes")
         return [{"id": w["id"], "reason": w["reason"], "at": w["at"]} for w in wakes]
 
+    def put_weekly(self, payload):
+        """Retry an immutable Monday projection only with the identical body."""
+        what = "writing the weekly review"
+        result = self._request("PUT", "/v1/agent/weekly", payload, what=what, retry=True, private=True)
+        if result.get("ok") is not True or result.get("for_date") != payload["for_date"]:
+            raise bad_answer(what)
+
     def put_card(self, slot, card):
         """PUT a card; repeated on failure, since expected_slot_ver or activity_key make a repeat safe."""
         result = self._request("PUT", f"/v1/agent/cards/{slot}", card, what=f"writing the {slot} card", retry=True)
