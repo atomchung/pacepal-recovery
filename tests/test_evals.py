@@ -251,30 +251,6 @@ class TextCheckTests(unittest.TestCase):
         truncated_rows = [{"message": {"role": "user", "content": "turn 1"}}] + bash("t4", truncated_pair)
         self.assertEqual(scenarios.issued_codes(truncated_rows), ["kmnpqrst"])
 
-    def test_codex_adapter_parses_jsonl_and_preserves_spaced_path(self):
-        self.assertEqual(agentmod.adapter_for("codex:gpt-6.2-sol").kind, "codex")
-        stream = "\n".join([
-            json.dumps({"type": "thread.started", "thread_id": "t-123"}),
-            json.dumps({"type": "item.completed", "item": {
-                "id": "c1", "type": "command_execution", "command": "brief.py pair",
-                "aggregated_output": '{"kind": "pair", "code": "kmnpqrst"}'}}),
-            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "done"}}),
-            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 2}}),
-        ])
-        sid, reply, cmds, completed, errs = agentmod._parse_codex_jsonl(stream)
-        self.assertEqual((sid, reply, completed, errs), ("t-123", "done", True, []))
-        self.assertEqual(len(cmds), 1)
-        with tempfile.TemporaryDirectory() as td:
-            env_sh = pathlib.Path(td) / "env.sh"
-            env_sh.write_text('export PATH="/tmp/sandbox/host/bin":"$PATH"\nexport HOME="/tmp/sandbox/home"\nunset WRIST_BRIDGE_TOKEN\n',
-                              encoding="utf-8")
-            with patch.dict(os.environ, {"PATH": "/usr/bin:/Applications/App With Space/bin", "WRIST_BRIDGE_TOKEN": "x"}, clear=False):
-                env = agentmod._codex_env(env_sh)
-            self.assertEqual(env["PATH"], "/tmp/sandbox/host/bin:/usr/bin:/Applications/App With Space/bin")
-            self.assertEqual(env["HOME"], "/tmp/sandbox/home")
-            self.assertNotIn("WRIST_BRIDGE_TOKEN", env)
-            self.assertTrue(env["CODEX_HOME"])
-
     def test_clock_render(self):
         c = clockmod.Clock("08:10")
         now = c.now()

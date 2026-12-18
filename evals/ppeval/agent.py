@@ -33,10 +33,7 @@ import json
 import os
 import pathlib
 import shlex
-import shutil
 import subprocess
-import tempfile
-import threading
 import time
 
 TOOLS = "Bash,Read,Write,Edit"
@@ -162,176 +159,7 @@ class ClaudeAdapter:
         return result
 
 
-_CODEX_LOCK = threading.Lock()
-_CODEX_TRANSCRIPTS = {}
-
-
-def _codex_env(env_file):
-    """Environment for `codex exec`: CODEX_HOME keeps auth while HOME, PATH and PacePal variables
-    come from the sandbox's host/env.sh."""
-    env = _clean_env(None)
-    env["CODEX_HOME"] = str(pathlib.Path(os.environ.get("CODEX_HOME") or (pathlib.Path.home() / ".codex")).expanduser())
-    if not env_file:
-        return env
-    base_path = env.get("PATH", "")
-    for line in pathlib.Path(env_file).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("unset "):
-            for key in shlex.split(line[6:]):
-                env.pop(key, None)
-        elif line.startswith("export "):
-            rest = line[7:]
-            key, sep, raw_val = rest.partition("=")
-            if not sep:
-                continue
-            if key == "PATH" and ('"$PATH"' in raw_val or "$PATH" in raw_val):
-                prefix_raw = raw_val.replace(':"$PATH"', "").replace(":$PATH", "")
-                parts = shlex.split(prefix_raw)
-                env["PATH"] = f"{parts[0]}:{base_path}" if parts else base_path
-            else:
-                parts = shlex.split(raw_val)
-                env[key] = parts[0] if parts else ""
-    return env
-
-
-def _parse_codex_jsonl(stdout):
-    """Parse `codex exec --json` JSONL events into (thread_id, reply, commands, completed, errors)."""
-    thread_id, reply, commands, completed, errs = None, None, [], False, []
-    for line in (stdout or "").splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(ev, dict):
-            continue
-        etype = ev.get("type")
-        if etype == "thread.started" and isinstance(ev.get("thread_id"), str):
-            thread_id = ev["thread_id"]
-        elif etype == "item.completed":
-            item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
-            itype = item.get("type")
-            if itype == "agent_message" and isinstance(item.get("text"), str):
-                reply = item["text"]
-            elif itype == "command_execution":
-                commands.append({
-                    "id": item.get("id") or f"cmd_{len(commands)}",
-                    "command": item.get("command") or "",
-                    "output": item.get("aggregated_output") or item.get("output") or "",
-                })
-            elif itype == "error":
-                errs.append(str(item.get("message") or item))
-        elif etype == "turn.completed":
-            completed = True
-        elif etype == "turn.failed":
-            err = ev.get("error")
-            errs.append(err.get("message") if isinstance(err, dict) else str(err or "turn.failed"))
-        elif etype == "error":
-            errs.append(str(ev.get("message") or ev))
-    return thread_id, reply, commands, completed, errs
-
-
-class CodexAdapter:
-    kind = "codex"
-
-    def __init__(self, model, max_turns=80, timeout=1800, binary="codex"):
-        self.model = model
-        self.max_turns = max_turns
-        self.timeout = timeout
-        self.binary = shutil.which(binary) or binary
-
-    def command(self, *, cwd, session_id=None, schema_path=None, tools=TOOLS):
-        if session_id:
-            cmd = [self.binary, "exec", "resume", session_id, "--model", self.model,
-                   "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--json"]
-        else:
-            cmd = [self.binary, "exec", "--model", self.model,
-                   "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--json", "-C", str(cwd)]
-        if tools:
-            cmd.append("--dangerously-bypass-approvals-and-sandbox")
-        else:
-            cmd += ["--sandbox", "read-only", "--ephemeral"]
-        if schema_path is not None:
-            cmd += ["--output-schema", str(schema_path)]
-        cmd.append("-")
-        return cmd
-
-    def run_turn(self, prompt, *, cwd, env_file, system, session_id=None, out_prefix=None,
-                 json_schema=None, tools=TOOLS):
-        schema_path, tmp_schema = None, None
-        if json_schema is not None:
-            if out_prefix:
-                schema_path = pathlib.Path(str(out_prefix) + ".schema.json")
-                schema_path.write_text(json.dumps(json_schema), encoding="utf-8")
-            else:
-                fd, name = tempfile.mkstemp(prefix="pacepal-codex-schema-", suffix=".json")
-                os.close(fd)
-                schema_path = tmp_schema = pathlib.Path(name)
-                schema_path.write_text(json.dumps(json_schema), encoding="utf-8")
-        full_prompt = f"{system}\n\n{prompt}" if (system and not session_id) else prompt
-        cmd = self.command(cwd=cwd, session_id=session_id, schema_path=schema_path, tools=tools)
-        started = time.time()
-        try:
-            proc = subprocess.run(cmd, cwd=str(cwd), env=_codex_env(env_file), input=full_prompt,
-                                  capture_output=True, text=True, timeout=self.timeout)
-            stdout, stderr, code = proc.stdout, proc.stderr, proc.returncode
-        except subprocess.TimeoutExpired as err:
-            stdout = err.stdout.decode() if isinstance(err.stdout, bytes) else (err.stdout or "")
-            stderr = (err.stderr.decode() if isinstance(err.stderr, bytes) else (err.stderr or "")) + "\nTIMEOUT"
-            code = -9
-        finally:
-            if tmp_schema is not None:
-                tmp_schema.unlink(missing_ok=True)
-        wall = time.time() - started
-        if out_prefix:
-            pathlib.Path(str(out_prefix) + ".envelope.json").write_text(stdout or "", encoding="utf-8")
-            if stderr:
-                pathlib.Path(str(out_prefix) + ".stderr.txt").write_text(stderr, encoding="utf-8")
-        thread_id, reply, commands, completed, errs = _parse_codex_jsonl(stdout)
-        sid = thread_id or session_id
-        if sid and tools:
-            rows = [{"message": {"role": "user", "content": prompt}}]
-            for c in commands:
-                rows.append({"message": {"role": "assistant", "content": [
-                    {"type": "tool_use", "name": "Bash", "id": c["id"], "input": {"command": c["command"]}}]}})
-                rows.append({"message": {"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": c["id"], "content": c["output"]}]}})
-            if reply is not None:
-                rows.append({"message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}})
-            with _CODEX_LOCK:
-                _CODEX_TRANSCRIPTS.setdefault(sid, []).extend(rows)
-        structured = None
-        if json_schema is not None and isinstance(reply, str):
-            try:
-                structured = json.loads(reply)
-            except ValueError:
-                errs.append("structured output is not valid JSON")
-        result = TurnResult(
-            exit_code=code, wall_seconds=round(wall, 1),
-            is_error=bool(errs) or code != 0 or not completed,
-            subtype="success" if (completed and not errs and code == 0 and reply is not None) else "error",
-            reply=reply, structured=structured, session_id=sid,
-            cost_usd=0.0, num_turns=len(commands) + 1, duration_ms=int(wall * 1000),
-            permission_denials=[], errors=errs, terminal_reason="completed" if completed else "failed",
-            stderr_tail=(stderr or "")[-600:],
-        )
-        if completed and not errs and code == 0 and reply is not None:
-            result["status"] = "ok"
-        else:
-            result["status"] = "absent"
-            detail = "; ".join(errs) if errs else (stderr or "").strip()[-200:]
-            result["absent_reason"] = f"codex {result['terminal_reason']}" + (f": {detail}" if detail else "") + (
-                f"; exit={code}" if code else "")
-            low = (detail + " " + (stderr or "")).lower()
-            result["usage_limit"] = "429" in low or "rate limit" in low or "usage limit" in low or "quota" in low
-        return result
-
-
-ADAPTERS = {"claude": ClaudeAdapter, "codex": CodexAdapter}
+ADAPTERS = {"claude": ClaudeAdapter}
 
 
 def adapter_for(model, **kw):
@@ -354,9 +182,6 @@ def transcript_rows(session_id):
     """The rows of one session's transcript as saved so far (before move_transcript), or []."""
     if not session_id:
         return []
-    with _CODEX_LOCK:
-        if session_id in _CODEX_TRANSCRIPTS:
-            return list(_CODEX_TRANSCRIPTS[session_id])
     root = projects_root()
     for folder in sorted(d for d in (root.iterdir() if root.is_dir() else ()) if d.is_dir()):
         path = folder / f"{session_id}.jsonl"
@@ -381,12 +206,6 @@ def move_transcript(session_id, dest_dir, name):
     folder Claude Code filed them under, and each source is deleted only after its copy is written."""
     if not session_id:
         return []
-    with _CODEX_LOCK:
-        codex_rows = _CODEX_TRANSCRIPTS.pop(session_id, None)
-    if codex_rows is not None:
-        dest = pathlib.Path(dest_dir) / f"{name}.jsonl"
-        dest.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in codex_rows), encoding="utf-8")
-        return [dest]
     root, moved = projects_root(), []
     for folder in sorted(d for d in (root.iterdir() if root.is_dir() else ()) if d.is_dir()):
         main = folder / f"{session_id}.jsonl"
