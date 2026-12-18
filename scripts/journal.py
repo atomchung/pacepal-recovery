@@ -38,7 +38,7 @@ INSIGHT_MIN_EACH = 5
 INSIGHT_WINDOW_DAYS = 90
 # A question whose last this-many answers all fell on one side cannot be compared.
 NO_VARIANCE_RUN = 14
-LANGS = ("zht", "zhs", "en")
+LANGS = ("zht", "zhs", "en", "fr", "ja")
 
 
 class JournalError(ValueError):
@@ -61,6 +61,10 @@ def pick_lang(lang):
         return "zhs"
     if lang in ("zht", "zh", "zh-hant", "zh-tw", "zh-hk"):
         return "zht"
+    if lang in ("jpn", "ja-jp"):
+        return "ja"
+    if lang in ("fre", "fra", "fr-fr"):
+        return "fr"
     return lang if lang in LANGS else "en"
 
 

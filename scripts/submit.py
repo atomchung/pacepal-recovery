@@ -81,7 +81,7 @@ def in_card_language(data, task, prefix=""):
     in the card language, before any length check (cards.name_activities); a type key with no name
     is refused. Chat tasks and English cards pass unchanged."""
     lang = (task.get("snapshot") or {}).get("card_lang")
-    if lang not in ("zht", "zhs"):
+    if lang not in ("zht", "zhs", "fr", "ja"):
         return data
     codes = activity_codes(task.get("evidence"))
     named = dict(data)

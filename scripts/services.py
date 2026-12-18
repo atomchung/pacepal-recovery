@@ -53,7 +53,7 @@ WEBHOOK_SERVICES = ("morning", "activity")
 # The job a wake-tier setup adds, by tier: its id, and the host job row's trigger.
 WAKE_JOB_IDS = {"webhook": "pacepal-webhook", "hook": "pacepal-wake-hook"}
 # Card languages a user can choose instead of the watch's; `setup --lang watch` drops the choice.
-CARD_LANGS = ("en", "zht", "zhs")
+CARD_LANGS = ("en", "zht", "zhs", "fr", "ja")
 FOLLOW_WATCH = "watch"
 
 

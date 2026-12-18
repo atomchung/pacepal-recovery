@@ -118,8 +118,8 @@ def watch_projection(report, monday, tz, lang):
         prior = current - delta[key] if key in delta else None
         return [prior if prior is not None and 0 <= prior <= maximum else None, current]
 
-    def copy(traditional, simplified, english):
-        return {"zht": traditional, "zhs": simplified}.get(lang, english)
+    def copy(traditional, simplified, english, french, japanese):
+        return {"ja": japanese, "fr": french, "zht": traditional, "zhs": simplified}.get(lang, english)
 
     minutes, sleep = pair("minutes", 7 * 1440), pair("sleep", 1440)
     days, active, nights = summary["ac"], summary["active"], summary["nights"]
@@ -129,30 +129,30 @@ def watch_projection(report, monday, tz, lang):
     gain = report.get("runGainSeconds")
     has_gain = type(gain) is int and gain > 0 and len(f"Similar HR, -{gain} s/km") <= 24
     if has_gain:
-        headline = copy("同路線跑得更快", "同路线跑得更快", "Faster, same route")
+        headline = copy("同路線跑得更快", "同路线跑得更快", "Faster, same route", "Plus rapide", "同じコースで短縮")
     elif delta.get("hits", 0) > 0:
-        headline = copy("步數達標天數增加", "步数达标天数增加", "More goals met")
+        headline = copy("步數達標天數增加", "步数达标天数增加", "More goals met", f"Obj. pas : +{delta['hits']} j", "歩数達成日が増加")
     elif summary["count"]:
         hits, count = summary["hits"], summary["count"]
-        headline = copy(f"步數達標 {hits}/{count} 天", f"步数达标 {hits}/{count} 天", f"Step goal {hits}/{count} days")
+        headline = copy(f"步數達標 {hits}/{count} 天", f"步数达标 {hits}/{count} 天", f"Step goal {hits}/{count} days", f"Pas : {hits}/{count} jours", f"歩数達成 {hits}/{count}日")
     elif sleep[0] is not None and sleep[0] != sleep[1]:
-        headline = (copy("平均睡得更久", "平均睡得更久", "Longer sleep") if sleep[1] > sleep[0]
-                    else copy("平均睡得較短", "平均睡得较短", "Shorter sleep"))
+        headline = (copy("平均睡得更久", "平均睡得更久", "Longer sleep", "Sommeil plus long", "平均睡眠が増加") if sleep[1] > sleep[0]
+                    else copy("平均睡得較短", "平均睡得较短", "Shorter sleep", "Sommeil raccourci", "平均睡眠が減少"))
     else:
-        headline = copy("運動與睡眠", "运动与睡眠", "Activity and sleep")
+        headline = copy("運動與睡眠", "运动与睡眠", "Activity and sleep", "Sport et sommeil", "運動と睡眠")
 
     if has_gain:
         activity_note = copy(f"心率相近，每公里快 {gain} 秒", f"心率相近，每公里快 {gain} 秒",
-                             f"Similar HR, -{gain} s/km")
+                             f"Similar HR, -{gain} s/km", f"FC proche, -{gain} s/km", f"心拍は同程度で -{gain}秒/km")
     elif minutes[1] is None:
-        activity_note = copy("運動資料不足", "运动数据不足", "Activity unavailable")
+        activity_note = copy("運動資料不足", "运动数据不足", "Activity unavailable", "Activité inconnue", "運動データ不足")
     elif days < 7:
-        activity_note = copy(f"僅統計 {days} 天", f"仅统计 {days} 天", f"Only {days}/7 days logged")
+        activity_note = copy(f"僅統計 {days} 天", f"仅统计 {days} 天", f"Only {days}/7 days logged", f"{days}/7 jours suivis", f"記録は {days}日分")
     else:
         activity_note = copy(f"運動 {active} 天", f"运动 {active} 天",
-                             f"{active} active day" + ("" if active == 1 else "s"))
-    sleep_note = (copy(f"平均值來自 {nights} 晚", f"平均值来自 {nights} 晚", f"{nights}/7 nights logged")
-                  if sleep[1] is not None else copy("睡眠資料不足", "睡眠数据不足", "Sleep unavailable"))
+                             f"{active} active day" + ("" if active == 1 else "s"), f"Jours actifs : {active}", f"運動した日 {active}日")
+    sleep_note = (copy(f"平均值來自 {nights} 晚", f"平均值来自 {nights} 晚", f"{nights}/7 nights logged", f"{nights}/7 nuits suivies", f"{nights}晩の平均")
+                  if sleep[1] is not None else copy("睡眠資料不足", "睡眠数据不足", "Sleep unavailable", "Sommeil inconnu", "睡眠データ不足"))
     end = dt.datetime.combine(monday + dt.timedelta(days=1), dt.time(), tz)
     return dict(for_date=monday.isoformat(), expires_at=int(end.timestamp()), headline=headline,
                 minutes=minutes, sleep=sleep, activity_note=activity_note, sleep_note=sleep_note)

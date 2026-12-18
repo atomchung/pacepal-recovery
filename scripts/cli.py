@@ -36,7 +36,7 @@ from protocol import run_result
 
 
 TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
-LANG_HELP = "card language: en, zht, zhs (default: the saved setup's, else GARMIN_BRIEF_LANG, else the watch's)"
+LANG_HELP = "card language: en, fr, ja, zht, zhs (default: the saved setup's, else GARMIN_BRIEF_LANG, else the watch's)"
 
 
 class Parser(argparse.ArgumentParser):
@@ -96,7 +96,7 @@ def parse_args(argv):
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
     setup.add_argument("--lang", choices=(*services.CARD_LANGS, services.FOLLOW_WATCH),
-                       help="cards in en, zht or zhs instead of the watch's language; watch follows the watch again "
+                       help="cards in en, fr, ja, zht or zhs instead of the watch's language; watch follows the watch again "
                             "(default: keep the saved choice)")
     setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN; default: the saved plan)")
     setup.add_argument("--no-plan", action="store_true", help="drop the saved plan: the jobs run without one")
@@ -256,7 +256,7 @@ def parse_args(argv):
     journal_cmd = sub.add_parser("journal")
     j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True, parser_class=Parser)
     j_lib = j_sub.add_parser("library")
-    j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
+    j_lib.add_argument("--lang", help="zht, zhs, fr, ja or en (default zht)")
     for name in ("validate", "today", "record", "review", "change", "scores"):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")

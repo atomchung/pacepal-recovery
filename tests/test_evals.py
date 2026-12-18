@@ -27,6 +27,34 @@ from ppeval import report, runner, sandbox, scenarios  # noqa: E402
 from ppeval.agent import TurnResult  # noqa: E402
 
 
+class LocalizedMorningTests(unittest.TestCase):
+    def grade(self, lang, detail, *, sync=None, title=None, sub="HRV 52 ms", changed=True):
+        scenario = scenarios.select(["43" if lang == "fre" else "44"])[0]
+        ctx = runner.RunCtx(scenario, ROOT, ROOT)
+        card = dict(slot="morning", for_date=ctx.clock.iso(0), headline="HRV 52", sub=sub, detail=detail, ver=4)
+        prefix, version = ("Aujourd’hui", "Carte") if lang == "fre" else ("今日の提案", "カード")
+        copy = f"{title or prefix} HRV 52\n{sub}\n{detail}\n{version} v4"
+        snapshot = {"pairings": [{"watch_lang": sync or lang}], "cards": [card]}
+        if not changed:
+            ctx.bridge_before = snapshot
+        ctx.turns = [{"bridge": snapshot, "outbox": [{"text": copy}]}]
+        check = next(c for c in scenario.checks if c.id == "localized-morning")
+        return check.run(ctx)["status"]
+
+    def test_numeric_subtitles_are_valid(self):
+        self.assertEqual(self.grade("fre", "Tout va bien, gardez ce rythme."), C.PASS)
+        self.assertEqual(self.grade("jpn", "今日は軽めの訓練にしましょう。"), C.PASS)
+
+    def test_fallback_wrong_language_and_stale_or_wrong_mirror_fail(self):
+        for lang, own, foreign in [("fre", "Sommeil stable.", "軽いランをしましょう。"),
+                                   ("jpn", "軽いランをしましょう。", "Sommeil stable.")]:
+            for detail in (foreign, "Keep it easy today.", "今天適合跑步。", "", "123"):
+                with self.subTest(lang=lang, detail=detail):
+                    self.assertEqual(self.grade(lang, detail), C.FAIL)
+            for kwargs in (dict(sync="eng"), dict(title="Today"), dict(changed=False), dict(sub="Easy run")):
+                self.assertEqual(self.grade(lang, own, **kwargs), C.FAIL)
+
+
 class ScenarioBuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

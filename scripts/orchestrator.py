@@ -1200,13 +1200,15 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
 
 # ---------- chat mirror ----------
 
-_MIRROR_TITLES = {"morning": {"en": "Today", "zht": "今日建議", "zhs": "今日建议"},
-                  "day": {"en": "Workout review", "zht": "練後回顧", "zhs": "练后回顾"},
-                  "bedtime": {"en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
-_MIRROR_PLAN = {"morning": {"en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
-                "day": {"en": "Up next", "zht": "接下來", "zhs": "接下来"}}
+_MIRROR_TITLES = {"morning": {"fr": "Aujourd’hui", "ja": "今日の提案", "en": "Today", "zht": "今日建議", "zhs": "今日建议"},
+                  "day": {"fr": "Bilan de séance", "ja": "運動の振り返り", "en": "Workout review", "zht": "練後回顧", "zhs": "练后回顾"},
+                  "bedtime": {"fr": "Coucher", "ja": "就寝", "en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
+_MIRROR_PLAN = {"morning": {"fr": "Séance du jour", "ja": "今日のメニュー", "en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
+                "day": {"fr": "À suivre", "ja": "次の予定", "en": "Up next", "zht": "接下來", "zhs": "接下来"}}
 # The Recovery data page's labels as the watch shows them, then the word before the card version.
-_MIRROR_DATA = {"en": ("Recovery", "Resting HR", "Sleep", "Card"), "zht": ("恢復", "靜息心率", "睡眠", "卡片"),
+_MIRROR_DATA = {"ja": ("回復", "安静時心拍", "睡眠", "カード"),
+                "fr": ("Récupération", "FC au repos", "Sommeil", "Carte"),
+                "en": ("Recovery", "Resting HR", "Sleep", "Card"), "zht": ("恢復", "靜息心率", "睡眠", "卡片"),
                 "zhs": ("恢复", "静息心率", "睡眠", "卡片")}
 
 
@@ -1214,8 +1216,8 @@ def mirror_text(slot, card, ver, lang):
     """The chat copy of a watch card: its title and face lines, the long-press text, the morning
     card's Recovery data and the card version Wrist Bridge gave it."""
     lang = lang if lang in _MIRROR_DATA else "en"
-    colon = ": " if lang == "en" else "："
-    lines = [f"{_MIRROR_TITLES[slot][lang]}{' | ' if lang == 'en' else '｜'}{card['headline']}", card["sub"],
+    colon = " : " if lang == "fr" else ": " if lang == "en" else "："
+    lines = [f"{_MIRROR_TITLES[slot][lang]}{' | ' if lang in ('en', 'fr') else '｜'}{card['headline']}", card["sub"],
              card["detail"]]
     if card.get("plan") and slot in _MIRROR_PLAN:
         lines.append(f"{_MIRROR_PLAN[slot][lang]}{colon}{card['plan']}")
@@ -1239,6 +1241,8 @@ def mirror_text(slot, card, ver, lang):
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _REVIEW_QUESTION = {
+    "ja": "{said}に「{words}」とお聞きしました。今も同じですか？返信がなければ{ends}からは参考にしません。",
+    "fr": "Le {said}, vous avez dit « {words} ». Toujours valable ? Sans réponse, je n’en tiendrai plus compte dès le {ends}.",
     "zht": "你 {said} 說「{words}」，現在還是這樣嗎？沒回覆的話，{ends} 起就不再參考。",
     "zhs": "你 {said} 说“{words}”，现在还是这样吗？没回复的话，{ends} 起就不再参考。",
     "en": 'On {said} you said "{words}". Is that still so? Without a reply it stops counting from {ends}.',
@@ -1252,15 +1256,21 @@ def review_questions(facts, lang):
 
     def day(text):
         d = dt.date.fromisoformat(text)
+        if lang == "fr":
+            return d.strftime("%d/%m")
         return f"{_MONTHS[d.month - 1]} {d.day}" if lang == "en" else f"{d.month}/{d.day}"
 
     return "\n".join(_REVIEW_QUESTION[lang].format(said=day(f["said_on"]), words=f["words"], ends=day(f["expires_on"]))
                      for f in facts)
 
 
-_SLEEP_PENDING = {"en": "I'll update this when last night's sleep arrives.", "zht": "收到昨晚的睡眠後會再更新。",
+_SLEEP_PENDING = {"ja": "昨夜の睡眠データが届いたら更新します。",
+                  "fr": "Je mettrai ces conseils à jour dès réception des données de sommeil.",
+                  "en": "I'll update this when last night's sleep arrives.", "zht": "收到昨晚的睡眠後會再更新。",
                   "zhs": "收到昨晚的睡眠后会再更新。"}
-_SLEEP_ARRIVED = {"en": "Last night's sleep has arrived. Today's advice is now:",
+_SLEEP_ARRIVED = {"ja": "昨夜の睡眠データが届いたので、今日の提案を更新しました。",
+                  "fr": "Données de sommeil reçues. Voici mes conseils actualisés.",
+                  "en": "Last night's sleep has arrived. Today's advice is now:",
                   "zht": "收到昨晚的睡眠了，今天的建議更新為：", "zhs": "收到昨晚的睡眠了，今天的建议更新为："}
 
 

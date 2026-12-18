@@ -15,7 +15,7 @@ stay off the card too; they may only make it more conservative ([apple-health.md
 pipe it to the task's `submit.command`. `submit` checks the limits, names any field it refuses, and
 publishes. The card went out only when the result shows it `published` or `rewritten` with a `ver`.
 
-Write in the evidence's `card_lang`: Traditional Chinese (`zht`), Simplified Chinese (`zhs`) or
+Write in the evidence's `card_lang`: Traditional Chinese (`zht`), Simplified Chinese (`zhs`), French (`fr`), Japanese (`ja`) or
 English (`en`), the watch's language unless the user chose another. Name activities in it, not with
 Garmin type keys such as `running`.
 Numbers and units follow [COPY_AND_TYPOGRAPHY_SPEC.md](../COPY_AND_TYPOGRAPHY_SPEC.md), and the

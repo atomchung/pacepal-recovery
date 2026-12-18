@@ -27,6 +27,8 @@ FRESH_SECONDS = 36 * 3600
 TEXT = {
     "en": "Your PacePal watch face is still {current}; the latest is {latest}. Switch the watch to another "
           "face, then back to PacePal, and it updates.",
+    "ja": "PacePal は現在 {current} です。別の文字盤に切り替えてから PacePal に戻すと、{latest} に更新できます。",
+    "fr": "PacePal est en version {current}. Pour installer la version {latest}, changez de cadran puis revenez à PacePal.",
     "zht": "你的 PacePal 錶面還是 {current}，最新是 {latest}。在手錶上換到別的錶面再換回 PacePal，就會更新。",
     "zhs": "你的 PacePal 表盘还是 {current}，最新是 {latest}。在手表上换到别的表盘再换回 PacePal，就会更新。",
 }
