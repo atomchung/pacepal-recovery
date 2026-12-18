@@ -33,10 +33,11 @@ or in a separate `journal_chat` message after the morning card. Write that messa
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
    day, say so in chat.
 
-Nobody is reminded: an unanswered day stays blank, and the next
-morning asks only its own questions. Today's advice never waits for answers. When a conversation
-returns to questions left open, `journal today` lists the ones still open with their words; ask
-those as written.
+Today's advice never waits for answers. Leave unanswered days blank, send no reminders and
+ask only that morning's questions the next day.
+
+When the user returns to finish, respond to what they just said first. Check `journal today`
+silently. Ask only the open questions as written, without recounting the lookup or past answers.
 
 ## Recording answers
 
