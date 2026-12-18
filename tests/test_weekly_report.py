@@ -105,21 +105,44 @@ class ReportTest(unittest.TestCase):
                 ack(first)
             ack(second)
             review["report"] = dict(next_week, note="B", asOf="2026-12-21T09:00:00+08:00")
-            third = send()
-            self.assertEqual(third["reports"], [report, review["report"]])
-            self.assertEqual(send(), third)
             with self.assertRaises(ValueError):
-                review["report"] = dict(next_week, asOf="2026-12-21T10:00:00+10:00")
                 send()
-            review["report"] = dict(report, weekStart="2026-12-21", asOf="2026-12-28T08:00:00+08:00")
-            catch_up = send()
-            self.assertEqual(catch_up["reports"], third["reports"] + [review["report"]])
-            with self.assertRaises(ValueError):
-                ack(third)
-            ack(catch_up)
             path = Path(root) / "pacepal-weekly-v1.json"
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             path.write_text("{}")
             with self.assertRaises(KeyError):
                 send()
             self.assertEqual(path.read_text(), "{}")
+
+    def test_outbox_survives_expired_task_and_retries_older_week_first(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(
+                os.environ, GARMIN_BRIEF_STATE_DIR=root, PACEPAL_GROK_STORE=root):
+            first = example()
+            last = dict(first, weekStart="2026-12-14", asOf="2026-12-21T08:00:00+08:00")
+            for host in ("Space", "Page"):
+                for report in (first, last):
+                    review = dict(page=host, report=report)
+                    weekly_page.enqueue(review)
+                task = dict(evidence=dict(weekly_review=review))
+                request = dict(page="one", private=True, owner="a", viewer="a",
+                               complete=True, reports=[], newEmptyPage=True)
+                pending = Path(root) / "weekly-outbox" / host
+                with self.assertRaises(ValueError):
+                    weekly_page.deliver(task, dict(request, private=False))
+                self.assertEqual(len(list(pending.glob("*.json"))), 2)
+                for report in (first, last):
+                    result = weekly_page.deliver(task, request)
+                    if host == "Space":
+                        self.assertEqual(result["report"], report)
+                        request["reports"].append(report)
+                    else:
+                        self.assertEqual(result["reports"][-1], report)
+                        request["receipt"] = dict(page="one", revision=result["revision"], success=True)
+                self.assertEqual(weekly_page.deliver(task, request)["weekStart"], last["weekStart"])
+                self.assertFalse(list(pending.glob("*.json")))
+
+    def test_unknown_step_coverage(self):
+        rows = [dict(calendarDate=d, totalSteps=5000, dailyStepGoal=4000) for d in WEEK[:2]]
+        rows[1]["isComplete"] = None
+        self.assertEqual(evidence.weekly_steps(type("Source", (), {"summaries": lambda *_: rows})(),
+                                               WEEK[0], WEEK[-1]), {})

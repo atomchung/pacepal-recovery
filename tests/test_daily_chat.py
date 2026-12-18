@@ -339,6 +339,11 @@ class WeeklyReviewTest(DailyChatCase):
         self.assertTrue(state.chat_delivered(MONDAY, "weekly_review"))
         self.assertNotIn("journal_chat", self.kinds(self.monday()))
 
+    def test_failed_chat_reuses_week_despite_late_sync(self):
+        first = self.task(self.monday(), "journal_chat")["evidence"]["weekly_review"]
+        retry = self.task(self.morning(MONDAY, FakeGarmin(nights=MONDAY_NIGHTS[-1:], hrv=MONDAY_HRV)), "journal_chat")
+        self.assertEqual(retry["evidence"]["weekly_review"], first)
+
     def test_other_days_have_no_review(self):
         self.assertNotIn("weekly_review", self.task(self.morning(), "journal_chat")["evidence"])
 

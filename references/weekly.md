@@ -12,6 +12,8 @@ If identity, privacy, compatibility or complete reads cannot be verified, use ch
 
 For private pages run `python3 scripts/weekly_page.py TASK_ID` with JSON on stdin.
 Use host-confirmed values for `viewer`, `owner`, stable `page` ID and `private` (boolean).
+Repeat the requested write and verification until verified or acknowledged for the current week.
+Earlier unsent weeks may be returned first. Stop on failure and leave them for the next review.
 Only the report projection belongs on the page. Never copy private answers into a report.
 
 - Muse: include `complete:true` and the full `reports` list. On upsertWeeklyReport write report,

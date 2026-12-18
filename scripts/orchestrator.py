@@ -23,6 +23,7 @@ import private_context
 import state
 import limits
 import weekly_review as wr
+import weekly_page
 import weekly_report
 from bridge_client import (agent_host, assistant_name, is_setup_card, make_bridge, slot_card, slot_checked_in,
                            token_kept, token_source)
@@ -187,6 +188,12 @@ def weekly_review(ctx, facts):
     """Build Monday’s review once from available records, including partial weeks."""
     if not wr.is_review_day(ctx.now.date()) or state.chat_delivered(ctx.today, "weekly_review"):
         return None
+    page = {"muse": "Space", "grok": "Page"}.get(agent_host(ctx.options.host), "text")
+    for task in state.stored_tasks():
+        if task.get("for_date") == ctx.today:
+            previous = task.get("evidence", {}).get("weekly_review")
+            if previous and previous.get("report"):
+                return previous if previous.get("page") == page else dict(previous, page="text")
     marks = onboarding.load_marks(state.state_dir())
     connected = marks.get("garmin_verified_at")
     start = dt.datetime.fromtimestamp(connected, ctx.tz).date().isoformat() if connected else None
@@ -215,11 +222,15 @@ def weekly_review(ctx, facts):
         sleep["week_avg"] = summary["sleep"]
         sleep["change"] = summary["delta"].get("sleep")
         sleep["previous_week_avg"] = summary["sleep"] - sleep["change"] if sleep["change"] is not None else None
-    review["page"] = {"muse": "Space", "grok": "Page"}.get(agent_host(ctx.options.host), "text")
+    review["page"] = page
     if facts.get("apple_health"):
         review["apple_health"] = facts["apple_health"]
     elif apple_health.should_prompt(ctx.options.apple_health_status, ctx.now.date(), is_weekly_review=True):
         review["apple_health_prompt"] = apple_health.prompt_copy(card_lang(ctx.options.lang, ctx.status))
+    try:
+        weekly_page.enqueue(review)
+    except (ValueError, OSError):
+        review["page"] = "text"
     return review
 
 

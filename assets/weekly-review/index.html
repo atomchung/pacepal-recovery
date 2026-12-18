@@ -106,11 +106,12 @@ function render(){
  const btn=(d,i,html)=>'<button data-i="'+i+'" aria-pressed="false" '+(!d?'disabled':'')+' aria-label="'+md(date(r.weekStart,i))+' 週'+week[i]+' '+(d?fmt(d.steps)+' 步':'未連線')+'" class="'+(d?.minutes?'active':'')+'">'+html+'</button>';
  put('#steps',a.count?'步數達標　'+a.hits+' / '+a.count+' 天':'每日步數');
  const goals=new Set(D.filter(valid).map(d=>d.goal)),goal=goals.size===1?[...goals][0]:0;
- put('#goal',goal?'每日目標 '+fmt(goal)+' 步':goals.size?'虛線為每日目標':'目標未記錄');
+ const missing=D.some(d=>d?.steps!=null&&!valid(d));
+ const variable=goals.size>1&&!missing;
+ const target=missing?0:variable?1:goal;
+ put('#goal',variable?'虛線為每日目標':target?'每日目標 '+fmt(goal)+' 步':goals.size?'部分日期缺少目標':'目標未記錄');
  $('section').hidden=!D.some(d=>d?.steps!=null);
- const variable=goals.size>1;
- const value=d=>variable?(valid(d)?d.steps/d.goal:0):(d?.steps||0);
- const target=variable?1:goal;
+ const value=d=>variable&&valid(d)?d.steps/d.goal:(d?.steps||0);
  const max=Math.max(1,target,...D.map(value));
  $('#chart').classList.toggle('variable',!target);
  $('#chart').style.setProperty('--target',(88-84*target/max)+'px');

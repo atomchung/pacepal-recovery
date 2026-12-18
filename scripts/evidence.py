@@ -1247,7 +1247,7 @@ def weekly_steps(garmin, start, end):
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not isinstance(row.get("calendarDate"), str):
             continue
-        if row.get("isComplete") is False or not start <= row["calendarDate"] <= end:
+        if row.get("isComplete") is not True or not start <= row["calendarDate"] <= end:
             continue
         load = today_load(row)
         result[row["calendarDate"]] = {k: v if type(v) is int and v >= 0 else None

@@ -47,8 +47,8 @@ def grok_update(request, identity, page, report):
                 raise ValueError
             saved["ack"] = saved["revision"]
         elif week in rows and rows[week] != report:
-            if stamp <= dt.datetime.fromisoformat(rows[week]["asOf"].replace("Z", "+00:00")):
-                raise ValueError
+            # The report is a snapshot. Late device syncs cannot change a sent week.
+            raise ValueError
         rows[week] = report
         revision = saved["revision"] = digest(rows)
         done = saved.get("ack") == revision
@@ -59,6 +59,45 @@ def grok_update(request, identity, page, report):
             return {"action": "acknowledged", "weekStart": week, "revision": revision}
         return {"action": "replaceData", "page": page, "revision": revision,
                 "reports": [rows[key] for key in sorted(rows)]}
+
+
+def enqueue(review):
+    """Persist only the page projection, independently of task expiry and chat receipts."""
+    host = review.get("page")
+    if host not in ("Page", "Space"):
+        return
+    report = review["report"]
+    path = state.state_dir() / "weekly-outbox" / host / (report["weekStart"] + ".json")
+    with state.locked(path, wait=5):
+        if not path.exists():
+            state.write_private_json(path, report)
+        if state.read_json(path) != report:
+            raise ValueError
+
+
+def deliver(task, request):
+    """Drain this host's earlier snapshots before linking the current week."""
+    review = task["evidence"]["weekly_review"]
+    host = review["page"]
+    if host not in ("Page", "Space"):
+        raise ValueError
+    directory = state.state_dir() / "weekly-outbox" / host
+    with state.locked(directory / "delivery", wait=5):
+        for path in sorted(directory.glob("*.json")):
+            if path.stem > review["report"]["weekStart"]:
+                break
+            report = state.read_json(path)
+            if not report or report["weekStart"] != path.stem:
+                raise ValueError
+            pending = {"evidence": {"weekly_review": {"page": host, "report": report}}}
+            result = prepare(pending, request)
+            if result["action"] not in ("verified", "acknowledged"):
+                return result
+            path.unlink()
+            if report == review["report"]:
+                return result
+            request = {k: v for k, v in request.items() if k not in ("receipt", "newEmptyPage")}
+        return prepare(task, request)
 
 
 def prepare(task, request):
@@ -92,7 +131,7 @@ def prepare(task, request):
             raise ValueError
         week = report["weekStart"]
         confirmed = by_week.get(week) == report
-        if week in saved["weeks"] and not confirmed:
+        if (week in saved["weeks"] or week in by_week) and not confirmed:
             raise ValueError
         if confirmed:
             saved["weeks"] = sorted(by_week)
@@ -106,7 +145,7 @@ def prepare(task, request):
 
 if __name__ == "__main__":
     try:
-        result = prepare(state.load_task(sys.argv[1]), json.load(sys.stdin))
+        result = deliver(state.load_task(sys.argv[1]), json.load(sys.stdin))
     except (KeyError, IndexError, ValueError, TypeError, OSError, AttributeError):
         result = {"action": "textOnly"}
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
