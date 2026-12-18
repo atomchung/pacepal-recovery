@@ -261,6 +261,35 @@ def daily_chat(ctx, facts, *, first_card=False, failed=None):
     return out
 
 
+def weekly_watch(ctx, review=None, lang=None):
+    """Try once per job, independently of chat. Retry only today's original pairing and payload."""
+    if ctx.options.channel != "watch" or ctx.options.pairing or not wr.is_review_day(ctx.now.date()):
+        return
+    try:
+        path = state.state_dir() / "weekly-watch.json"
+        if review is None and not path.exists():
+            return
+        with state.locked(path, wait=1):
+            saved = state.read_json(path) if path.exists() else {}
+            if not isinstance(saved, dict):
+                return
+            if saved.get("date") != ctx.today:
+                if not review or not review.get("report"):
+                    return
+                body = weekly_report.watch_projection(review["report"], ctx.now.date(), ctx.tz,
+                                                       lang or card_lang(ctx.options.lang, ctx.status))
+                saved = dict(date=ctx.today, binding=activity_key(ctx.bridge.token, ctx.today, "weekly"), body=body)
+                state.write_private_json(path, saved)
+            if not saved.get("body") or saved["binding"] != activity_key(ctx.bridge.token, ctx.today, "weekly"):
+                return
+            if ctx.now_ts < saved["body"]["expires_at"]:
+                ctx.bridge.put_weekly(saved["body"])
+                state.write_private_json(path, {"date": ctx.today})
+    except (errors.BriefError, OSError, ValueError, TypeError, KeyError):
+        # A pre-weekly Bridge or an unavailable watch must never suppress the chat task.
+        return
+
+
 def add_daily_chat(ctx, step, facts, *, first_card=False):
     """Add the chat that follows a morning card: a watch setup reaches the user only through a chat
     task, so the weekly review and the daily questions come as journal_chat. facts: the card's evidence."""
@@ -276,6 +305,8 @@ def add_daily_chat(ctx, step, facts, *, first_card=False):
     question = ctx.task("journal_chat", ctx.today, evidence)
     step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
     step.tasks.append(question)
+    if "weekly_review" in follow:
+        weekly_watch(ctx, follow["weekly_review"], facts.get("card_lang"))
 
 
 # ---------- publishing ----------
@@ -838,6 +869,7 @@ def weekly_fallback(ctx, step):
         review = {"kind": "weekly_review", "unavailable": True, "sections": []}
     if review:
         task = ctx.task("journal_chat", ctx.today, {"date": ctx.today, "weekly_review": review})
+        weekly_watch(ctx, review)
         step.actions.append(action("journal", "awaiting_agent", task_id=task["task_id"]))
         step.tasks.append(task)
 
@@ -1156,6 +1188,9 @@ def run_job(ctx, slot, event=None, host_jobs=None, outdated=None):
     else:
         # A contract reason or slot added without its flow here.
         raise errors.BriefError(errors.INTERNAL, f"run {slot} has no flow" + (f" for {reason}" if reason else ""))
+    if "morning" in ctx.options.services and not any(
+            t["evidence"].get("weekly_review") for step in steps for t in step.tasks):
+        weekly_watch(ctx)
     report = setup_report(ctx, slot, reason, steps)
     # The notice is a chat message, so it belongs to the morning chat, never to a step-goal or workout wake.
     morning_chat = slot == "morning" or reason in face_update.MORNING_WAKES

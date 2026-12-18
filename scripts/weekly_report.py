@@ -97,8 +97,62 @@ def comparable_run(runs, week, connected=None):
             pace, old = [round(r["seconds"] * 1000 / r["metres"]) for r in (run, prior)]
             if pace >= old:
                 break
-            return dict(headline="同一路線，這次每公里", key=f"快了 {old-pace} 秒",
+            return dict(runGainSeconds=old-pace, headline="同一路線，這次每公里", key=f"快了 {old-pace} 秒",
                         lead=f'{prior["day"][5:]} 和 {run["day"][5:]} 的平均心率分別為 '
                              f'{round(prior["hr"])}、{round(run["hr"])} 下。'
                              f'每公里從 {old//60} 分 {old%60} 秒到 {pace//60} 分 {pace%60} 秒。')
     return {}
+
+
+def watch_projection(report, monday, tz, lang):
+    """The watch gets only display text and supported pairs from the frozen report."""
+    if monday.weekday() or (monday - dt.timedelta(days=7)).isoformat() != report["weekStart"]:
+        raise ValueError("weekly report date mismatch")
+    summary = report["summary"]
+    delta = summary["delta"]
+
+    def pair(key, maximum):
+        current = summary[key]
+        if type(current) is not int or not 0 <= current <= maximum:
+            return [None, None]
+        prior = current - delta[key] if key in delta else None
+        return [prior if prior is not None and 0 <= prior <= maximum else None, current]
+
+    def copy(traditional, simplified, english):
+        return {"zht": traditional, "zhs": simplified}.get(lang, english)
+
+    minutes, sleep = pair("minutes", 7 * 1440), pair("sleep", 1440)
+    days, active, nights = summary["ac"], summary["active"], summary["nights"]
+    if not (days or nights or summary["count"] or report.get("runGainSeconds")):
+        raise ValueError("no weekly observations for the watch")
+    # comparable_run compares rounded seconds per kilometre, not total finish times.
+    gain = report.get("runGainSeconds")
+    has_gain = type(gain) is int and gain > 0 and len(f"Similar HR, -{gain} s/km") <= 24
+    if has_gain:
+        headline = copy("同路線跑得更快", "同路线跑得更快", "Faster, same route")
+    elif delta.get("hits", 0) > 0:
+        headline = copy("步數達標天數增加", "步数达标天数增加", "More goals met")
+    elif summary["count"]:
+        hits, count = summary["hits"], summary["count"]
+        headline = copy(f"步數達標 {hits}/{count} 天", f"步数达标 {hits}/{count} 天", f"Step goal {hits}/{count} days")
+    elif sleep[0] is not None and sleep[0] != sleep[1]:
+        headline = (copy("平均睡得更久", "平均睡得更久", "Longer sleep") if sleep[1] > sleep[0]
+                    else copy("平均睡得較短", "平均睡得较短", "Shorter sleep"))
+    else:
+        headline = copy("運動與睡眠", "运动与睡眠", "Activity and sleep")
+
+    if has_gain:
+        activity_note = copy(f"心率相近，每公里快 {gain} 秒", f"心率相近，每公里快 {gain} 秒",
+                             f"Similar HR, -{gain} s/km")
+    elif minutes[1] is None:
+        activity_note = copy("運動資料不足", "运动数据不足", "Activity unavailable")
+    elif days < 7:
+        activity_note = copy(f"僅統計 {days} 天", f"仅统计 {days} 天", f"Only {days}/7 days logged")
+    else:
+        activity_note = copy(f"運動 {active} 天", f"运动 {active} 天",
+                             f"{active} active day" + ("" if active == 1 else "s"))
+    sleep_note = (copy(f"平均值來自 {nights} 晚", f"平均值来自 {nights} 晚", f"{nights}/7 nights logged")
+                  if sleep[1] is not None else copy("睡眠資料不足", "睡眠数据不足", "Sleep unavailable"))
+    end = dt.datetime.combine(monday + dt.timedelta(days=1), dt.time(), tz)
+    return dict(for_date=monday.isoformat(), expires_at=int(end.timestamp()), headline=headline,
+                minutes=minutes, sleep=sleep, activity_note=activity_note, sleep_note=sleep_note)

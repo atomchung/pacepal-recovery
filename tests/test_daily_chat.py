@@ -339,6 +339,26 @@ class WeeklyReviewTest(DailyChatCase):
         self.assertTrue(state.chat_delivered(MONDAY, "weekly_review"))
         self.assertNotIn("journal_chat", self.kinds(self.monday()))
 
+    def test_failed_watch_write_retries_original_projection_without_repeating_chat(self):
+        garmin, bridge = FakeGarmin(nights=MONDAY_NIGHTS, hrv=MONDAY_HRV), FakeBridge(lang="zhs")
+        run = self.run_morning(MONDAY, garmin, services=("morning",), bridge=bridge)
+        with mock.patch.object(bridge, "put_weekly", side_effect=errors.BriefError(errors.TRANSIENT, "lost")) as put:
+            after = self.after_card(run, f"{MONDAY}T08:01", garmin=garmin, bridge=bridge)
+        task = self.task(after, "journal_chat")
+        self.ok("submit", "--task", task["task_id"], "--now", f"{MONDAY}T08:02", stdin={})
+        body = put.call_args.args[0]
+        self.assertIn("运动", body["activity_note"])
+        self.assertEqual(body["sleep"][1], task["evidence"]["weekly_review"]["report"]["summary"]["sleep"])
+        original = bridge.token
+        bridge.token = "another-pair"
+        self.run_morning(MONDAY, services=("morning",), bridge=bridge)
+        self.assertFalse(bridge.weekly_calls)
+        bridge.token = original
+        for _ in range(2):
+            retry = self.run_morning(MONDAY, services=("morning",), bridge=bridge)
+            self.assertNotIn("journal_chat", self.kinds(retry))
+        self.assertEqual(bridge.weekly_calls, [body])
+
     def test_failed_chat_reuses_week_despite_late_sync(self):
         first = self.task(self.monday(), "journal_chat")["evidence"]["weekly_review"]
         retry = self.task(self.morning(MONDAY, FakeGarmin(nights=MONDAY_NIGHTS[-1:], hrv=MONDAY_HRV)), "journal_chat")
@@ -362,11 +382,13 @@ class WeeklyReviewTest(DailyChatCase):
         self.assertNotIn("sleep", report["summary"]["delta"])
 
     def test_cutoff_without_morning_delivers_week_once_without_questions(self):
+        bridge = FakeBridge(lang="zht")
         def run():
             return self.ok("run", "morning", *support.JOB, "--channel", "watch", "--trigger", "cron",
                            "--tz", TZ, "--now", f"{MONDAY}T18:00", "--services", "morning", "journal",
-                           garmin=FakeGarmin(nights=MONDAY_NIGHTS[:-1]), bridge=FakeBridge())
+                           garmin=FakeGarmin(nights=MONDAY_NIGHTS[:-1]), bridge=bridge)
         task = self.task(run(), "journal_chat")
+        self.assertIn("來自 6 晚", bridge.weekly_calls[0]["sleep_note"])
         self.assertNotIn("journal_ask", task["evidence"])
         self.assertEqual(task["evidence"]["weekly_review"]["sleep_nights"], 6)
         self.ok("submit", "--task", task["task_id"], "--now", f"{MONDAY}T18:01", stdin={})

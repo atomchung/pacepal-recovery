@@ -58,6 +58,16 @@ class ReportTest(unittest.TestCase):
             return weekly_report.comparable_run(evidence.weekly_runs([run, other]), WEEK)
         self.assertEqual(insight(previous)["key"], "快了 10 秒")
         self.assertNotIn("secret", str(insight(previous)))
+        # 60 seconds over 5 km at a similar heart rate => 12 seconds per kilometre.
+        faster = insight(dict(previous, duration=1560, averageHR=148))
+        self.assertEqual(faster["runGainSeconds"], 12)
+        for lang in ("en", "zht", "zhs"):
+            body = weekly_report.watch_projection(dict(example(), **faster), NOW.date(), NOW.tzinfo, lang)
+            expected = "Similar HR, -12 s/km" if lang == "en" else "心率相近，每公里快 12 秒"
+            self.assertEqual(body["activity_note"], expected)
+            self.assertLessEqual(len(body["activity_note"]), 24)
+            self.assertLessEqual(len(body["headline"]), 18)
+            self.assertNotIn("secret", str(body))
         for different in [dict(courseId="other"), dict(distance=4000), dict(averageHR=158), dict(duration=1490)]:
             self.assertFalse(insight(dict(previous, **different)))
 
@@ -158,3 +168,53 @@ class ReportTest(unittest.TestCase):
         rows[1]["isComplete"] = None
         self.assertEqual(evidence.weekly_steps(type("Source", (), {"summaries": lambda *_: rows})(),
                                                WEEK[0], WEEK[-1]), {})
+
+
+class WatchProjectionTest(unittest.TestCase):
+    def test_projection_is_private_localized_and_comparison_requires_coverage(self):
+        r = example()
+        r["summary"]["delta"] = dict(minutes=-20, sleep=16)
+        for lang in ("en", "zhs", "zht"):
+            body = weekly_report.watch_projection(r, NOW.date(), NOW.tzinfo, lang)
+            self.assertEqual(set(body), {"for_date", "expires_at", "headline", "minutes", "sleep",
+                                        "activity_note", "sleep_note"})
+            self.assertEqual(body["for_date"], "2026-12-14")
+            self.assertEqual(body["expires_at"], int(dt.datetime(2026, 12, 15, tzinfo=NOW.tzinfo).timestamp()))
+            self.assertEqual(body["minutes"], [100, 80])
+            self.assertEqual(body["sleep"], [420, 436])
+            for key, limit in (("headline", 18), ("activity_note", 24), ("sleep_note", 24)):
+                self.assertLessEqual(len(body[key]), limit)
+                self.assertTrue(all(c.isprintable() and ord(c) <= 65535 for c in body[key]))
+        sparse = weekly_report.report(WEEK, NOW, {}, {WEEK[-1]: []}, {}, WEEK[-1])
+        body = weekly_report.watch_projection(sparse, NOW.date(), NOW.tzinfo, "en")
+        self.assertEqual(body["minutes"], [None, 0])
+        self.assertEqual(body["sleep"], [None, None])
+        self.assertIn("1/7", body["activity_note"])
+        for lang, expected in (("en", "Activity and sleep"), ("zht", "運動與睡眠"), ("zhs", "运动与睡眠")):
+            body = weekly_report.watch_projection(sparse, NOW.date(), NOW.tzinfo, lang)
+            self.assertEqual(body["headline"], expected)
+            self.assertLessEqual(len(body["headline"]), 18)
+
+    def test_no_records_skip_watch_without_discarding_chat_report(self):
+        empty = weekly_report.report(WEEK, NOW, {}, {}, {}, None)
+        with self.assertRaisesRegex(ValueError, "no weekly observations"):
+            weekly_report.watch_projection(empty, NOW.date(), NOW.tzinfo, "zht")
+
+    def test_put_uses_agent_auth_and_requires_matching_receipt(self):
+        import io
+        import json
+        import bridge_client
+        import errors
+        body = weekly_report.watch_projection(example(), NOW.date(), NOW.tzinfo, "en")
+        def opener(req, timeout):
+            self.assertEqual(req.full_url, "https://bridge.invalid/v1/agent/weekly")
+            self.assertEqual(req.get_method(), "PUT")
+            self.assertEqual(req.get_header("Authorization"), "Bearer synthetic")
+            self.assertEqual(json.loads(req.data), body)
+            return io.BytesIO(json.dumps(receipt).encode())
+        client = bridge_client.BridgeClient("https://bridge.invalid", "synthetic", opener=opener)
+        receipt = {"ok": True, "for_date": "2026-12-14"}
+        client.put_weekly(body)
+        receipt["for_date"] = "2026-12-07"
+        with self.assertRaises(errors.BriefError):
+            client.put_weekly(body)
