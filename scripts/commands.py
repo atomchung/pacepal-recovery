@@ -200,7 +200,7 @@ def run_journal(args):
         day = journal.asked_set(journal.asked_path(log_path), for_date)
         if day is not None:
             questions, digest = day["questions"], day["set_digest"]
-        pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force)
+        pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force, today=now.date())
         if not pending:
             return done("already_answered", f"answers for {for_date} are already recorded")
         return {
