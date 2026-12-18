@@ -41,7 +41,8 @@ SLEEP_UPDATE = "sleep_update"  # in a morning task's evidence: the sleep came af
 BLOCKED = "job_blocked"  # the task kind: a scheduled run stopped on something only the user can fix
 # The failure reports (errors.BriefError.report) a scheduled run cannot get past on its own, and the
 # client whose first use in a run shows each one fixed.
-BLOCKED_REASONS = {"garmin_key_rejected": "garmin", "garmin_key_missing": "garmin", "token_missing": "bridge"}
+BLOCKED_REASONS = {"garmin_key_rejected": "garmin", "garmin_key_missing": "garmin", "token_missing": "bridge",
+                   "token_rejected": "bridge"}
 _WATCH_SERVICES = services.WATCH_DEFAULT_SERVICES
 _BUFFER_MIN, _LEAD_MIN = services.DEFAULT_BUFFER_MIN, services.DEFAULT_LEAD_MIN
 

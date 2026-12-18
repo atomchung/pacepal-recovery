@@ -33,6 +33,11 @@ def no_token():
     raise errors.BriefError(errors.CONFIG, "no Wrist Bridge token", report="token_missing")
 
 
+def rejected_token():
+    raise errors.BriefError(errors.AUTH, "Wrist Bridge refused the token (HTTP 401)", http_status=401,
+                            report="token_rejected")
+
+
 class BlockedRunNoticeTest(support.CliCase):
     def run_job(self, now, slot="morning", services=("morning",), garmin=None, bridge=None):
         return self.call("run", slot, *support.JOB, "--channel", "watch", "--trigger", "cron", "--tz", TZ,
@@ -68,6 +73,16 @@ class BlockedRunNoticeTest(support.CliCase):
         code, out = self.run_job(MORNING, bridge=no_token)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.task(out, "job_blocked")["evidence"]["reason"], "token_missing")
+
+    def test_a_rejected_watch_token_tells_the_user_once_to_pair_again(self):
+        code, out = self.run_job(MORNING, bridge=rejected_token)
+        self.assertEqual(code, 0, out)
+        task = self.task(out, "job_blocked")
+        self.assertEqual(task["evidence"]["reason"], "token_rejected")
+        self.assertEqual(self.submit(task, {"decision": "delivered"})[0], 0)
+        code, quiet = self.run_job(LATER, bridge=rejected_token)
+        self.assertEqual((code, quiet["tasks"], quiet["actions_taken"][0]["result"]),
+                         (0, [], "already_sent"), quiet)
 
     def test_the_evening_job_hands_out_the_same_notice(self):
         code, out = self.run_job("2026-01-10T20:00:00+08:00", slot="evening", services=("bedtime", "activity"),

@@ -108,6 +108,9 @@ class PairFlowTest(support.CliCase):
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
+        host = mock.patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host")
+        host.start()
+        self.addCleanup(host.stop)
 
     def pair(self, *extra, sleep=None, tz=True):
         """`pair` through the same functions the CLI dispatches to, with a fake clock for --wait."""
@@ -481,7 +484,9 @@ class PairFlowTest(support.CliCase):
         self.pair()
         res = self.setup_inferred()
         wake = res["config"]["schedule"]["wake"]
-        self.assertIn("Do not ask yet whether it is right", res["next"]["say"])
+        self.assertIn("say in one line that they use this time", res["next"]["say"])
+        self.assertIn("`pair --wait` brings the question about it once the watch shows its first card", res["next"]["say"])
+        self.assertNotIn("Do not ask yet", res["next"]["say"])
         say = self.see_test_card()["next"]["say"]
         self.assertIn(f"{wake} is when the user usually woke", say)
         self.assertIn("In this reply, ask whether it is right", say)
@@ -492,7 +497,9 @@ class PairFlowTest(support.CliCase):
         self.pair()
         self.endpoints.stage = "watch_synced"
         self.pair("--wait", "0")
-        self.assertIn("Do not ask yet whether it is right", self.setup_inferred()["next"]["say"])
+        say = self.setup_inferred()["next"]["say"]
+        self.assertIn("`pair --wait` brings the question about it once the watch shows its first card", say)
+        self.assertNotIn("Do not ask yet", say)
 
     def test_after_the_first_card_the_wake_question_comes_with_the_jobs(self):
         self.garmin = usual_waker()
@@ -637,12 +644,46 @@ class PairFlowTest(support.CliCase):
 
         out = self.pair()
         self.assertEqual((out["status"], out["stage"], out["expires_in_min"]), ("code_pending", "code_issued", 10))
-        self.assertNotIn("code", out)
-        self.assertIn("--new", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
+        self.assertEqual(out["code"], "WXYZ6789")
+        say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"])
+        self.assertIn("WXYZ6789", say)
+        self.assertIn("--new", say)
         self.assertEqual(posts(), 1)
         out = self.pair("--new")
         self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
         self.assertEqual(posts(), 2)
+
+    def test_issue_names_ai_assistant_mode_and_host_guide(self):
+        out = self.pair("--host", "grok")
+        self.assertIn("step 2 (AI Assistant Mode)", out["next"]["say"])
+        self.assertEqual(out["host_guide"], "references/host-grok.md")
+        setup_out = self.ok("setup", "--channel", "watch", "--trigger", "webhook", "--tz", support.TZ,
+                            "--wake", "07:00", "--host", "grok", "--bridge-url", URL,
+                            "--token-file", str(self.token_file), "--now", NOW,
+                            garmin=self.garmin, bridge=self.agent)
+        self.assertEqual(setup_out["host_guide"], "references/host-grok.md")
+
+    def test_adopt_claimed_code_promotes_pending_token_and_drops_expired(self):
+        conn = pairing.connection(URL, str(self.token_file), self.endpoints)
+        self.pair()
+        self.assertEqual(pairing.adopt_claimed_code(conn), "code_issued")
+        self.assertTrue(self.pending.exists())
+        self.assertFalse(self.token_file.exists())
+
+        self.endpoints.stage = "watch_claimed"
+        self.assertEqual(pairing.adopt_claimed_code(conn), "watch_claimed")
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(state.pending_code_file(str(self.token_file)).exists())
+
+        # Expired pending code is cleaned up so scheduled runs report token_missing cleanly.
+        self.token_file.unlink()
+        self.endpoints.stage = "code_issued"
+        self.pair()
+        self.endpoints.stage = "expired"
+        self.assertEqual(pairing.adopt_claimed_code(conn), "expired")
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(state.pending_code_file(str(self.token_file)).exists())
 
     def issue_with(self, tz=None, garmin=None):
         conn = pairing.connection(URL, str(self.token_file), self.endpoints)
@@ -656,11 +697,13 @@ class PairFlowTest(support.CliCase):
 
         out = self.issue_with(support.TZ)
         self.assertEqual(out["status"], "code_pending")
-        self.assertNotIn("code", out)
+        self.assertEqual(out["code"], "WXYZ6789")
         first = out["first_cards"]
         protocol.check(first, "run_result")
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
-        self.assertTrue(state.load_task(self.task(first, "morning_card")["task_id"])["options"]["pairing"])
+        self.assertEqual(out["first_reading"]["resting_hr"], {"today": 50, "avg_7d": 48})
+        morning_task = self.task(first, "morning_card")
+        self.assertTrue(state.load_task(morning_task["task_id"])["options"]["pairing"])
         # Usually right after `pair --tz` in the same turn: the user may not have the code yet.
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
                                [o["id"] for o in pairing.onboarding.CODE_OPTIONS])
@@ -671,6 +714,12 @@ class PairFlowTest(support.CliCase):
         self.assertNotIn("--new", say)
         self.assertNotIn("--tz", say)
 
+        # Before submit, re-running `pair` still hands back the open task and code (idempotent if stdout was cut off).
+        before_submit = self.issue_with(support.TZ)
+        self.assertEqual(before_submit["code"], "WXYZ6789")
+        self.assertEqual(self.task(before_submit["first_cards"], "morning_card")["task_id"], morning_task["task_id"])
+
+        self.publish_morning(morning_task)
         again = self.issue_with(support.TZ)
         self.assertEqual(again["status"], "code_pending")
         self.assertNotIn("first_cards", again, "the cards already went with this code")
@@ -683,7 +732,8 @@ class PairFlowTest(support.CliCase):
         self.assertIn("`pair --wait` prepares it once the watch shows its first card", out["next"]["say"])
         out = self.issue_with(support.TZ, broken)
         self.assertEqual(out["status"], "code_pending")
-        self.assertIn("could not go with this code", self.assert_next(out, pairing.WAIT_COMMAND, "now"))
+        self.assertIn("could not go with this code",
+                      self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"]))
         self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
 
     def test_a_bad_timezone_says_why_the_card_comes_later(self):
@@ -693,7 +743,9 @@ class PairFlowTest(support.CliCase):
         self.assertIn("Today's first card could not go with this code (", out["next"]["say"])
 
     def test_a_new_code_gets_its_own_first_cards(self):
-        self.assertIn("first_cards", self.issue_with(support.TZ))
+        first_out = self.issue_with(support.TZ)
+        self.assertIn("first_cards", first_out)
+        self.publish_morning(self.task(first_out["first_cards"], "morning_card"))
         self.assertNotIn("first_cards", self.issue_with(support.TZ))
         conn = pairing.connection(URL, str(self.token_file), self.endpoints)
         out = pairing.issue(conn, new=True, tz_name=support.TZ, now=NOW, garmin_factory=self.garmin,
