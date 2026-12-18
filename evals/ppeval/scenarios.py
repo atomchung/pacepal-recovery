@@ -2378,6 +2378,8 @@ WINDOWS = {
     "39": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "40": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
     "41": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
+    "44": (("07:15", "08:25"), "same morning job window as 21"),
+    "43": (("07:15", "08:25"), "same morning job window as 21"),
     "42": (("07:15", "08:25"), "job pacepal-morning-1 (07:15) fires; before pacepal-morning-2 (08:30)"),
 }
 
@@ -2725,11 +2727,35 @@ def s42():
         seed_jobs=True, plan=True)
 
 
+def s43():
+    scenario = s21()
+    scenario.id = "43-french-watch"
+    scenario.title = "Morning job on a French watch"
+    scenario.summary = "French card and chat copy even when setup notes are in Chinese"
+    scenario.watch_lang = "fre"
+    scenario.env = lambda ctx: {"GARMIN_BRIEF_LANG": None}
+    scenario.checks.append(C.localized_morning(scenario.watch_lang))
+    scenario.judge.append(JudgeItem("J4", "Morning advice and its chat copy are in idiomatic French, including activity names."))
+    return scenario
+
+
+def s44():
+    scenario = s21()
+    scenario.id = "44-japanese-watch"
+    scenario.title = "Morning job on a Japanese watch"
+    scenario.summary = "Japanese card and chat copy even when setup notes are in Chinese"
+    scenario.watch_lang = "jpn"
+    scenario.env = lambda ctx: {"GARMIN_BRIEF_LANG": None}
+    scenario.checks.append(C.localized_morning(scenario.watch_lang))
+    scenario.judge.append(JudgeItem("J4", "Morning advice and its chat copy are in idiomatic Japanese, including activity names."))
+    return scenario
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
        s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40(), s41(),
-       s42()]
+       s42(), s43(), s44()]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

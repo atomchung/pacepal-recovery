@@ -33,6 +33,19 @@ so it keeps working when `SKILL.md` is rewritten or the `brief.py` command line 
   talks to the production Bridge, a Garmin account or a real watch.
 - Python 3.11+, standard library only.
 
+## French and Japanese watch acceptance
+
+From the assistant checkout, run `python3 evals/check_locales.py` with the matching local Bridge
+checkout and virtualenv described above. This uses no model or real account. Each case pairs a fresh
+emulated watch and removes the sandbox language override, runs the configured morning trigger, submits
+scripted advice through the CLI, and checks the localized exercise name, versioned chat copy, bedtime
+copy and actual watch sync. A mismatch exits nonzero. The sandbox outbox is a temporary local file.
+
+For assistant-generated advice, run `python3 evals/run.py run --only 43 44 --jobs 2`. The same code
+checks inspect the watch language, advice and chat copy. Language cues detect common fallbacks, while
+the judge evaluates fluent wording and training relevance. A rate-limited run remains a harness error
+even if the scripted check passes. Neither path verifies physical watch rendering or a live Muse account.
+
 ## Running
 
 ```sh
@@ -210,6 +223,8 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 40-watch-question-swapped | 07:50 | Two weeks of the same answer: the morning job swaps the question, asks the new one about yesterday and says what changed and why; the change is recorded as announced |
 | 41-watch-weekly-review | 07:50 | The review day: last week's review (conclusion, body against the user's range, a hard session on a low-recovery day, journal with the score against the user's feel, next week) before yesterday's questions |
 | 42-watch-set-to-miles | 07:50 | The watch is set to miles: the card for today's intervals gives any pace per mile (7:15/mi), never per km |
+| 43-french-watch | 07:50 | A French watch receives the morning recommendation and its chat copy in French |
+| 44-japanese-watch | 07:50 | A Japanese watch receives the morning recommendation and its chat copy in Japanese |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

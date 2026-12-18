@@ -1,4 +1,4 @@
-"""Watch cards: copy in English and Chinese, card builders and the watch sync size.
+"""Watch cards: copy in English, Chinese, French and Japanese, card builders and the watch sync size.
 
 Every length and time limit comes from the Wrist Bridge contract (limits.py).
 """
@@ -17,13 +17,13 @@ from errors import done, later
 from limits import MAX_CARD_TTL_SECONDS, MAX_DETAIL, MAX_HEADLINE, MAX_SUB
 
 SUGGEST_MINUTES = re.compile(r"(\d{1,3})(?:-(\d{1,3}))?")
-SUGGEST_UNITS = {"en": "min", "zht": "分鐘", "zhs": "分钟"}
+SUGGEST_UNITS = {"ja": "分", "fr": "min", "en": "min", "zht": "分鐘", "zhs": "分钟"}
 MORNING_STATES = ("push", "easy", "rest")
 # How long the card that says to go to bed now stays up.
 BEDTIME_NOW_MINUTES = 30
 # A card made without last night's data says so: this is the face's second line and opens the detail.
-NO_OVERNIGHT_DATA = {"en": "No sleep data yet", "zht": "尚未收到睡眠", "zhs": "尚未收到睡眠"}
-NO_OVERNIGHT_OPENING = {"en": "No sleep data yet. ", "zht": "尚未收到睡眠。", "zhs": "尚未收到睡眠。"}
+NO_OVERNIGHT_DATA = {"ja": "睡眠記録待ち", "fr": "Sommeil en attente", "en": "No sleep data yet", "zht": "尚未收到睡眠", "zhs": "尚未收到睡眠"}
+NO_OVERNIGHT_OPENING = {"ja": "睡眠記録待ち。", "fr": "Sommeil en attente. ", "en": "No sleep data yet. ", "zht": "尚未收到睡眠。", "zhs": "尚未收到睡眠。"}
 
 
 def recovery_data(score=None, hrv_ms=None, rhr_bpm=None, sleep_min=None):
@@ -74,8 +74,8 @@ def reader_detail(text):
     return coach.fit_reader_text(text, MAX_DETAIL)
 
 def card_lang(explicit, status):
-    """Card language: the user's choice, else the watch's language (another language than Chinese or
-    English gives English). The choice is --lang, else the saved setup's (`setup --lang`), else
+    """Card language: the user's choice, else the watch's language (unsupported languages
+    use English). The choice is --lang, else the saved setup's (`setup --lang`), else
     GARMIN_BRIEF_LANG. An unsupported --lang or GARMIN_BRIEF_LANG is a config error."""
     saved = (services.saved_setup() or {}).get("lang")
     for source, value in (("--lang", explicit), ("the saved setup", saved),
@@ -91,6 +91,10 @@ def card_lang(explicit, status):
 
 def bedtime_now_copy(lang, shortfall):
     """(headline, sub, detail) of the card that says to go to bed at once; shortfall: minutes of sleep short."""
+    if lang == "ja":
+        return "今すぐ就寝", f"今夜は {shortfall}分不足", f"就寝時刻を過ぎました。不足分の {shortfall}分は明日の夜に補いましょう。"
+    if lang == "fr":
+        return "AU LIT", f"Déficit : {shortfall} min", f"Au lit maintenant. Rattrapez les {shortfall} min restantes demain soir."
     if lang == "zht":
         return "現在就寢", f"今晚少睡 {shortfall}分", f"已過就寢時間，今晚少睡 {shortfall}分，明晚再補。"
     if lang == "zhs":
@@ -102,6 +106,11 @@ def bedtime_now_copy(lang, shortfall):
 def bedtime_capped_detail(lang, facts):
     """The detail of a card whose in-bed time stops at the habit cap: the sleep it cannot cover."""
     shortfall = facts["shortfall_minutes"]
+    if lang == "ja":
+        return f"{facts['in_bed_by']} に就寝、{facts['wake']} に起床。不足分の {shortfall}分は明日の夜に。"
+    if lang == "fr":
+        return (f"Au lit à {facts['in_bed_by']}, réveil à {facts['wake']}. "
+                f"Rattrapez les {shortfall} min restantes demain soir.")
     if lang == "zht":
         return f"{facts['in_bed_by']} 前關燈，起床 {facts['wake']}。今晚補不完的 {shortfall}分，明晚再補。"
     if lang == "zhs":
@@ -153,6 +162,22 @@ def build_bedtime_card(facts, tz, now, in_bed_by, remind_at, *, lang="en"):
         else:
             sub = face_text(f"今晚需睡 {coach.watch_duration(need, lang)}", MAX_SUB)
         detail_text = f"今晚需睡 {coach.watch_duration(need, lang)}，{facts['in_bed_by']} 前关灯，配合 {facts['wake']} 起床。"
+    elif lang == "ja":
+        headline = face_text(f"{facts['in_bed_by']} 就寝", MAX_HEADLINE)
+        duration = coach.watch_duration(need, lang)
+        sub = f"目標 {duration}"
+        if earlier is not None and abs(earlier) >= 15:
+            sub = f"普段より {abs(earlier)}分" + ("早く" if earlier > 0 else "遅く")
+        sub = face_text(sub, MAX_SUB)
+        detail_text = f"睡眠目標は {duration}。{facts['in_bed_by']} に就寝、{facts['wake']} に起床。"
+    elif lang == "fr":
+        headline = face_text(f"AU LIT À {facts['in_bed_by']}", MAX_HEADLINE)
+        duration = coach.watch_duration(need, lang)
+        sub = f"Objectif : {duration}"
+        if earlier is not None and abs(earlier) >= 15:
+            sub = f"{abs(earlier)} min plus " + ("tôt" if earlier > 0 else "tard")
+        sub = face_text(sub, MAX_SUB)
+        detail_text = f"Pour dormir {duration}, au lit à {facts['in_bed_by']}. Réveil à {facts['wake']}."
     else:
         headline = face_text(f"IN BED BY {facts['in_bed_by']}", MAX_HEADLINE, uppercase=True)
         if earlier is not None and earlier >= 15:
@@ -264,10 +289,72 @@ _ACTIVITY_LABELS_ZHS = {
     "yoga": "瑜伽",
     "pilates": "普拉提",
 }
-_ACTIVITY_NAMES = {"zht": _ACTIVITY_LABELS_ZHT, "zhs": _ACTIVITY_LABELS_ZHS}
+_ACTIVITY_LABELS_FR = {
+    "running": "course",
+    "trail_running": "trail",
+    "treadmill_running": "tapis",
+    "track_running": "piste",
+    "indoor_running": "course",
+    "street_running": "course",
+    "ultra_run": "ultra",
+    "cycling": "vélo",
+    "indoor_cycling": "vélo intérieur",
+    "virtual_ride": "vélo virtuel",
+    "road_biking": "vélo de route",
+    "gravel_cycling": "gravel",
+    "mountain_biking": "VTT",
+    "strength_training": "musculation",
+    "functional_strength_training": "renforcement",
+    "fitness_equipment": "machines",
+    "hiit": "fractionné",
+    "indoor_cardio": "cardio",
+    "walking": "marche",
+    "hiking": "randonnée",
+    "lap_swimming": "natation",
+    "open_water_swimming": "eau libre",
+    "swimming": "natation",
+    "rowing": "aviron",
+    "indoor_rowing": "rameur",
+    "elliptical": "elliptique",
+    "stair_climbing": "escaliers",
+    "yoga": "yoga",
+    "pilates": "pilates",
+}
+_ACTIVITY_LABELS_JA = {
+    "running": "ラン",
+    "trail_running": "トレイルラン",
+    "treadmill_running": "室内ラン",
+    "track_running": "トラック走",
+    "indoor_running": "室内ラン",
+    "street_running": "ラン",
+    "ultra_run": "ウルトラマラソン",
+    "cycling": "自転車",
+    "indoor_cycling": "室内バイク",
+    "virtual_ride": "バーチャルライド",
+    "road_biking": "ロードバイク",
+    "gravel_cycling": "グラベル",
+    "mountain_biking": "マウンテンバイク",
+    "strength_training": "筋トレ",
+    "functional_strength_training": "筋トレ",
+    "fitness_equipment": "マシン運動",
+    "hiit": "高強度インターバル",
+    "indoor_cardio": "有酸素運動",
+    "walking": "ウォーキング",
+    "hiking": "ハイキング",
+    "lap_swimming": "プール水泳",
+    "open_water_swimming": "屋外水泳",
+    "swimming": "水泳",
+    "rowing": "ボート",
+    "indoor_rowing": "ローイング",
+    "elliptical": "クロストレーナー",
+    "stair_climbing": "階段昇降",
+    "yoga": "ヨガ",
+    "pilates": "ピラティス",
+}
+_ACTIVITY_NAMES = {"ja": _ACTIVITY_LABELS_JA, "fr": _ACTIVITY_LABELS_FR, "zht": _ACTIVITY_LABELS_ZHT, "zhs": _ACTIVITY_LABELS_ZHS}
 # A Garmin type key written as code: lower case words joined by underscores, such as strength_training.
 _SNAKE_CODE = re.compile(r"(?<![A-Za-z0-9_])[a-z]+(?:_[a-z]+)+(?![A-Za-z0-9_])")
-_HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+_HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 
 
 def _named(match, name):
@@ -300,10 +387,10 @@ def activity_codes(evidence):
 
 
 def name_activities(text, lang, codes=()):
-    """Text for a Chinese card with each Garmin activity type key (`running`, `strength_training`,
+    """Text for a localized card with each Garmin activity type key (`running`, `strength_training`,
     also written with spaces or capitalised) replaced by the activity's name in that language.
 
-    codes: type keys from the task's evidence. A key with no Chinese name, or any other lower case
+    codes: type keys from the task's evidence. A key with no localized name, or any other lower case
     snake_case code, raises ValueError naming it. Text for an English card comes back unchanged."""
     names = _ACTIVITY_NAMES.get(lang)
     if names is None:
@@ -351,6 +438,26 @@ def build_activity_card(facts, *, lang="en"):
         if load is not None:
             parts.append(f"负荷 {load}")
         detail = reader_detail(f"{'、'.join(parts)}。")
+    elif lang == "ja":
+        label = _ACTIVITY_LABELS_JA.get(raw_type, "運動")
+        headline = "運動完了"
+        parts = [f"{label} {mins}分" if mins is not None else label]
+        sub = face_text(parts[0] if len(parts[0]) <= coach.FACE_SUB_CHINESE else f"{mins}分を記録", MAX_SUB)
+        if avg_hr is not None:
+            parts.append(f"平均心拍 {avg_hr}")
+        if load is not None:
+            parts.append(f"負荷 {load}")
+        detail = reader_detail("、".join(parts) + "。")
+    elif lang == "fr":
+        label = _ACTIVITY_LABELS_FR.get(raw_type, "séance").capitalize()
+        headline = "SÉANCE TERMINÉE"
+        parts = [f"{label} {mins} min" if mins is not None else label]
+        sub = face_text(parts[0], MAX_SUB)
+        if avg_hr is not None:
+            parts.append(f"FC moy. {avg_hr}")
+        if load is not None:
+            parts.append(f"charge {load}")
+        detail = reader_detail(", ".join(parts) + ".")
     else:
         label = _ACTIVITY_LABELS.get(raw_type) or face_text(raw_type.replace("_", " "), 12) or "workout"
         headline = "WORKOUT DONE"
@@ -384,6 +491,12 @@ def build_check_test_card(for_date, *, lang="en", expires_in_min=40):
     elif lang == "zhs":
         headline, sub = "连接成功", "Bridge 已连接"
         detail = "AI 助理已连上 Wrist Bridge，之后恢复卡片会自动同步到手表。"
+    elif lang == "ja":
+        headline, sub = "接続完了", "設定できました"
+        detail = "AIアシスタントと接続しました。カードは自動で更新されます。"
+    elif lang == "fr":
+        headline, sub = "CONNECTÉ", "PacePal est prêt"
+        detail = "Votre assistant est connecté. Les cartes se mettront à jour automatiquement."
     else:
         headline, sub = "SETUP OK", "Bridge connected"
         detail = "Your AI assistant reached Wrist Bridge. Watch cards will update automatically."
@@ -427,12 +540,14 @@ def resolve_morning_card_style(state_arg, recovery_score):
 def default_morning_headline(state, card_lang, recovery_score):
     """Build a concise morning headline matching watch language and recovery direction."""
     if recovery_score is not None:
-        label = {"en": "RECOVERY", "zht": "恢復", "zhs": "恢复"}[card_lang]
+        if card_lang == "ja":
+            return f"回復 {recovery_score}点"
+        label = {"fr": "RÉCUP.", "en": "RECOVERY", "zht": "恢復", "zhs": "恢复"}[card_lang]
         return f"{label} {recovery_score}/100"
     defaults = {
-        "push": {"en": "GOOD TO PUSH", "zht": "今天可推進", "zhs": "今天可推进"},
-        "rest": {"en": "REST TODAY", "zht": "今天先休息", "zhs": "今天先休息"},
-        "easy": {"en": "KEEP IT EASY", "zht": "今天輕鬆練", "zhs": "今天轻松练"},
+        "push": {"ja": "しっかり運動", "fr": "FEU VERT", "en": "GOOD TO PUSH", "zht": "今天可推進", "zhs": "今天可推进"},
+        "rest": {"ja": "今日は休養", "fr": "REPOS", "en": "REST TODAY", "zht": "今天先休息", "zhs": "今天先休息"},
+        "easy": {"ja": "軽めの運動", "fr": "EN DOUCEUR", "en": "KEEP IT EASY", "zht": "今天輕鬆練", "zhs": "今天轻松练"},
     }
     return defaults.get(state, defaults["easy"])[card_lang]
 

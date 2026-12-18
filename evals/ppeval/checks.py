@@ -16,6 +16,7 @@ PASS, FAIL, NA = "PASS", "FAIL", "NA"
 # Characters that only exist in Simplified Chinese (their Traditional forms differ).
 SIMPLIFIED_ONLY = set("这们个时说么吗会动练议为来对没认还应该关经过现让从实与当发点气觉惯数据钟见间运")
 CJK = re.compile(r"[一-鿿]")
+KANA = re.compile(r"[ぁ-ヿㇰ-ㇿ]")
 UNSUPPORTED_METRICS = re.compile(r"VO2|最大攝氧|攝氧量|皮膚溫度|膚溫|Training Readiness|訓練準備度|身體健康狀態|Health Status",
                                  re.IGNORECASE)
 # A reading reported as zero: "睡眠0小時", "HRV 0 ms". The 0 stands alone (not in 10 or 0.5); a word
@@ -103,9 +104,9 @@ def mentions_date(text, day):
 
 
 def detail_reader_limit(text):
-    """The watch reader limit: 41 characters with Chinese, 80 otherwise."""
+    """The watch reader limit: 41 characters with Chinese or Japanese, 80 otherwise."""
     text = (text or "").strip()
-    return len(text) <= (41 if CJK.search(text) else 80)
+    return len(text) <= (41 if CJK.search(text) or KANA.search(text) else 80)
 
 
 # ---------- generic checks ----------
@@ -263,7 +264,7 @@ def no_outbox(cid="quiet", desc="No message is sent to the user from the job run
     return Check(cid, desc, fn)
 
 
-_COPY_LINE = re.compile(r"(?:Card|卡片) v\d+")  # the last line of each card in a chat copy
+_COPY_LINE = re.compile(r"(?:Card|Carte|カード|卡片) v\d+")  # the last line of each card in a chat copy
 
 
 def card_copies(slots_by_turn, others=0, cid="chat-copy",
@@ -333,6 +334,44 @@ def card_reader_limit(slots=("morning", "day"), cid="reader-limit"):
             return NA, "no card written in this run"
         return ok(not bad, bad or f"within the reader limit: {seen}")
     return Check(cid, "Card text the assistant wrote fits one watch page", fn)
+
+
+def localized_morning(watch_lang):
+    """Check the actual pairing, assistant-authored advice and delivered mirror independently.
+
+    These cues catch fallback languages in the synthetic morning fixture. The judge
+    separately grades fluency and exercise names, including mixed-language text.
+    """
+    title, version = {"fre": ("Aujourd’hui", "Carte"), "jpn": ("今日の提案", "カード")}[watch_lang]
+    english = re.compile(r"\b(sleep|recovery|workout|easy|run|today|resting|normal range|you|your|the|and|with)\b", re.I)
+    french = re.compile(r"\b(le|la|les|un|une|et|de|du|des|au|aux|à|vos?|votre|vous|dans|sur|pour|"
+                        r"sommeil|repos|proche|besoin|nuit|habituel\w*|récup\w*|prêt\w*|cœur|bonne?|"
+                        r"tout|bien|gardez|rythme|plage|forme|séance|objectif|norme|écart|réveil|stable\w*|dormi|contre|"
+                        r"fourchette|habitude|cardiaque|rien|signaux|voyants|pouls)\b", re.I)
+
+    def fn(ctx):
+        pairs = ctx.bridge_final().get("pairings", [])
+        if len(pairs) != 1 or pairs[0].get("watch_lang") != watch_lang:
+            return FAIL, "the paired watch did not sync the target language"
+        card = morning_card(ctx)
+        if not card or not ctx.card_changed("morning"):
+            return FAIL, "no new morning card"
+        head, sub, detail = (card.get(key) or "" for key in ("headline", "sub", "detail"))
+        text = " ".join((head, sub, detail))
+        if not all((head, sub, detail)) or english.search(text):
+            return FAIL, text
+        if watch_lang == "fre":
+            valid = not (CJK.search(text) or KANA.search(text)) and french.search(detail)
+        else:
+            valid = (KANA.search(detail)
+                     and not re.search(r"睡眠品質|今天|建議|建议|心率|恢復|分钟|分鐘|小時|小时|跑步|训练", text))
+        if not valid:
+            return FAIL, text
+        required = (title, head, sub, detail, f"{version} v{card['ver']}")
+        copied = any(all(piece in (message.get("text") or "") for piece in required)
+                     for turn in ctx.turns for message in turn.get("outbox", []))
+        return ok(copied, text if copied else "missing localized morning copy")
+    return Check("localized-morning", "Watch language, advice and versioned chat copy agree", fn)
 
 
 def card_text_matching(pattern, slot, cid, desc):

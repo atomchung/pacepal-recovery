@@ -61,9 +61,10 @@ class ReportTest(unittest.TestCase):
         # 60 seconds over 5 km at a similar heart rate => 12 seconds per kilometre.
         faster = insight(dict(previous, duration=1560, averageHR=148))
         self.assertEqual(faster["runGainSeconds"], 12)
-        for lang in ("en", "zht", "zhs"):
+        for lang in ("en", "zht", "zhs", "fr", "ja"):
             body = weekly_report.watch_projection(dict(example(), **faster), NOW.date(), NOW.tzinfo, lang)
-            expected = "Similar HR, -12 s/km" if lang == "en" else "心率相近，每公里快 12 秒"
+            expected = {"en": "Similar HR, -12 s/km", "fr": "FC proche, -12 s/km",
+                        "ja": "心拍は同程度で -12秒/km"}.get(lang, "心率相近，每公里快 12 秒")
             self.assertEqual(body["activity_note"], expected)
             self.assertLessEqual(len(body["activity_note"]), 24)
             self.assertLessEqual(len(body["headline"]), 18)
@@ -171,10 +172,18 @@ class ReportTest(unittest.TestCase):
 
 
 class WatchProjectionTest(unittest.TestCase):
+    def test_step_goal_gain_names_steps(self):
+        report = example()
+        report["summary"]["delta"] = {"hits": 2}
+        for lang, expected in (("fr", "Obj. pas : +2 j"), ("ja", "歩数達成日が増加")):
+            body = weekly_report.watch_projection(report, NOW.date(), NOW.tzinfo, lang)
+            self.assertEqual(body["headline"], expected)
+
+
     def test_projection_is_private_localized_and_comparison_requires_coverage(self):
         r = example()
         r["summary"]["delta"] = dict(minutes=-20, sleep=16)
-        for lang in ("en", "zhs", "zht"):
+        for lang in ("en", "zhs", "zht", "fr", "ja"):
             body = weekly_report.watch_projection(r, NOW.date(), NOW.tzinfo, lang)
             self.assertEqual(set(body), {"for_date", "expires_at", "headline", "minutes", "sleep",
                                         "activity_note", "sleep_note"})

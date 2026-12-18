@@ -42,11 +42,11 @@ TASK_KINDS = {
 # last submit, so there the message comes with the submit and returns in the result's reply.
 CHAT_KINDS = ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat")
 
-_ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
+_ONE_PAGE = "one watch page: at most 41 characters with Chinese or Japanese, 80 otherwise"
 _FIELDS = {
     "detail": f"the recommendation, 1-{MAX_DETAIL} characters and {_ONE_PAGE}",
-    "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese",
-    "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese",
+    "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese or Japanese",
+    "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese or Japanese",
     "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}, the activity named in '
                'card_lang; the unit is added',
     "state": "pose: push, easy or rest; never above the pose of today's recovery score (67+ push, 34-66 easy, "
@@ -100,7 +100,7 @@ _NO_OVERNIGHT_DATA_CARD = {
     "publish": {"required": ["detail", "headline"],
                 "optional": ["state", "plan"],
                 "rules": ["The program writes the face's second line and opens detail: last night's sleep has not "
-                          "arrived. Keep detail to 34 characters with Chinese, 61 otherwise."]},
+                          "arrived. Keep detail to 34 characters with Chinese or Japanese, 61 otherwise."]},
     "skip": _INPUT["morning_card"]["skip"],
 }
 # Last night's sleep came after today's card went out without it.

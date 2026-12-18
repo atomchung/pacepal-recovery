@@ -40,6 +40,18 @@ class LibraryTest(unittest.TestCase):
             for lang in journal.LANGS:
                 self.assertTrue(q["prompt"][lang], qid)
 
+    def test_localized_duration_boundaries(self):
+        library = journal.load_library()
+        for key, short_fr, long_fr, short_ja, long_ja in (
+            ("screen_before_bed", "1 h ou moins", "Plus de 1 h", "1時間以内", "1時間超"),
+            ("nap", "30 min ou moins", "Plus de 30 min", "30分以内", "30分超"),
+        ):
+            short, long = library[key]["options"][-2:]
+            self.assertIn(short["value"], library[key]["usual"])
+            self.assertNotIn(long["value"], library[key]["usual"])
+            self.assertEqual([short["label"]["fr"], long["label"]["fr"]], [short_fr, long_fr])
+            self.assertEqual([short["label"]["ja"], long["label"]["ja"]], [short_ja, long_ja])
+
     def test_default_set_validates(self):
         library = journal.load_library()
         questions, errors = journal.validate_personal(journal.default_personal(library), library)
