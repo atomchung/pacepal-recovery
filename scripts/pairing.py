@@ -70,7 +70,8 @@ STAGE_SAY = {
                      "passed, hold the center of the PacePal face; tell you when {headline} appears. Some watches fetch "
                      "the card in the same connection that takes the code: if the user already sees it, run "
                      "`pair --wait` again at once and follow its result. If that still says watch_claimed, the watch has "
-                     "not synced and what they see is not this card: say so and give the steps again.",
+                     "not synced. Tell the user what to look for after the next sync: keep the phone nearby, "
+                     "wait about {wait} minutes, then hold the center and look for {headline}.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
                     "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",

@@ -238,6 +238,9 @@ class PairFlowTest(support.CliCase):
         say = self.pair("--wait", "0")["next"]["say"]
         self.assertIn("if the user already sees it, run `pair --wait` again at once", say)
         self.assertIn("If that still says watch_claimed, the watch has not synced", say)  # really offline
+        retry = say.split("If that still says watch_claimed", 1)[1]
+        self.assertIn("minutes", retry)
+        self.assertIn("look for 連線成功", retry)
         # Claim and first sync in one connection: the next check moves on at once.
         self.endpoints.stage, self.agent.views = "watch_synced", 1
         self.assertEqual(self.pair("--wait", "0")["stage"], "test_card_seen")
