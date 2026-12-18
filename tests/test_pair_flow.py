@@ -353,7 +353,9 @@ class PairFlowTest(support.CliCase):
                             bridge_factory=self.agent)
         say = out["next"]["say"]
         self.assertIn("keep the code to themselves", say)
+        self.assertIn("before showing the code", say)
         self.assertIn("While the user enters the code", say)
+        self.assertIn("resting heart rate", say)
         first = out["first_cards"]
         protocol.check(first, "run_result")
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
@@ -662,7 +664,9 @@ class PairFlowTest(support.CliCase):
         # Usually right after `pair --tz` in the same turn: the user may not have the code yet.
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
                                [o["id"] for o in pairing.onboarding.CODE_OPTIONS])
+        self.assertIn("before showing the code", say)
         self.assertIn("While the user enters the code", say)
+        self.assertIn("resting heart rate", say)
         self.assertIn("show it to them", say)
         self.assertNotIn("--new", say)
         self.assertNotIn("--tz", say)
