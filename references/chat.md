@@ -28,7 +28,9 @@ card reaches the watch until then. By `evidence.reason`:
 - `garmin_key_rejected`: Garmin no longer accepts the Personal API key, for example after the user
   deleted or recreated it. The user creates a new key and saves it as the `onboarding` steps say.
 - `garmin_key_missing`: this machine has no Garmin key. The same steps fix it.
-- `token_missing`: this machine lost the watch pairing. Pair again with `pair`.
+- `token_missing` or `token_rejected`: the watch is not paired with this assistant: the code was
+  never entered, expired, or the pairing was lost. Offer a new code with `pair`, or to stop the daily
+  jobs (`teardown --all`, then delete them).
 
 Tell the user once, in their language and plain words, what stopped and the step that fixes it.
 

@@ -978,7 +978,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
-              "config": config, "required_triggers": triggers}
+              "config": config, "required_triggers": triggers, "host_guide": onboarding.HOST_GUIDES.get(host)}
     if args.note:
         result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)
     # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.

@@ -123,6 +123,12 @@ def pending_token_file(explicit=None):
     return tf.with_name(tf.name + ".pending")
 
 
+def pending_code_file(explicit=None):
+    """The code issued with the pending token and its first cards, so `pair` run again shows the same ones."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".pending-code")
+
+
 def setup_card_file(explicit=None):
     """Version of the SETUP OK card sent for the current pairing, to tell when the watch shows it."""
     tf = bridge_token_file(explicit)
