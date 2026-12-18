@@ -848,6 +848,11 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
         now_ts=int(now.timestamp()), fmt_time=fmt_time, host=host,
     )
+    if source == "watch" and "install" in result["unconfirmed"]:
+        result["install_note"] = (
+            "The user started from PacePal settings. Skip installation questions and checks. "
+            "The watch confirms installation automatically on its first sync."
+        )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
         seen = any(s["key"] == "pair" and (s["state"] == "done" or any(
@@ -978,7 +983,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
-              "config": config, "required_triggers": triggers}
+              "config": config, "required_triggers": triggers, "host_guide": onboarding.HOST_GUIDES.get(host)}
     if args.note:
         result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)
     # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.

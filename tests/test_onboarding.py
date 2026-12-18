@@ -197,6 +197,8 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--source", "watch", garmin=False)
         self.assertEqual(result["channel"], "watch")
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
+        self.assertIn("Skip installation questions", result["install_note"])
+        self.assertNotIn("install_note", self.progress("--channel", "watch", garmin=False))
         self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
 
@@ -437,6 +439,7 @@ class OnboardingTest(unittest.TestCase):
         steps = self.steps(listed)
         self.assertEqual((steps["schedule"]["state"], steps["first_auto_run"]["state"]), ("done", "waiting"))
         self.assertEqual(steps["first_auto_run"]["when"], "2026-12-10T07:15+08:00")
+        self.assertIn("services the user requested", steps["first_auto_run"]["how"])
         self.assertEqual((listed["done"], listed["total"]), (3, 4))
 
         # A scheduled run's card is not enough: the stage is done once the user heard how the first run went.

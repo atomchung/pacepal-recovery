@@ -5,7 +5,7 @@
 Check for Python 3.9+, Git, outbound HTTPS and private credential storage before asking for a key. Report any gaps.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
-`python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
+`python3 scripts/brief.py update` in an existing checkout.
 
 ## Progress
 
@@ -29,7 +29,7 @@ replies, each label in the user's language. Match the answer to an option: run i
 only answers: `check` and `pair --wait` still decide whether a step worked. Skip what the user's
 messages already answered.
 
-Mark a stage done only when `onboarding` says `done`, not on memory or the user's word.
+Mark a stage done only when `onboarding` says `done`.
 
 After each step, update the private setup note with the next step, the user's flags and verified
 host job IDs. Keep credentials, codes and health readings out.
@@ -40,9 +40,9 @@ host job IDs. Keep credentials, codes and health readings out.
 2. The user creates a key and saves it as the `onboarding` steps say.
 3. Run `check`. Tell the user the key works on `key_verified: true`.
 
-Give the first reading in chat from `morning --preview`, including while the watch pairs.
-Compare sleep, HRV and resting heart rate with the user's ranges and suggest one activity.
-A user who wanted one reading is done.
+Give the first reading in chat in SKILL.md's reply shape: on the watch path from `pair`'s
+`first_reading`, else from `morning --preview`. Compare sleep, HRV and resting heart rate with
+the user's ranges and suggest one activity. A user who wanted one reading is done.
 
 ## Pair the watch
 
@@ -50,21 +50,22 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
 
 1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
    `site` if the link has `from=site`; `watch` for PacePal's settings message; else none.
-   `next.say` says where to type it.
-2. Run `pair --wait` (allow two minutes). Follow each `next` message and command now or after
-   the user's `reply_options` answer. Repeat, describing the pending step (「等手錶收卡」).
-   Confirm pairing only at `stage: test_card_seen`. For lost or expired codes run `pair --new`.
-3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
-   tasks as in SKILL.md. Write no onboarding text on cards.
+   Run `pair` again if its output was cut off: same code, open `first_cards`. In the same turn
+   publish `first_cards` and do Daily service, then send one reply: the reading, one line on the
+   daily jobs, then the code and `next.say`'s steps last.
+2. **Follow the pairing.** Run `pair --wait` (allow two minutes). Follow each `next` message and
+   command now or after the user's `reply_options` answer. Repeat, describing the pending step
+   (「等手錶收卡」). Confirm pairing only at `stage: test_card_seen`. For lost or expired codes
+   run `pair --new`.
+3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
-**Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
-on a fresh machine, store it in Secrets when you issue the code; the first
-scheduled run shows whether a later run finds it.
+**Keep the token.** Where runs can start on a fresh machine, store the Bridge token in Secrets when
+you issue the code; the first scheduled run shows whether a later run finds it.
 
 ## Daily service
 
-For ongoing use, create the jobs as part of setup without asking whether the user wants a schedule
-or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
+For ongoing use, create the jobs in setup without asking whether the user wants a schedule or for
+their wake time (`setup` uses Garmin's median). A single reading creates no jobs.
 The morning job brings the daily questions: create no journal, question or reminder jobs.
 
 1. **Pick the highest trigger tier this host supports:**
@@ -74,7 +75,7 @@ The morning job brings the daily questions: create no journal, question or remin
    - `cron`: jobs run only at fixed daily times.
    - `none`: the host cannot run jobs on its own.
 2. Run `setup --channel watch|chat --trigger TIER --tz TZ --host KIND --note FILE` with the
-   private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
+   private `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
    Create one job per entry; copy its `job_text` as the whole text. Muse adds to it.
@@ -86,9 +87,9 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Say what you created, each first run in local time, the wake time used and how to change or stop it.
-Tell the user they can ask about recovery any time. On the watch path, say you'll report the first
-run. Ask only what the result's `next` asks, including confirmation of an inferred wake time.
+Say in a line which daily updates you created, the wake time used and how to change or stop them,
+without every job's time. Tell the user they can ask about recovery any time. On the watch path, say
+you'll report the first run. Ask only what the result's `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -123,8 +124,7 @@ to turn it off. Offer to set the jobs up again. When they agree:
 
 ## Status
 
-Read the host's PacePal jobs. Pass their real values to
-`services status --jobs -` as a JSON array.
+Read the host's PacePal jobs. Pass their real values to `services status --jobs -` as a JSON array.
 
 ```json
 [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",

@@ -495,6 +495,11 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             except (OSError, ValueError) as err:
                 raise errors.BriefError(errors.CONFIG, f"invalid --host-jobs listing: {err}") from None
         event = read_event(args.stdin) if args.slot == "webhook" else None
+        if getattr(args, "channel", None) == "watch" and bridge_factory is None:
+            try:  # a code the watch claimed while nobody followed it becomes this run's pairing
+                pairing.adopt_claimed_code(pairing.connection(args.bridge_url, args.token_file, opener))
+            except Exception:
+                pass  # the run itself reports a token it cannot find
         ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
         try:
             result = orch.run_job(ctx, args.slot, event, host_jobs, outdated)

@@ -51,14 +51,17 @@ HOW = {
     "first_card": "In the sync that claims the code the watch brings back today's first card, or the SETUP OK "
                   "card when no card can show yet; keep the phone near the watch and hold the center of the "
                   "PacePal face to see it.",
-    "chat_summary": "The assistant runs `brief.py morning --preview` and gives the first recovery summary in chat.",
+    "chat_summary": "The assistant gives the first recovery summary in chat: on the watch path from `first_reading` in "
+                    "the `pair` result, else from `brief.py morning --preview`.",
     "schedule": "The assistant saves the user's wake time with `brief.py setup` and creates the host jobs it "
                 "lists.",
     "journal_choice": "The assistant asks once whether there is one thing the user suspects affects their sleep "
                       "or recovery and wants to note each day: a common one, one of their own, or none. It "
                       "becomes the third of the daily questions.",
     "first_auto_run": "The first scheduled run completes on its own and the assistant tells the user its result; on "
-                      "the watch path it also shows that a run reads the Bridge token where the host keeps it.",
+                      "the watch path it also shows that a run reads the Bridge token where the host keeps it. "
+                      "Close setup with the next scheduled update and how to change or stop it. "
+                      "Keep the closing reply limited to the services the user requested.",
 }
 
 # The one guide with a host's own steps, by `--host` value. Other hosts have none: references/setup.md covers them.
