@@ -296,6 +296,9 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--wait", "0")
         self.assertEqual(out["stage"], "watch_claimed")
         self.assertIn("13 minutes", out["next"]["say"])
+        say = out["next"]["say"]
+        self.assertLess(say.index("Garmin Connect app"), say.index("wait about 5 minutes"))
+        self.assertIn("look for 連線成功", say)
         self.assertIn("Garmin Connect app", out["next"]["say"])
 
         # The SETUP OK card was written after the last sync: holding the face fetches it.
