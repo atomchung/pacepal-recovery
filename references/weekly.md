@@ -49,3 +49,8 @@ Write the available sections briefly:
 4. `next_week`: always close the review with one sentence on next week’s focus, even without a plan. With `plan`, first
    report recorded sports and durations, missed sessions and substitutions. A sport match
    alone cannot confirm the planned intensity, intervals or sets.
+
+In private chat, relate the recorded week to an active goal in `private_context` only
+when those records measure the goal. If the goal is two walks and two walks were recorded,
+say so. Total active minutes alone cannot establish that. Keep the goal out of the page and
+watch summary. The next focus is advice, not an accepted session.

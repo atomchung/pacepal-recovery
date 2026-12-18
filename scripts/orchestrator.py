@@ -120,6 +120,10 @@ class Context:
         return dt.datetime.fromtimestamp(ts, self.tz).isoformat(timespec="minutes")
 
     def task(self, kind, for_date, evidence, **snapshot):
+        if kind in ("morning_card", "morning_chat", "activity_card", "activity_chat") and not snapshot.get("first_card"):
+            intro = discovery(self, evidence, workout=kind.startswith("activity"))
+            if intro:
+                evidence = dict(evidence, chat_intro=intro)
         return new_task(kind, for_date=for_date, evidence=evidence, options=self.options.to_dict(),
                         snapshot=snapshot)
 
@@ -146,6 +150,30 @@ def visible_card(card):
     shown = {k: card[k] for k in ("ver", "state", "tone", "headline", "sub", "detail", "plan") if card.get(k) is not None}
     score = (card.get("recovery_data") or {}).get("score")
     return dict(shown, recovery_score=score) if score is not None else shown
+
+
+def discovery(ctx, facts, *, workout=False, commit=False):
+    """Private chat only. Advance even when a reason to stay quiet applies."""
+    if (not workout and not ctx.options.trigger) or SLEEP_UPDATE in facts:
+        return None
+    end = facts["activity"].get("activity_end_at") if workout else None
+    if workout and end is None:
+        return None
+    step = state.discovery_step(ctx.today, workout_end=end, commit=commit,
+                                reserve=not commit and ctx.options.channel == "chat")
+    if step not in ("goal", "plan", "workout"):
+        return None
+    if ctx.options.channel == "watch" and (not ctx.options.trigger or not ctx.options.mirror_chat):
+        return None
+    if step == "plan" and (ctx.options.plan or os.environ.get("GARMIN_COACH_PLAN") or facts.get("planned_sessions")):
+        return None
+    notes = facts.get("private_context") or {}
+    if any(f.get("kind") in ("illness", "injury") for f in notes.get("facts", [])):
+        return None
+    signals = ev.optional_journal_signals(ctx.now.date()) if workout else facts.get("journal_signals")
+    if any(item["id"] == "symptoms" for item in (signals or {}).get("yesterday_unusual", [])):
+        return None
+    return step
 
 
 def journal_evidence(ctx, facts):
@@ -291,7 +319,7 @@ def weekly_watch(ctx, review=None, lang=None):
         return
 
 
-def add_daily_chat(ctx, step, facts, *, first_card=False):
+def add_daily_chat(ctx, step, facts, *, first_card=False, intro=None):
     """Add the chat that follows a morning card: a watch setup reaches the user only through a chat
     task, so the weekly review and the daily questions come as journal_chat. facts: the card's evidence."""
     follow = daily_chat(ctx, facts, first_card=first_card, failed=step.actions)
@@ -303,6 +331,8 @@ def add_daily_chat(ctx, step, facts, *, first_card=False):
         # Yesterday's training may explain the night; then the questions skip the numbers.
         evidence.update(yesterday_activities=facts["yesterday_activities"],
                         personal_training_load=facts["personal_training_load"])
+    if intro:
+        evidence["chat_intro"] = intro
     question = ctx.task("journal_chat", ctx.today, evidence)
     step.actions.append(action("journal", "awaiting_agent", task_id=question["task_id"]))
     step.tasks.append(question)
@@ -992,7 +1022,7 @@ def first_cards(ctx):
     return steps
 
 
-def after_morning_card(ctx, task, *, stopped=False):
+def after_morning_card(ctx, task, *, stopped=False, intro=None):
     """Follow-ups of a submitted morning card: tonight's bedtime card, then the weekly review and the
     daily questions. They come from the card's submit, so the chat gets the card's copy first. A card
     that did not go out (stopped) leaves them to the submit of the card that did. Each is a sweep: a
@@ -1007,7 +1037,8 @@ def after_morning_card(ctx, task, *, stopped=False):
     if not stopped and ctx.today == task["for_date"]:
         def chat():
             step = Step([])
-            add_daily_chat(ctx, step, task["evidence"], first_card=bool(task["snapshot"].get("first_card")))
+            add_daily_chat(ctx, step, task["evidence"], first_card=bool(task["snapshot"].get("first_card")),
+                           intro=intro)
             return [step] if step.tasks or step.actions else []
         sweep(steps, "journal", chat)
     return steps
@@ -1288,6 +1319,27 @@ def late_sleep_copy(text, late_sleep, options, lang):
 # rewrite of today's advice (morning_refresh) stays on the long-press and is not copied.
 _MIRRORED = {("morning", "published"): "morning", ("activity", "published"): "day",
              ("bedtime", "published"): "bedtime", ("bedtime", "rewritten"): "bedtime"}
+
+
+def intro_line(intro, lang):
+    """A single line in the existing private mirror when no journal task accompanies it."""
+    lines = {
+        "goal": {"en": "What would you like to achieve, perhaps two walks a week?",
+                 "zht": "最近有沒有想做到的事？例如每週走兩次。", "zhs": "最近有没有想做到的事？比如每周走两次。",
+                 "fr": "Quel objectif te ferait plaisir, par exemple deux marches par semaine ?",
+                 "ja": "週に2回歩くなど、最近やってみたいことはありますか？"},
+        "plan": {"en": "I can plan a week around your free days. Just say “Plan my week”.",
+                 "zht": "我也能按你有空的日子排一週運動。想試時，跟我說「幫我排這週」就好。",
+                 "zhs": "我也能按你有空的日子安排一周运动。想试时，跟我说「帮我安排这周」就好。",
+                 "fr": "Je peux organiser tes séances selon tes disponibilités. Dis-moi « Planifie ma semaine ».",
+                 "ja": "空いている日に合わせて運動を組めます。「今週の予定を立てて」と伝えてください。"},
+        "workout": {"en": "How did that session feel — easy, just right, or hard?",
+                    "zht": "剛才這次感覺如何？輕鬆、剛好，還是有點吃力？",
+                    "zhs": "刚才这次感觉如何？轻松、刚好，还是有点吃力？",
+                    "fr": "Cette séance était facile, bien dosée ou difficile ?",
+                    "ja": "今回の運動は楽でしたか、ちょうどよかったですか、それともきつかったですか？"},
+    }
+    return lines[intro].get(lang, lines[intro]["en"])
 
 
 def chat_mirror(ctx, actions, lang):

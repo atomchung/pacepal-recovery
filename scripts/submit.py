@@ -38,7 +38,7 @@ def invalid(field, message):
     return errors.BriefError(errors.CONFIG, message, field=field, details={"field": field})
 
 
-def parse_input(raw, kind, conversation=False):
+def parse_input(raw, kind, conversation=False, intro=None):
     """The submitted JSON object, checked against the schema and the task kind's decisions.
 
     conversation: a chat task a conversation handed out (protocol.in_conversation)."""
@@ -64,6 +64,8 @@ def parse_input(raw, kind, conversation=False):
         allowed = {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"}
     elif conversation and decision == "delivered":
         allowed = {"message"}
+    if intro and decision == "publish" and kind in ("morning_card", "activity_card"):
+        allowed.add("skip_intro")
     extra = sorted(set(data) - allowed - {"decision"})
     if extra:
         raise invalid(extra[0], f"{', '.join(extra)} not used with decision {decision} on a {kind} task")
@@ -480,7 +482,9 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
                     previous=task.get("result"))
     kind = task["kind"]
     conversation = in_conversation(kind, task.get("options"))
-    decision, data = parse_input(raw, kind, conversation)
+    offered = task["evidence"].get("chat_intro")
+    decision, data = parse_input(raw, kind, conversation, offered)
+    skip_intro = data.pop("skip_intro", False)
     data = in_card_language(data, task)
     if kind == orch.REPLACED:
         # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
@@ -537,14 +541,28 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     state.save_task(record)
     if kind in ("morning_card", "morning_chat"):
         ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
+    intro = None
+    if (kind in ("morning_card", "morning_chat", "activity_card", "activity_chat")
+            and not task["snapshot"].get("first_card") and task["for_date"] == ctx.today):
+        workout = kind.startswith("activity")
+        completed = (kind.endswith("_chat") and (decision == "delivered" or workout)) or any(
+            a["step"] == ("activity" if workout else "morning") and
+            a["result"] in (("published", "recorded") if workout else ("published",)) for a in primary.actions)
+        if completed:
+            stage = orch.discovery(ctx, task["evidence"], workout=workout, commit=True)
+            if primary.mirror and stage == offered and not skip_intro and decision == "publish":
+                intro = stage
     followups = []
     if kind == "morning_card":
-        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None)
+        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None, intro=intro)
     elif kind in ("activity_card", "activity_chat"):
         followups = orch.after_activity_card(ctx, task)
     steps = [primary, *followups]
     if question:
         steps.append(Step([], mirror=question))  # last, after every card copy, for the user to answer
+    if intro and not any(t["kind"] == "journal_chat" for s in followups for t in s.tasks):
+        lang = task["snapshot"].get("card_lang")
+        steps.append(Step([], mirror=orch.intro_line(intro, lang)))
     # The reply waits for the last task, so the final reply carries every message of the conversation.
     reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
     result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))

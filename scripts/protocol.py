@@ -55,6 +55,7 @@ _FIELDS = {
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
     "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
                "only when the evidence has bedtime_context; leave it out to keep the card",
+    "skip_intro": "true to omit the private chat invitation when already answered or inappropriate",
     "message": "the whole chat message, written from the evidence, as the user will read it",
 }
 _INPUT = {
@@ -178,7 +179,26 @@ def input_shape(kind, conversation=False, evidence=None):
         accepted = _NO_OVERNIGHT_DATA_CARD
     elif kind == "morning_card" and "sleep_update" in (evidence or {}):
         accepted = _SLEEP_UPDATE_CARD
+    intro = (evidence or {}).get("chat_intro")
+    if intro and kind in ("morning_card", "activity_card"):
+        publish = accepted["publish"]
+        accepted = dict(accepted, publish=dict(publish, optional=[*publish["optional"], "skip_intro"],
+            rules=[*publish["rules"], f"Chat will introduce {intro} privately. Set skip_intro for illness, "
+                   "an already known goal on a goal invitation, an already introduced plan on a plan invitation, "
+                   "or feedback already given for this workout. Keep the invitation off the watch."]))
     by_decision = dict(accepted, delivered=_CONVERSATION_DELIVERED) if conversation else accepted
+    if intro and kind in CHAT_KINDS:
+        line = {
+            "goal": "Ask what they want to achieve, unless they already shared a goal.",
+            "plan": "Mention once that they can ask for a week around their free days. Do not draft it or "
+                    "ask for dates. Omit if already introduced.",
+            "workout": "Ask how this session felt (easy, just right or hard), unless already reported.",
+        }[intro]
+        delivered = by_decision["delivered"]
+        by_decision = dict(by_decision, delivered=dict(delivered, rules=[*delivered["rules"],
+            "End the same private message with one optional line after any review and daily questions. "
+            "With sequential buttons, include it in the first message. No extra journal item or reminder. "
+            "Omit for illness or troubleshooting. " + line]))
     fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
     return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
             "decisions": {d: by_decision[d] for d in decisions},
@@ -242,7 +262,7 @@ def run_result(command, steps, *, reason=None, retry_at=None, **extra):
         order = ["Send chat_mirror verbatim as one message, including every version line."]
         for task in tasks:
             if task["kind"] == "journal_chat":
-                parts = [key for key in ("weekly_review", "journal_ask") if key in task["evidence"]]
+                parts = [key for key in ("weekly_review", "journal_ask", "chat_intro") if key in task["evidence"]]
                 order.append(f"Then send a separate journal_chat message: {', '.join(parts)}.")
             else:
                 order.append(f"Then handle task {task['task_id']}.")

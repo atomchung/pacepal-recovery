@@ -27,7 +27,10 @@ or in a separate `journal_chat` message after the morning card. Write that messa
    `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
    The user asking for it back is enough to undo it.
 4. Ask `symptoms` first. In plain text send all questions together, listing every option
-   under each question for a one-line reply. Name the day (昨天 for `previous_day`, 今早 for `morning`).
+   under each question for a one-line reply. Omit sample answer strings. Use each question’s `observation_date`.
+   In the default set, symptoms and energy refer to this morning, habits to yesterday.
+   For a past set use the actual date for each item, even if the prompt says “today”.
+   The tap date is a storage key.
    Use the user's language and the host's tappable form
    (its `host-KIND.md`, KIND from `--host`). Each option's `tap` is what a tap sends back.
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
@@ -51,7 +54,8 @@ silently. Ask only the open questions as written, without recounting the lookup 
    question describes that date, and a `morning` question the next morning.
 4. When `symptom_reported` is true, follow the Safety section of SKILL.md.
 5. Tell the user which day the answers were recorded for (the result's `for_date`, such as
-   「昨天（12/16）」), what was recorded and what is still unknown. Add a reading only if they ask.
+   「昨天的紀錄，含今早的感受」), separating morning answers from the prior day's habits.
+   Say what remains unknown. Add a reading only if they ask.
 
 ## When the user talks about the questions
 

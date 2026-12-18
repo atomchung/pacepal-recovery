@@ -147,6 +147,11 @@ def _load(path):
     return {"schema_version": SCHEMA_VERSION, **preference(data)}
 
 
+def has_setup_file():
+    """An unrecognized or damaged existing setup is still an existing installation."""
+    return _path().exists()
+
+
 def saved_setup(*, strict=False):
     """The saved setup, or None when none is saved under this schema version.
 
