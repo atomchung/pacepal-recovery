@@ -105,8 +105,10 @@ def expected_wait(stage, details, now):
     return None, None
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
 FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
-                         "can fetch today's card. While the user enters the code, give the chat reading: "
-                         "sleep, HRV and resting heart rate against their ranges, plus one suggestion.")
+                         "can fetch today's card. The card is queued until the watch syncs. "
+                         "Start the reply with sleep, HRV and resting heart rate against their ranges and one "
+                         "suggestion. Summarize the daily schedule before the pairing steps. "
+                         "End with the code and ask the user to tell you once they tap Save.")
 
 CODE_PENDING_WITH_CARDS = (
     "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "

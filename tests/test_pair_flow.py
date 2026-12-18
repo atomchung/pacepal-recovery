@@ -357,7 +357,10 @@ class PairFlowTest(support.CliCase):
         say = out["next"]["say"]
         self.assertIn("keep the code to themselves", say)
         self.assertIn("before showing the code", say)
-        self.assertIn("While the user enters the code", say)
+        self.assertIn("queued until the watch syncs", say)
+        self.assertIn("End with the code", say)
+        self.assertIn("once they tap Save", say)
+        self.assertNotIn("While the user enters the code", say)
         self.assertIn("resting heart rate", say)
         first = out["first_cards"]
         protocol.check(first, "run_result")
@@ -708,7 +711,10 @@ class PairFlowTest(support.CliCase):
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms",
                                [o["id"] for o in pairing.onboarding.CODE_OPTIONS])
         self.assertIn("before showing the code", say)
-        self.assertIn("While the user enters the code", say)
+        self.assertIn("queued until the watch syncs", say)
+        self.assertIn("End with the code", say)
+        self.assertIn("once they tap Save", say)
+        self.assertNotIn("While the user enters the code", say)
         self.assertIn("resting heart rate", say)
         self.assertIn("show it to them", say)
         self.assertNotIn("--new", say)
