@@ -51,15 +51,15 @@ End a conversation's final reply with any `face_update`, in the user's language.
 
 Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
 
-- [references/setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
+- [setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
-- [references/hosts.md](references/hosts.md): how Grok Bot, OpenAI Dot and Meta Muse differ in keys, jobs
-  and approvals.
-- [references/cards.md](references/cards.md): the watch card tasks.
-- [references/chat.md](references/chat.md): the chat tasks and bedtime.
-- [references/journal.md](references/journal.md): the daily questions; answers, also against the score.
-- [references/plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [references/apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- Your host's keys, jobs and approvals: only the one `--host` names, [grok](references/host-grok.md),
+  [dot](references/host-dot.md) or [muse](references/host-muse.md). For any other host, setup.md.
+- [cards.md](references/cards.md): the watch card tasks.
+- [chat.md](references/chat.md): the chat tasks and bedtime.
+- [journal.md](references/journal.md): the daily questions; answers, also against the score.
+- [plan.md](references/plan.md): a weekly plan, only when the user asks for one.
+- [apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
 
 ## Replying in chat
 
@@ -93,8 +93,8 @@ symptom details out of watch text.
   Call a value normal only when its range is in the evidence and no symptom is reported. A low
   reading is an observation, not a diagnosis. The recovery score is PacePal's, not Garmin's.
 - **Two readings outside the user's range mean an easy day.** Two or more in
-  `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the user says can only make the advice easier: 「我覺得很好」 does not
-  bring back intensity.
+  `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the
+  user says can only make the advice easier: 「我覺得很好」 does not bring back intensity.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when asked.

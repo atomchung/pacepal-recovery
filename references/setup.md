@@ -13,6 +13,9 @@ Clone https://github.com/atomchung/pacepal-recovery into the user's private work
 Run `onboarding --host KIND` before your first setup reply and after each step, with the flags from the
 user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
 
+Read the one file `host_guide` names: your host's keys, jobs, approvals and tappable replies. Null
+means this guide is enough. KIND is `other` when `--help` does not list your assistant.
+
 Tell the user where they are and what comes next, in their language: the current stage's steps as a
 numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
 API", not as Garmin features.
@@ -21,7 +24,7 @@ API", not as Garmin features.
 - `next_by: user`: end the reply with that one request and its `reply_options`.
 - `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
-**Reply options.** Offer them as the host's tappable choices ([hosts.md](hosts.md)), else as short
+**Reply options.** Offer them as the host's tappable choices, else as short
 replies, each label in the user's language. Match the answer to an option: run its `command`, or
 `onboarding` with its `flags` from then on; with neither, help with that step and ask again. A tap
 only answers: `check` and `pair --wait` still decide whether a step worked. Skip what the user's
@@ -35,8 +38,8 @@ host job IDs. Keep credentials, codes and health readings out.
 ## Connect PacePal to the Garmin API
 
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
-2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
-3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
+2. The user creates a key and saves it as the `onboarding` steps say.
+3. Run `check`. The key works when it returns `key_verified: true`.
 
 Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
 path: while the watch pairs). A user who wanted one reading is done.
@@ -56,7 +59,7 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
    tasks as in SKILL.md. Write no onboarding text on cards.
 
 **Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
-on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)); the first
+on a fresh machine, store it in Secrets when you issue the code; the first
 scheduled run shows whether a later run finds it.
 
 ## Daily service
@@ -75,12 +78,12 @@ The morning job brings the daily questions: create no journal, question or remin
    private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
-   Create one job per entry; copy its `job_text` as the whole text. [Muse adds to it](hosts.md).
+   Create one job per entry; copy its `job_text` as the whole text. Muse adds to it.
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry: create the job, then run its `register_command` yourself as
-     [hosts.md](hosts.md#grok-webhook) says. It works when `webhook_working` is true; until then
+     `host-grok.md` says. It works when `webhook_working` is true; until then
      follow the result's `next` or error message.
-   - The `hook` entry: [hosts.md](hosts.md).
+   - The `hook` entry: as `host-muse.md` says.
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
@@ -121,7 +124,7 @@ to turn it off. Offer to set the jobs up again. When they agree:
 
 ## Status
 
-Read the host's PacePal jobs (Grok Routines, Dot Scheduled and Activity). Pass their real values to
+Read the host's PacePal jobs. Pass their real values to
 `services status --jobs -` as a JSON array.
 
 ```json

@@ -13,8 +13,7 @@ Before `morning --preview`, `morning --channel watch|chat` or `run morning`:
   (`body_mass_kg`, `body_fat_pct`, `lean_body_mass_kg`, `bmi`) and gait
   (`walking_asymmetry_pct`, `walking_steadiness_pct`, `double_support_pct`), write them to a
   temporary JSON file, and pass `--apple-health FILE`. Delete the file once the run returns: it
-  holds raw health data. `brief.py` deduplicates workouts against Garmin by timestamp (+/-15
-  minutes or >50% overlap) and marks Apple Health as connected.
+  holds raw health data.
 - **Host supports Apple Health, not yet connected:** do not interrupt a normal morning run. Pass
   `--apple-health-status available` so `brief.py` knows the host can connect later.
 - **Host has no Apple Health tool:** omit both flags.

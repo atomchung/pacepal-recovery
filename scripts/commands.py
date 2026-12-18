@@ -825,8 +825,9 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" or origin == "store" else None)
     has_token = bool(os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
                      or state.bridge_token_file(args.token_file).exists() or pairing or marks.get("paired_at"))
+    host = agent_host(args.host) or (selection or {}).get("host")
     if channel is None and not has_token and not args.once:
-        return onboarding.choose_path()
+        return onboarding.choose_path(host)
     channel = channel or ("watch" if has_token else "chat")
     bridge = onboarding_bridge(args, bridge_factory) if channel == "watch" else (None, None)
     jobs = None
@@ -845,7 +846,7 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=test_card_ref(ver)[1],
         selection=selection, jobs=jobs,
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
-        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=agent_host(args.host) or (selection or {}).get("host"),
+        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=host,
     )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:

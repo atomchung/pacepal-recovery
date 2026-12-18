@@ -153,8 +153,8 @@ class WakeTest(support.CliCase):
                 steps_in_order(output["error"]["message"])
 
     def test_the_documented_grok_command_passes_the_new_jobs_values_over_saved_ones(self):
-        guide = (Path(__file__).resolve().parent.parent / "references" / "hosts.md").read_text(encoding="utf-8")
-        command = re.search(r"## Grok webhook.*?```sh\n(.*?)\n```", guide, re.S).group(1)
+        guide = (Path(__file__).resolve().parent.parent / "references" / "host-grok.md").read_text(encoding="utf-8")
+        command = re.search(r"## Workout webhook.*?```sh\n(.*?)\n```", guide, re.S).group(1)
         self.assertTrue(command.endswith(" python3 scripts/brief.py wake register"))
         new_url, new_key = "https://wake.example.net/new-job", "synthetic-new-key"
         command = command.replace("'URL'", f"'{new_url}'").replace("$ROUTINE_WEBHOOK_SECRET_AB12CD34EF56", "$NEW_JOB_KEY")

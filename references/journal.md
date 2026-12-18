@@ -27,11 +27,11 @@ or in a separate `journal_chat` message after the morning card. Write that messa
    `in_prompt` or `question_prompt`, and why (`reason`; `same_answer` is two weeks of the same answer).
    The user asking for it back is enough to undo it.
 4. The questions, `symptoms` first, in the user's language, in the host's tappable form
-   ([hosts.md](hosts.md)). Each option's `tap` is what a tap sends back.
+   (its `host-KIND.md`, KIND from `--host`). Each option's `tap` is what a tap sends back.
 5. With `journal_ask.first`, one line: if a question does not fit or its options do not match their
    day, say so in chat.
 
-Submit `delivered` once it is sent. Nobody is reminded: an unanswered day stays blank, and the next
+Nobody is reminded: an unanswered day stays blank, and the next
 morning asks only its own questions. Today's advice never waits for answers. When a conversation
 returns to questions left open, `journal today` lists the ones still open with their words; ask
 those as written.

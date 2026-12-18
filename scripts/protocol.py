@@ -143,8 +143,9 @@ _INPUT["setup_verified"] = {
                             "is complete.",
                             "token.kept false: it read the Bridge token only from this machine's file, which a run "
                             "on a new machine would not find. Say the watch needs pairing again so its token is "
-                            "kept in Secrets, which you do when they next chat (Grok and Dot in "
-                            "references/hosts.md), and that the next scheduled run checks again.",
+                            "kept in Secrets, which you do when they next chat (Bridge token in "
+                            "references/host-grok.md or references/host-dot.md, whichever is your host), and that "
+                            "the next scheduled run checks again.",
                             "private_context_kept false: this run did not find the notes file setup made, so what "
                             "the user tells you in chat does not reach scheduled cards on this host. Say so in one "
                             "sentence: those cards rest on Garmin data.",

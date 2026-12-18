@@ -1,33 +1,8 @@
-# Host differences
+# Meta Muse
 
-PacePal's first hosts are Grok Bot, OpenAI Dot and Meta Muse. They differ in where credentials live,
-how jobs start and what the user has to approve. Give the user only their own host's steps, and
-pass its kind to `pair --host KIND` and `setup`.
+Pass `--host muse` to `onboarding`, `pair` and `setup`.
 
-| | Grok Bot (`grok`) | OpenAI Dot (`dot`) | Meta Muse (`muse`) |
-| --- | --- | --- | --- |
-| Garmin key | Secrets: `GARMIN_PERSONAL_API_KEY` | Secrets: `GARMIN_PERSONAL_API_KEY` | A custom connector; `brief.py` gets a token instead (below) |
-| Bridge token | Secrets: `WRIST_BRIDGE_TOKEN` | Secrets: `WRIST_BRIDGE_TOKEN` | The file `pair --wait` writes |
-| Jobs | Routines | Scheduled tasks | Scheduled tasks and one hook |
-| Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
-| User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
-| Daily questions | One question card holding every question | The options listed; a reply of numbers or words | One question per message with tappable options (below) |
-
-On Grok and Dot each run can start on a fresh machine, so issue the code with
-`pair --host KIND --print-token` and store its token in Secrets in that turn.
-
-## Grok webhook
-
-Register the Routine yourself (Grok Bot's account, 2026-12-15):
-
-```sh
-PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $ROUTINE_WEBHOOK_SECRET_AB12CD34EF56" python3 scripts/brief.py wake register
-```
-
-`AB12CD34EF56` stands for the first 12 characters of the Routine's ID, in capitals. Never print
-the key. Editing a Routine keeps its URL and key.
-
-## Meta Muse
+Jobs are scheduled tasks and one hook, whose wake brings the workout recap.
 
 These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
 them. When Muse's own card says otherwise, follow the card.
