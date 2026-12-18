@@ -848,6 +848,11 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
         now_ts=int(now.timestamp()), fmt_time=fmt_time, host=host,
     )
+    if source == "watch" and "install" in result["unconfirmed"]:
+        result["install_note"] = (
+            "The user started from PacePal settings. Skip installation questions and checks. "
+            "The watch confirms installation automatically on its first sync."
+        )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
         seen = any(s["key"] == "pair" and (s["state"] == "done" or any(

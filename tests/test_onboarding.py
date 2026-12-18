@@ -197,6 +197,8 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--source", "watch", garmin=False)
         self.assertEqual(result["channel"], "watch")
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
+        self.assertIn("Skip installation questions", result["install_note"])
+        self.assertNotIn("install_note", self.progress("--channel", "watch", garmin=False))
         self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
 
