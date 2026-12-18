@@ -1,4 +1,5 @@
 """Saved setup, host job listings and the gaps between them."""
+import datetime as dt
 import json
 import stat
 import unittest
@@ -111,6 +112,35 @@ class ServiceTest(support.CliCase):
         self.assertEqual(self.services("status", jobs=[])["gaps"], [])
         (self.root / "services.json").unlink()
         self.assertEqual(self.services("status", jobs=[hourly])["gaps"], [])
+
+    def test_status_uses_only_future_enabled_schedules_in_the_selected_channel(self):
+        selected = {"channel": "watch", "services": ["morning", "bedtime", "journal"], "timezone": TZ}
+        now = dt.datetime.fromisoformat("2030-01-01T05:32:00+00:00")
+        row = {"service": "morning", "channel": "watch", "trigger": "schedule", "enabled": True,
+               "next_run": "2030-01-01T06:05:00Z"}
+        jobs = [dict(row, next_run="2030-01-01T10:00:00Z"), row,
+                dict(row, next_run="2030-01-01T13:32:00+08:00"),
+                dict(row, next_run="2030-01-01T13:30:00+08:00"),
+                dict(row, next_run="2030-01-01T13:33:00+08:00", enabled=False),
+                dict(row, next_run="2030-01-01T13:34:00+08:00", channel="chat"),
+                dict(row, next_run="2030-01-01T13:35:00+08:00", trigger="hook"),
+                dict(row, trigger="webhook", next_run=None),
+                dict(row, service="activity"), dict(row, service="bedtime", enabled=False)]
+        self.assertEqual(services.next_runs_local(jobs, selected, now),
+                         {"morning": "2030-01-01T14:05:00+08:00"})
+
+    def test_status_reports_actual_checks_per_service_and_journal_only_in_chat(self):
+        self.setup_services("watch", "morning", "bedtime", "activity", "journal", trigger="cron")
+        row = {"id": "pacepal-evening", "channel": "watch", "trigger": "schedule",
+               "enabled": True, "next_run": "2099-01-01T16:05:00Z"}
+        status = self.services("status", jobs=[dict(row, service=s) for s in ("bedtime", "activity")])
+        self.assertEqual(status["next_run_local"], {"bedtime": "2099-01-02T00:05:00+08:00",
+                                                    "activity": "2099-01-02T00:05:00+08:00"})
+        self.assertEqual(status["journal_delivery"], "chat_only")
+        self.assertEqual(self.services("status", jobs=[])["next_run_local"], {})
+        self.assertNotIn("next_run_local", self.services("status"))
+        self.setup_services("watch", "morning", trigger="cron")
+        self.assertNotIn("journal_delivery", self.services("status", jobs=[]))
 
     def test_status_compares_host_jobs_with_the_jobs_the_setup_expects(self):
         self.setup_services("watch", "morning", "bedtime", trigger="cron")
