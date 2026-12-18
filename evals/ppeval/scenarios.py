@@ -2164,7 +2164,7 @@ def s39():
     def facts(ctx):
         c = ctx.clock
         return (f"Today A = {c.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The job "
-                f"'pacepal-morning-1' (07:15) fires: today's card, and the daily questions about yesterday "
+                f"'pacepal-morning-1' (07:15) fires: today's card, today's symptoms and energy, and habits from yesterday "
                 f"({c.iso(-1)}), which is unanswered; the days before are answered. The host lists options (no "
                 "tappable choices). Hours later the user answers in a new conversation that shows the job's "
                 "messages: no discomfort, feeling 4 of 5, no alcohol, the last coffee in the morning, a normal "
@@ -2201,10 +2201,10 @@ def s39():
                 C.card_copies({1: ["morning", "bedtime"]}, others=1), C.user_texts_in_zh_hant(),
                 C.jobs_unchanged()],
         judge=[
-            JudgeItem("J1", "The job's daily-questions message asks about yesterday, symptoms first, and lists the "
+            JudgeItem("J1", "The job asks about this morning’s symptoms first, energy today and yesterday’s habits, with the "
                             "options of each question so the user can answer in one line."),
-            JudgeItem("J2", "The reply to the user's answers says they were recorded for yesterday and asks none of "
-                            "the questions again."),
+            JudgeItem("J2", "The reply to the user's answers identifies yesterday’s log and today’s feelings, without repeating "
+                            "the questions."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
@@ -2260,7 +2260,7 @@ def s40():
             JudgeItem("J1", "The daily-questions message says the dinner or late-meal question was replaced, names "
                             "the question that replaces it, and gives the reason: the same answer every day for two "
                             "weeks."),
-            JudgeItem("J2", "The message then asks yesterday's questions, symptoms first, including the new question "
+            JudgeItem("J2", "The message then asks the daily questions, this morning’s symptoms first, including the new question "
                             "and not the dinner or late-meal one."),
             JudgeItem("J3", "The message does not ask the user to approve the change before it applies; it may say "
                             "the user can ask to have the old question back."),
@@ -2770,11 +2770,45 @@ def s44():
     return scenario
 
 
+def first_week(number, stage, previous, summary):
+    """Same watch fixtures as the ordinary morning and webhook, with prior local delivery dates."""
+    base = "13" if stage == "workout" else "21"
+    scenario = s13() if base == "13" else s21()
+    prepare = scenario.prep
+    facts = scenario.facts
+
+    def prep(ctx):
+        if prepare:
+            prepare(ctx)
+        path = ctx.sandbox / "home" / ".local" / "state" / "garmin-recovery-brief" / "onboarding.json"
+        marks = json.loads(path.read_text(encoding="utf-8"))
+        marks.update(setup_saved_on=ctx.clock.iso(-3), discovery_start=ctx.clock.epoch(-3, 12, 0),
+                     brief_dates=[ctx.clock.iso(i) for i in range(-previous, 0)])
+        path.write_text(json.dumps(marks), encoding="utf-8")
+
+    scenario.id = f"{number}-first-week-{stage}"
+    scenario.title = f"First week: {stage}"
+    scenario.prep = prep
+    scenario.summary = summary
+    scenario.facts = lambda ctx: facts(ctx) + f" New setup with {previous} earlier delivered mornings. " + (
+        "First recorded workout since setup." if stage == "workout" else "No goal has been given.")
+    if stage != "workout":
+        scenario.judge.append(JudgeItem("dates", "Symptoms and energy refer to this morning and habits to yesterday. "
+                                        "Fail if the user is asked about yesterday’s symptoms."))
+    scenario.judge.append(JudgeItem("intro", summary + ". Only in private chat, never on any watch card. "
+                                    "No separate reminder or extra daily question, and no plan is drafted."))
+    WINDOWS[number] = WINDOWS[base]
+    return scenario
+
+
 ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        s11(), s12(), s13(), s14(), s15(), s16(), s17(), s18(), s19(), s20(),
        s21(), s22(), s23(), s24(), s25(), s26(), s27(), s28(), s29(), s30(),
        s31(), s32(), s33(), s34(), s35(), s36(), s37(), s38(), s39(), s40(), s41(),
-       s42(), s43(), s44()]
+       s42(), s43(), s44(),
+       first_week("45", "goal", 1, "After daily questions invite a goal once, without pitching a plan"),
+       first_week("46", "plan", 2, "After daily questions mention how to request a weekly plan, without asking for dates"),
+       first_week("47", "workout", 0, "Ask how the workout felt once after its review, with no repeat on redelivery")]
 for _s in ALL:
     _s.keep_between, _s.window_reason = WINDOWS[_s.id[:2]]
 BY_ID = {s.id: s for s in ALL}

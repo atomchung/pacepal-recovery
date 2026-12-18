@@ -145,6 +145,44 @@ def mark_onboarding(*, reset=(), **marks):
         return None
 
 
+def discovery_step(day, *, workout_end=None, commit=False, reserve=False):
+    """Preview or atomically advance a new installation's three mornings and first workout.
+
+    Keep only dates and one-time markers. Older installations have no start mark.
+    A failed state read/write should silence an invitation, never break a scheduled service.
+    """
+    try:
+        directory = state_dir()
+        with locked(directory / onboarding.MARKS_FILE):
+            marks = onboarding.load_marks(directory)
+            start = marks.get("discovery_start")
+            if type(start) is not int or day < marks.get("setup_saved_on", day):
+                return None
+            if workout_end is not None:
+                if workout_end < start or marks.get("first_workout_done"):
+                    return None
+                step, change = "workout", {"first_workout_done": True}
+            else:
+                dates = marks.get("brief_dates", [])
+                if not isinstance(dates, list) or len(dates) >= 3 or (dates and day <= dates[-1]):
+                    return None
+                step = ("journal", "goal", "plan")[len(dates)]
+                change = {"brief_dates": [*dates, day]}
+            # Chat jobs send before submitting. Reserve under the same lock so concurrent
+            # jobs cannot both prompt. Only a receipt can advance the morning count.
+            key = f"invited_{step}"
+            reserved = marks.get(key)
+            if commit:
+                write_private_json(directory / onboarding.MARKS_FILE, dict(marks, **change))
+            elif reserve and step != "journal" and not reserved:
+                write_private_json(directory / onboarding.MARKS_FILE, dict(marks, **{key: True}))
+            if reserved:
+                return None
+            return step
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 # ---------- tasks handed to the agent ----------
 
 TASK_SCHEMA_VERSION = 1

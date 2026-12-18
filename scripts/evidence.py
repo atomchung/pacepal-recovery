@@ -1172,7 +1172,7 @@ def daily_questions(today, explicit=None):
                                                since=for_date.isoformat()):
                 _save_set(path, personal)
                 questions, _ = journal.validate_personal(personal, journal.load_library())
-        pending = journal.open_questions(questions, by_date, for_date.isoformat())
+        pending = journal.open_questions(questions, by_date, for_date.isoformat(), today=today)
         changes = _with_prompts(journal_changes.pending_changes(personal), questions, personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None

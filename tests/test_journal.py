@@ -188,6 +188,22 @@ class CliTest(JournalCliCase):
         mode = os.stat(self.env["GARMIN_BRIEF_JOURNAL_LOG"]).st_mode & 0o777
         self.assertEqual(mode, 0o600)
 
+    def test_open_legacy_question_keeps_its_anchor_and_wording(self):
+        q = {"id": "custom", "prompt": "Yesterday?", "options": []}
+        item, = journal.open_questions([q], {}, "2026-12-02")
+        self.assertEqual((item["period"], item["observation_date"], item["prompt"]),
+                         ("previous_day", "2026-12-02", "Yesterday?"))
+
+    def test_partially_answered_legacy_card_retains_original_key(self):
+        old = [{"id": name, "prompt": name, "options": [{"value": "a", "label": "A"}]}
+               for name in ("left", "right")]
+        kept = journal._asked_day({"sets": {"old": {"questions": old}}, "latest": "old"})
+        questions = kept["sets"]["old"]["questions"]
+        entry = {"answers": {"left": "a"}, "question_digests": {"left": journal.question_digest(questions[0])}}
+        pending = journal.open_questions(questions, {"2026-12-02": entry}, "2026-12-02")
+        self.assertEqual([q["id"] for q in pending], ["right"])
+        self.assertEqual(kept["latest"], "old")
+
     def test_previous_set_across_fresh_processes(self):
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.tmp), "PACEPAL_FAILURE_REPORT": "0", **self.env}
         def cli(*args):
@@ -201,6 +217,13 @@ class CliTest(JournalCliCase):
         _, resumed = cli("today", *later)
         questions = {q["id"]: q for q in resumed["questions"]}
         self.assertNotIn("alcohol", questions)
+        current = next(q for q in first["questions"] if q["id"] == "symptoms")
+        self.assertNotIn("今早", questions["symptoms"]["prompt"])
+        self.assertTrue(current["prompt"].startswith("今早"), current)
+        self.assertEqual(first["set_digest"], resumed["set_digest"])
+        self.assertEqual(questions["symptoms"]["period"], "morning")
+        self.assertEqual(questions["late_meal"]["period"], "previous_day")
+        self.assertEqual(questions["symptoms"]["options"][0]["tap"], "2026-12-02:symptoms=none")
         self.assertEqual(questions["symptoms"]["observation_date"], "2026-12-03")
         self.assertEqual(questions["late_meal"]["observation_date"], "2026-12-02")
         code, corrected = cli("record", "--answer", "alcohol=1_2", *later)

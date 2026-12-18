@@ -225,6 +225,9 @@ Grading reads a copy of the Bridge database with secret columns removed.
 | 42-watch-set-to-miles | 07:50 | The watch is set to miles: the card for today's intervals gives any pace per mile (7:15/mi), never per km |
 | 43-french-watch | 07:50 | A French watch receives the morning recommendation and its chat copy in French |
 | 44-japanese-watch | 07:50 | A Japanese watch receives the morning recommendation and its chat copy in Japanese |
+| 45-first-week-goal | 07:50 | Second delivered morning invites a private goal after the questions |
+| 46-first-week-plan | 07:50 | Third morning introduces planning without drafting |
+| 47-first-week-workout | 08:15 | First workout feedback in chat once across duplicate events |
 
 `python3 evals/run.py list` prints the same list; each scenario's checks and judge items are in
 `evals/ppeval/scenarios.py`.

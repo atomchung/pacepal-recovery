@@ -6,6 +6,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "skip_intro": {
+      "type": "boolean",
+      "description": "Suppress the offered private chat introduction on a published card."
+    },
     "decision": {
       "enum": [
         "publish",

@@ -5,6 +5,12 @@ Read this for a `morning_chat`, `activity_chat`, `bedtime_chat`, `pairing_replac
 "Replying in chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them
 after the reading, as [journal.md](journal.md) describes.
 
+**Replies to an introduction.** A goal or workout comment is separate from daily answers.
+Keep a stated goal in the user's words as a private `other` fact. For workout feedback
+include the session date and set `--until` to that day. Say briefly what changes or stays
+the same. Do not infer a recurring schedule, a morning rating or consent to a plan.
+Leave unanswered invitations alone.
+
 **Distances and paces.** Write them in the unit the user speaks, else as the `units` of the evidence
 says, else in kilometres.
 

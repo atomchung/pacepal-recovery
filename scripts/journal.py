@@ -411,14 +411,27 @@ def matching_answers(entry, questions):
             if q["id"] in answers and hashes.get(q["id"]) == question_digest(q)}
 
 
-def open_questions(questions, by_date, for_date, *, include_answered=False):
+def open_questions(questions, by_date, for_date, *, include_answered=False, today=None):
     """The questions to ask for `for_date`, each with the date it describes (a morning question
     describes the next morning) and, per option, the tap value a question card sends back."""
     anchor = dt.date.fromisoformat(for_date)
     answered = {} if include_answered else matching_answers(by_date.get(for_date, {}), questions)
-    return [{"id": q["id"], "prompt": q["prompt"],
+    morning = anchor + dt.timedelta(days=1)
+
+    # Keep the recording key and the taps stable. Name the observation period for the
+    # assistant, including in the default symptom wording where the day is implicit.
+    def wording(q):
+        prompt = q["prompt"]
+        if q["id"] == "symptoms" and q.get("period", "previous_day") == "morning" and morning == today:
+            return {"身體有不舒服嗎？": "今早身體有不舒服嗎？",
+                    "身体有不舒服吗？": "今早身体有不舒服吗？"}.get(prompt, prompt)
+        if q["id"] == "late_meal" and q.get("period", "previous_day") == "previous_day" and morning == today:
+            return {"晚餐／宵夜？": "昨晚的晚餐／宵夜？", "晚餐／夜宵？": "昨晚的晚餐／夜宵？"}.get(prompt, prompt)
+        return prompt
+
+    return [{"id": q["id"], "period": q.get("period", "previous_day"), "prompt": wording(q),
              "options": [{**o, "tap": tap_value(for_date, q["id"], o["value"])} for o in q["options"]],
-             "observation_date": (anchor + dt.timedelta(days=1)).isoformat() if q["period"] == "morning" else for_date}
+             "observation_date": morning.isoformat() if q.get("period", "previous_day") == "morning" else for_date}
             for q in questions if q["id"] not in answered]
 
 
@@ -615,7 +628,9 @@ def _asked_day(value):
         shown = kept.get("shown", ids)
         if not isinstance(shown, list) or not all(s in ids for s in shown):
             return None
-        sets[digest] = {"questions": kept["questions"], "shown": shown}
+        # Match the defaults accepted by _asked_question without changing the saved set key.
+        questions = [{"period": "previous_day", "usual": [], **q} for q in kept["questions"]]
+        sets[digest] = {"questions": questions, "shown": shown}
     latest, delivered = value.get("latest"), value.get("delivered")
     if not isinstance(latest, str) or latest not in sets:
         return None
