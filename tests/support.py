@@ -151,6 +151,7 @@ class FakeBridge:
         self.latest_face_version = "1.1.14"
         self.morning_wait = morning_wait
         self.status_calls = 0
+        self.weekly_calls = []
         self.put_calls = []
         self.checkin_calls = []
         self.clear_calls = []
@@ -183,6 +184,9 @@ class FakeBridge:
             out["paired_at"] = self.paired_at
         out["setup_verified_at"] = self.setup_verified_at
         return out
+
+    def put_weekly(self, payload):
+        self.weekly_calls.append(payload)
 
     def set_setup(self, verified):
         self.setup_calls.append(verified)

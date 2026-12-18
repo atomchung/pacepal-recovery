@@ -50,10 +50,10 @@ class WeekTest(unittest.TestCase):
         self.assertEqual(wr.last_week(thursday), [(thursday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)])
 
 
-class SendOnlyWithFourNightsTest(unittest.TestCase):
-    def test_three_nights_send_nothing(self):
+class SleepCoverageTest(unittest.TestCase):
+    def test_partial_sleep_still_sends(self):
         data = nights(35, skip=LAST_WEEK[:4])
-        self.assertIsNone(wr.review(MONDAY, data))
+        self.assertEqual(wr.review(MONDAY, data)["sleep_nights"], 3)
 
     def test_four_nights_send_it(self):
         data = nights(35, skip=LAST_WEEK[:3])
@@ -61,10 +61,10 @@ class SendOnlyWithFourNightsTest(unittest.TestCase):
         self.assertEqual(result["sleep_nights"], 4)
         self.assertEqual(result["week"], {"from": "2026-12-07", "to": "2026-12-13"})
 
-    def test_this_mornings_night_is_not_last_week(self):
+    def test_monday_morning_counts_as_sunday_night(self):
         data = nights(35, skip=LAST_WEEK[:4])
         data[MONDAY.isoformat()] = {"sleep_minutes": 400}
-        self.assertIsNone(wr.review(MONDAY, data))
+        self.assertEqual(wr.review(MONDAY, data)["sleep_nights"], 4)
 
 
 class SectionsTest(unittest.TestCase):
@@ -86,6 +86,8 @@ class SectionsTest(unittest.TestCase):
         data = nights(35)
         for day in LAST_WEEK:
             data[day].update(sleep_minutes=360, hrv=50, resting_hr=50)
+        data[MONDAY.isoformat()] = {"sleep_minutes": 360}
+        data[LAST_WEEK[0]]["sleep_minutes"] = 420
         body = wr.review(MONDAY, data)["sections"][1]
         sleep = body["sleep_minutes"]
         self.assertEqual((sleep["week_avg"], sleep["nights"]), (360, 7))
