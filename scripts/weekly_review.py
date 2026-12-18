@@ -7,7 +7,7 @@ It covers last week, Monday to Sunday, and includes Sunday night through Monday 
    whether the user still trained hard on days of low recovery (from the recovery scores the watch
    cards carried; the review says when a score was still calibrating);
 3. journal: days with symptoms, and one result for each question that can be compared;
-4. next_week: one sentence on next week; with a plan, last week's completed and missed sessions.
+4. next_week: one sentence on next week; with a plan, last week's recorded and missed sessions.
 
 It is recomputed from Garmin and the journal every time; nothing here is stored.
 """
@@ -186,7 +186,7 @@ def journal_section(week, questions, by_date, link_entries=None, nights=None):
 
 
 def plan_week(week, sessions):
-    """Last week's planned sessions that were completed and missed; None without a plan."""
+    """A match establishes the sport and date, not the prescribed effort or intervals."""
     if not sessions:
         return None
     in_week = [s for s in sessions if s.get("date") in week and s.get("sport") != "rest"]
@@ -194,7 +194,10 @@ def plan_week(week, sessions):
         return None
     pick = lambda statuses: [{"date": s["date"], "title": s.get("title") or s.get("sport")}
                              for s in in_week if s.get("status") in statuses]
-    return {"completed": pick(("completed", "completed_different_sport")), "missed": pick(("missed",))}
+    matched = [{"date": s["date"], "sport": s["sport"], "actual_minutes": s.get("actual_minutes")}
+               for s in in_week if s.get("status") == "completed" and s.get("sport")]
+    return {"recorded": matched, "missed": pick(("missed",)),
+            "different_sport": pick(("completed_different_sport",))}
 
 
 def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_range=None,
