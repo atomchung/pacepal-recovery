@@ -5,9 +5,11 @@ weekly records could not be read. Keep the journal independent. Opening or refre
 does not answer or skip a question.
 
 For `page` Space (Muse) or Page (Grok), use the user's existing private PacePal weekly page.
-Only on confirmed first use, install assets/weekly-review/index.html once with the host's private
-storage exposed as window.PacePalSource.listWeeklyReports(). Muse needs a fullstack Space with
-an owner-scoped upsertWeeklyReport keyed by weekStart. Grok needs data-only updates. Keep the page private. A public link exposes health data.
+On confirmed first use, use assets/weekly-review/index.html as the layout and data contract.
+Muse needs a fullstack Space with window.PacePalSource.listWeeklyReports() and an owner-scoped
+upsertWeeklyReport keyed by weekStart. For a native Grok Page, reproduce the same sections,
+week picker and missing values with native components bound to one `reports` data slot.
+Keep the page private. Verify the rendered values separately from the write receipt.
 If identity, privacy, compatibility or complete reads cannot be verified, use chat alone.
 
 For private pages run `python3 scripts/weekly_page.py TASK_ID` with JSON on stdin.
@@ -19,6 +21,7 @@ Only the report projection belongs on the page. Never copy private answers into 
 - Muse: include `complete:true` and the full `reports` list. On upsertWeeklyReport write report,
   read back and run again. Link on verified.
 - Grok: set PACEPAL_GROK_STORE to the same Bot-private persistent directory each run.
+  Require host confirmation of private storage. If only shared storage is available, use chat alone.
   Use newEmptyPage=true only immediately after creating a new blank private Page. Missing history
   on an existing Page means stop. The Page source can contain outdated initial values.
   On replaceData put reports into the fixed page's data slot without changing its layout.

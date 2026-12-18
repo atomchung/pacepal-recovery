@@ -2,8 +2,7 @@
 
 ## What the host needs
 
-PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and private credential
-storage. If one is missing, say so before asking for a key.
+Check for Python 3.9+, Git, outbound HTTPS and private credential storage before asking for a key. Report any gaps.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
 `python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
@@ -41,8 +40,9 @@ host job IDs. Keep credentials, codes and health readings out.
 2. The user creates a key and saves it as the `onboarding` steps say.
 3. Run `check`. The key works when it returns `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
-path: while the watch pairs). A user who wanted one reading is done.
+Give the first reading in chat from `morning --preview`, including while the watch pairs.
+Compare sleep, HRV and resting heart rate with the user's ranges and suggest one activity.
+A user who wanted one reading is done.
 
 ## Pair the watch
 
@@ -51,10 +51,9 @@ The watch path needs the PacePal face with AI Assistant Mode. Without it, offer 
 1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
    `site` if the link has `from=site`; `watch` for PacePal's settings message; else none.
    `next.say` says where to type it.
-2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow it two
-   minutes. Each result's `next` gives what to tell the user and the command to run next: now, or
-   after the user answers its `reply_options`. Repeat until `stage` is `test_card_seen`. Say pairing
-   is done only then. When the user lost the code, or it expired, run `pair --new`.
+2. Run `pair --wait` (allow two minutes). Follow each `next` message and command now or after
+   the user's `reply_options` answer. Repeat, describing the pending step (「等手錶收卡」).
+   Confirm pairing only at `stage: test_card_seen`. For lost or expired codes run `pair --new`.
 3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
    tasks as in SKILL.md. Write no onboarding text on cards.
 
