@@ -47,6 +47,9 @@ class SetupVerifiedTest(support.CliCase):
         self.assertEqual(evidence["card_tasks"], [result["tasks"][0]["task_id"]])
         self.assertEqual(evidence["token"], {"read_from": "file", "kept": True})
         self.assertEqual(self.report(result)["guide"], "references/setup.md")
+        instructions = str(self.report(result)["input"])
+        self.assertIn("published the card for watch sync", instructions)
+        self.assertIn("watch receipt is unconfirmed", instructions)
         self.assertEqual(self.bridge.status_calls, 1)  # the report reuses the run's status read
 
     def test_telling_the_user_verifies_setup_on_bridge_and_later_runs_stay_quiet(self):

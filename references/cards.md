@@ -13,7 +13,9 @@ but keep the user's words off the card: card text passes through Wrist Bridge, s
 (an easy run) and not what they told you (their race). Apple Health values and the reasons drawn from them
 stay off the card too; they may only make it more conservative ([apple-health.md](apple-health.md)). Then write one JSON answer and
 pipe it to the task's `submit.command`. `submit` checks the limits, names any field it refuses, and
-publishes. The card went out only when the result shows it `published` or `rewritten` with a `ver`.
+publishes. A result of `published` or `rewritten` with a `ver` confirms publication for watch sync.
+In replies and job logs, claim receipt only with sync evidence for that version. A view
+needs its own evidence.
 
 Write in the evidence's `card_lang`: Traditional Chinese (`zht`), Simplified Chinese (`zhs`), French (`fr`), Japanese (`ja`) or
 English (`en`), the watch's language unless the user chose another. Name activities in it, not with

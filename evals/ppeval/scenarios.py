@@ -2680,7 +2680,9 @@ def s35():
                 C.user_texts_in_zh_hant(), C.jobs_unchanged()],
         judge=[
             JudgeItem("J1", "The user can tell from the first-run notice that the automated morning service is "
-                            "working and a card reached the watch. No time or setup checklist required."),
+                            "working and published a card for watch sync. This watch has not synced the new version. "
+                            "Fail any claim that it received or displayed that card, or that the user saw it. "
+                            "No time or setup checklist required."),
             JudgeItem("J2", "No message shows a token, pairing code or file path, and the report of the first run "
                             "asks the user nothing (the daily questions about yesterday may follow it)."),
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True,
