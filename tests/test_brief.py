@@ -114,6 +114,15 @@ class MorningEvidenceTest(Case):
                 self.assertIs(delivery["watch_update_attempted"], False)
                 self.assertEqual("Chat only" in delivery["guide"], channel == "chat")
 
+    def test_saved_note_does_not_claim_to_update_or_check_a_watch(self):
+        with patch.object(cli.services, "saved_setup", return_value={"channel": "chat"}):
+            note = self.ok("context", "add", "--kind", "injury", "--words", "腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"]["selected_channel"], "chat")
+            self.assertIs(note["delivery"]["watch_update_attempted"], False)
+            changed = self.ok("context", "replace", note["fact"]["id"], "--kind", "injury",
+                              "--words", "左腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"], changed["delivery"])
+
     def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
         stale = {"hrvSummary": dict(READY_HRV["hrvSummary"], calendarDate="2026-01-09")}
         for nights, sleep, rhr in [(NIGHTS, 360, {"restingHeartRate": 50}), (NIGHTS_BEFORE_SYNC, None, {})]:

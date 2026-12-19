@@ -130,6 +130,19 @@ def run_apple_health(args):
     raise config_error(f"unknown apple-health command: {cmd}")
 
 
+def local_delivery():
+    """Describe the saved service without guessing whether a watch is paired."""
+    saved = services.saved_setup()
+    channel = saved["channel"] if saved else None
+    return {
+        "selected_channel": channel,
+        "watch_update_attempted": False,
+        "guide": ("Chat only. Answer here without a watch update or pairing advice."
+                  if channel == "chat" else
+                  "This command did not check or update a watch. Only a separate watch request can report its result."),
+    }
+
+
 def run_context(args):
     """The user's private notes: list, add, replace, remove (private_context)."""
     now = parse_now(args.now, timezone_or_utc(args.tz))
@@ -141,8 +154,10 @@ def run_context(args):
         return private_context.remove(now, args.fact_ids, remove_all=args.remove_all)
     fields = {"words": args.words, "said_on": args.said_on, "starts": args.starts, "until": args.until}
     if args.context_command == "add":
-        return private_context.add(now, kind=args.kind, **fields)
-    return private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+        result = private_context.add(now, kind=args.kind, **fields)
+    else:
+        result = private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+    return dict(result, delivery=local_delivery())
 
 
 def run_journal(args):
