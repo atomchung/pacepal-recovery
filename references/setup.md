@@ -86,7 +86,8 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Confirm the daily updates, wake time and how to change or stop them. Skip the list of jobs.
+Confirm the daily updates, wake time and how to change or stop them. Skip the job list.
+Leave weekly plans out of setup unless the user asks.
 For daily chat, include an invitation in their language:「隨時在這裡問『今天恢復如何？』就能看。」
 For the watch, mention on-demand advice and the first run report. Ask only what `next` asks.
 
