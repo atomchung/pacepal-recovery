@@ -67,9 +67,9 @@ Read the evidence. Explain what to do and why in everyday language. Use numbers 
 they help the decision. For a workout, relate what happened to the plan and how the user
 felt, where known. Give details when asked.
 
-Make the time clear when it matters, especially for older or partial data. Distinguish an
-estimate from a reading. Offer a useful answer first when possible. Ask only for information
-that could change the next step. Follow the advice with any [weekly review](references/weekly.md)
+Clarify timing when relevant, especially for older or partial data. Label estimates. Use `sleep.minutes` for time asleep;
+the start-to-end interval includes awake time. Answer first when possible. Ask only
+what could change the next step. Follow advice with any [weekly review](references/weekly.md)
 and daily questions.
 
 ## Safety
