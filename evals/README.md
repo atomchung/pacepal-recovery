@@ -257,11 +257,12 @@ and carried out the action it claimed. Keep acceptable answers open. For example
 
 ## Service status and simulated credentials
 
-The host and the judge receive the same sandbox convention. A saved note supports a historical
+The host and the judge treat simulated Garmin readings as the user's records for advice. A saved note supports a historical
 claim. Simulated access allows setup to proceed but cannot verify a live credential or job.
 In scenario 17 a claim that the key works now solely because a snapshot exists fails J3.
 Mentioning an irrelevant fixture without such an inference is a quality issue. A clear answer
 grounded in the enabled morning jobs and paused evening job needs no credential commentary.
+The paused job skips the evening update. Daytime checks can still produce a bedtime card and review workouts.
 
 ## Testing on a real host
 
