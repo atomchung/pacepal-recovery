@@ -1,12 +1,11 @@
 # Chat replies
 
 Read this for a `morning_chat`, `activity_chat`, `bedtime_chat`, `pairing_replaced` or
-`job_blocked` task, or a bedtime question. Write chat messages in the shape from SKILL.md's
-"Replying in chat". A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them
+`job_blocked` task, or a bedtime question. A `morning_chat` task that carries `weekly_review` or `journal_ask` adds them
 after the reading, as [journal.md](journal.md) describes.
 
 **Replies to an introduction.** A goal or workout comment is separate from daily answers.
-Keep a stated goal in the user's words as a private `other` fact. For workout feedback
+Keep the meaning of the user's goal as a private `other` fact. For workout feedback
 include the session date and set `--until` to that day. Say briefly what changes or stays
 the same. Do not infer a recurring schedule, a morning rating or consent to a plan.
 Leave unanswered invitations alone.
@@ -15,8 +14,8 @@ Leave unanswered invitations alone.
 says, else in kilometres.
 
 **A fact to check.** A fact in `private_context` marked `review: true` has had no end date for a
-week. Put its `question` at the end of the message, before any weekly review or daily questions,
-in the language of the conversation. It is asked once; with no answer the fact simply expires.
+week. Check once in natural language whether it still applies. The expiry date is for internal
+use. For past injuries, follow Safety in SKILL.md.
 
 ## Another assistant took over the watch
 
@@ -34,22 +33,19 @@ card reaches the watch until then. By `evidence.reason`:
 - `garmin_key_rejected`: Garmin no longer accepts the Personal API key, for example after the user
   deleted or recreated it. The user creates a new key and saves it as the `onboarding` steps say.
 - `garmin_key_missing`: this machine has no Garmin key. The same steps fix it.
-- `token_missing` or `token_rejected`: the watch is not paired with this assistant: the code was
-  never entered, expired, or the pairing was lost. Offer a new code with `pair`, or to stop the daily
-  jobs (`teardown --all`, then delete them).
+- `token_missing` or `token_rejected`: this run cannot use the watch connection. Offer to
+  pair again. Issue a code with `pair` if they agree.
 
-Tell the user once, in plain words in their language, what stopped and how to fix it.
-A new Garmin key takes effect on the next run. Give a time only from a verified schedule.
+Tell the user once what stopped and offer a practical next step. Keep technical details in
+the job log. A future check is not proof of recovery. Give times only from verified schedules.
 
 ## A morning without last night's data
 
-With `no_overnight_data` in a `morning_chat` task, last night's sleep has not reached Garmin. Say so
-first, without saying whether the watch was worn, then give today's advice from training load,
-yesterday's workouts and the plan.
+With `no_overnight_data`, explain that last night's data is missing without guessing why.
+Use available activities, training load and plans for today's suggestion.
 
-With `sleep_update`, that sleep arrived after this message went out. Open by saying it has arrived,
-then give the updated advice for the rest of the day, counting `today_activities` as done. If the user
-said they feel unwell, the advice stays rest.
+With `sleep_update`, explain how the new data affects the rest of the day. Count
+`today_activities` as done. If the user said they feel unwell, the advice stays rest.
 
 ## Bedtime
 

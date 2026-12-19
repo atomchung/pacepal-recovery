@@ -32,23 +32,17 @@ Only the report projection belongs on the page. Never copy private answers into 
 
 On failure or textOnly give the full report in chat. Retry only the page without resending chat.
 
-Use report.summary and its delta for displayed totals and differences. Include the date range, coverage and missing data.
-Write the available sections briefly:
+Use report.summary and its delta for totals and differences. Keep the full report available.
+In chat, make the week clear and choose the findings that change what the user can do next.
+Use the available sections:
 
-1. `conclusion`: one short sentence on its own line, without figures. Put all numbers in the body.
-   Lead with comparable progress or a sustained recovery deviation, for example
-   「這週睡眠穩定，但恢復指標連續偏離平常範圍。」 More minutes alone do not establish progress.
-2. `body`: Put any activity totals here, before the next-week focus. Include sleep, HRV and resting HR against the user's range (`nights_below`/`nights_above` of
-   its `nights`) and the week before. For each `recovery.trained_hard_on` date, name the
-   activity from report.days and say the load was high despite low recovery. With `calibrating`, say the
-   score was still calibrating.
-3. `journal`: the days with symptoms, naming each `label`. With `score_vs_feel`, one sentence on how many of its `days`
-   the score agreed with how the user felt, naming each `opposite` day, for example「7 天裡分數和你的
-   體感 5 天一致；週三分數 82，你說 1 很差」; say a `calibrating` score was still calibrating. Then one
-   sentence per comparison. A comparison shows an association, never a cause.
-4. `next_week`: always close the review with one sentence on next week’s focus, even without a plan. With `plan`, first
-   report recorded sports and durations, missed sessions and substitutions. A sport match
-   alone cannot confirm the planned intensity, intervals or sets.
+1. `conclusion`: lead with a meaningful comparison or pattern. More minutes alone do not prove progress.
+2. `body`: relate recorded activity to recovery and the user's own history. Explain missing
+   coverage or calibration when it changes the interpretation. Check high loads on low recovery days.
+3. `journal`: highlight useful contrasts with how the user felt. Treat associations as clues,
+   not causes. Keep sensitive details in chat.
+4. `next_week`: suggest a practical focus. Respect the accepted plan and distinguish recorded
+   activity from completing a specific prescription. A matching sport alone is insufficient.
 
 In private chat, relate the recorded week to an active goal in `private_context` only
 when those records measure the goal. If the goal is two walks and two walks were recorded,

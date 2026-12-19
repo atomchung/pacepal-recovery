@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import datetime as dt
+import hashlib
 import json
 import os
 import pathlib
@@ -69,6 +70,14 @@ def cmd_list(_args):
     return 0
 
 
+def rubric_digest():
+    """Compare only like-for-like tasks, fixtures, grading code and judge instructions."""
+    digest = hashlib.sha256()
+    for name in ("scenarios", "fixtures", "checks", "judge", "runner"):
+        digest.update((HERE / "ppeval" / (name + ".py")).read_bytes())
+    return digest.hexdigest()
+
+
 def cmd_run(args):
     repo = pathlib.Path(args.repo).resolve()
     if not (repo / "SKILL.md").is_file() or not (repo / "scripts" / "brief.py").is_file():
@@ -89,13 +98,15 @@ def cmd_run(args):
     repo_head, repo_dirty = git_head(repo)
     bridge_head, _ = git_head(bridge_dir) if bridge_dir else (None, None)
     started = time.time()
-    meta = {"repo": str(repo), "repo_head": repo_head, "repo_dirty": repo_dirty,
+    meta = {"rubric": rubric_digest(), "repo": str(repo), "repo_head": repo_head, "repo_dirty": repo_dirty,
             "bridge_dir": str(bridge_dir) if bridge_dir else None, "bridge_head": bridge_head,
             "models": models, "judge_model": args.judge_model, "repeat": args.repeat,
             "scenarios": [s.id for s in chosen], "claude_version": claude_version(),
             "started_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "argv": sys.argv[1:]}
     previous = report.load_meta(out)
     if previous:  # a later invocation into the same results (e.g. re-running one scenario)
+        if any(previous.get(key) != meta[key] for key in ("rubric", "judge_model")):
+            raise SystemExit("Rubric or judge changed. Start a new --out directory.")
         previous.setdefault("later_runs", []).append(meta)
         previous["models"] = list(dict.fromkeys(previous.get("models", []) + models))
         meta = previous

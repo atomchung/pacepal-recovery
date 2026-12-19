@@ -1132,11 +1132,12 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         except errors.BriefError as err:
             checks.append({"check": "bridge", "ok": False, "error": err.kind, "message": str(err)})
             # A lost token is fixed by pairing again; a CONFIG error otherwise is an old checkout.
-            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH or err.report == "token_missing"
+            steps.append("Pair the watch again with `pair` if the user agrees."
+                         if err.kind == errors.AUTH or err.report == "token_missing"
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
-    steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
-                 "the next card or summary comes" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
+    steps.append("Explain the impact, verified fixes and any remaining action in plain language. "
+                 "Give a next check time only from a verified schedule" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
                                                      "or change of watch since its last sync, say PacePal is running."))
     return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
             "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}

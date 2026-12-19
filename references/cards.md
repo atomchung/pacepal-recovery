@@ -29,8 +29,7 @@ You own today's suggestion; PacePal computes the recovery score from the user's 
   `missing`. Its pose (67+ push, 34–66 easy, 0–33 rest) is the highest the card can show, and the
   score goes on the watch's Recovery page with HRV, resting heart rate and sleep. You cannot change
   it. When it is null, write the `headline` yourself; the pose is then easy or rest. The score sees
-  only Garmin readings: a pain or symptom the user reported, today or still open in their context,
-  makes your advice easier than its pose.
+  only Garmin readings: use the Safety section of SKILL.md for symptoms and earlier injuries.
 - **`calibrating`.** True while Garmin is still setting the user's HRV range or fewer than two
   recent nights have a sleep score. Say so in `detail` and in chat, for example 「個人範圍建立中，
   分數校準中」.
@@ -41,11 +40,8 @@ You own today's suggestion; PacePal computes the recovery score from the user's 
   is not a conclusion.
 - **`suggest` or `sub`: the second face line.** Prefer `suggest` with one activity and its minutes,
   for example `{"activity": "輕鬆跑", "minutes": "30-45"}`.
-- **`detail`: one paragraph on the reader page.**
-  1. Name the two or three readings that explain today, at least one with its number. The others may be
-     short phrases the data bears out, such as 「睡眠接近需求」. The Recovery page already shows all four.
-  2. Give the suggestion.
-  3. If there is a plan, say how the planned session fits.
+- **`detail`:** Give a practical suggestion and the reason that matters most. Show how an
+  accepted session fits. The Recovery page already carries the measurements.
 - **`plan`.** Only for an accepted session that still applies today.
 
 **Without a plan.** Suggest one activity or intensity from:
@@ -67,8 +63,7 @@ gets a card: today's advice without training, as the Safety section of SKILL.md 
 `brief.py` decides on its own whether the card waits for last night's sleep. It also publishes the
 bedtime card that waited for the morning card.
 
-For example, after a long run yesterday and an hour less sleep: "比平常少睡 1 小時、HRV 52 低於你的
-58–72，今天的節奏跑改成輕鬆跑 30–40 分鐘。"
+For example, after a long run yesterday and an hour less sleep: "昨天長跑，昨晚又少睡一小時，今天的節奏跑改成輕鬆跑。"
 
 ## Refresh today's advice
 

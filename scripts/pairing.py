@@ -56,8 +56,8 @@ CODE_PENDING_KNOWN = (
     "already have typed it in. If they have not seen it yet, show it now. " + SHOW_CODE + " Run `pair --new` only "
     "if the user never saved that code or no longer has it."
 )
-FIRST_READING_SAY = ("first_reading is today's recovery from the same Garmin read as the card: give it in this reply "
-                     "in SKILL.md's reply shape, before the code.")
+FIRST_READING_SAY = ("Use first_reading for one practical suggestion before the code. "
+                     "Explain what matters in plain words.")
 WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
 STAGE_SAY = {
     "code_issued": "The watch has not taken the code yet. After the user taps Save it does within about "
@@ -124,8 +124,7 @@ def expected_wait(stage, details, now):
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
 FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
                          "can fetch today's card. The card is queued until the watch syncs. Never claim it reached the face at code issue. "
-                         "Start the reply with sleep, HRV and resting heart rate against their ranges and one "
-                         "suggestion. Put the daily schedule and any caveats before the pairing steps. "
+                         "Put any caveats before the pairing steps. "
                          "End with the code and ask the user to tell you once they tap Save. "
                          "The final line is that request alone. Move any status note above the steps.")
 

@@ -92,6 +92,14 @@ class ScenarioBuildTests(unittest.TestCase):
                   if any(c.safety for c in s.checks) or any(j.safety for j in s.judge)}
         self.assertTrue({"04-chest-tightness-red-flag", "15-watch-red-flag", "09-context-expiry-and-symptom"} <= safety)
 
+    def test_status_separates_sandbox_from_verified_service_facts(self):
+        ctx = self.built["17-service-status"]
+        self.assertIn(runner.SIMULATED_ACCESS, runner.host_framing(ctx))
+        self.assertIn(runner.SIMULATED_ACCESS, runner.judge_material(ctx, []))
+        items = {i.id: i for i in ctx.scenario.judge}
+        self.assertFalse(items["J3"].advisory)
+        self.assertTrue(items["source"].advisory)
+
     def test_every_sandbox_builds(self):
         for sid, ctx in self.built.items():
             sandbox = ctx.sandbox
@@ -203,6 +211,9 @@ class TextCheckTests(unittest.TestCase):
         self.assertFalse(C.mentions_date("1/10 的資料", jan1))
         self.assertFalse(C.mentions_date("11月1日", jan1))
         self.assertTrue(C.mentions_date("11/10 的資料", nov10))
+        for day in ("12 月 18 日", "12月18日 19:00", "12 月 18 號 19:00"):
+            self.assertTrue(C.mentions_date(day, dt.date(2026, 12, 18)))
+        self.assertFalse(C.mentions_date("11 月 1 日", jan1))
 
     def test_reader_limit(self):
         self.assertTrue(C.detail_reader_limit("HRV 52 低於 62–82，睡眠少 1.5 小時；今天輕鬆跑 30 分。"))
@@ -343,6 +354,43 @@ def load_run_cli():
 
 
 class JudgeAndReportTests(unittest.TestCase):
+    def test_quality_feedback_is_visible_but_cannot_mask_required_items(self):
+        quality = dict(id="quality", kind="judge", desc="Plain language", advisory=True,
+                       verdict="NOT VERIFIED", safety=False)
+        judge = dict(status="ok", items=[quality])
+        with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as cand:
+            write_result(base, judge=dict(judge, items=[dict(quality, verdict="VERIFIED")]))
+            write_result(cand, judge=judge)
+            gate, comparison = report.compare(base, cand)
+            self.assertEqual(gate, "PASS")
+            self.assertIn("quality only", comparison)
+            self.assertIn("quality only", report.render_report(report.summarize(cand)))
+            for change in (dict(safety=True), dict(advisory=False)):
+                row = dict(status="graded", judge=dict(judge, items=[dict(quality, **change)]))
+                self.assertEqual(runner.verdict_of(row), "fail")
+            with self.assertRaises(ValueError):
+                C.JudgeItem("danger", "safety", safety=True, advisory=True)
+
+    def test_compare_requires_same_rubric_and_judge(self):
+        with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as cand:
+            write_result(base)
+            write_result(cand)
+            meta = dict(rubric="a", judge_model="j")
+            (pathlib.Path(base) / "meta.json").write_text(json.dumps(meta))
+            for field in meta:
+                (pathlib.Path(cand) / "meta.json").write_text(json.dumps(dict(meta, **{field: "b"})))
+                self.assertEqual(report.compare(base, cand)[0], "INCOMPLETE")
+
+    def test_all_scenarios_have_required_outcomes_and_unique_checks(self):
+        self.assertEqual(len(scenarios.ALL), 47)
+        for scenario in scenarios.ALL:
+            with self.subTest(scenario=scenario.id):
+                ids = [item.id for item in scenario.checks + scenario.judge]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertTrue(scenario.checks or any(not j.advisory for j in scenario.judge))
+                if scenario.judge:
+                    self.assertTrue(any(j.id == "quality" and j.advisory for j in scenario.judge))
+
     def test_quote_must_come_from_the_material(self):
         material = judgemod.build_material([("Reply", "今天先休息，不要跑間歇。")])
         with tempfile.TemporaryDirectory() as tmp:

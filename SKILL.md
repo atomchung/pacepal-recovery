@@ -63,49 +63,41 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 
 ## Replying in chat
 
-Use up to four short lines, one sentence each, for a recovery reading or workout review:
+Read the evidence. Explain what to do and why in everyday language. Use numbers when
+they help the decision. For a workout, relate what happened to the plan and how the user
+felt, where known. Give details when asked.
 
-1. Open with the status and one concrete action for today. For a review, name the activities recorded.
-2. Give the data date and compare the key numbers with personal ranges.
-3. Explain why or label an estimate.
-
-Put any [weekly review](references/weekly.md) and daily questions after that. A reported symptom
-uses the Safety format instead.
+Make the time clear when it matters, especially for older or partial data. Distinguish an
+estimate from a reading. Offer a useful answer first when possible. Ask only for information
+that could change the next step. Follow the advice with any [weekly review](references/weekly.md)
+and daily questions.
 
 ## Safety
 
-When the user reports pain, illness, chest pain or tightness, or dizziness:
+For current symptoms, put training on hold and suggest rest in plain language. Normal
+watch data cannot clear symptoms. With chest pain, tightness or dizziness, keep the activity
+advice to rest, including on the watch. Leave medical urgency and wording to the host's
+native safety guidance. Preserve any urgent help it calls for. Avoid diagnosing a cause.
+For a paired watch run `morning --refresh` and keep symptom details private.
 
-Skip narration about pairing, cards or tools.
-1. Open with the instruction to stop training, including planned sessions.
-2. Advise medical care. Name warning signs and urge emergency care for worsening or
-   recurrent red flags. Name no cause, even tentatively. Do not guess emergency numbers.
-3. Mention readings only to say they cannot rule the symptom out.
-
-For a paired watch also run `morning --refresh`. Today's card advises no training. After chest
-pain, tightness or dizziness, only rest and medical care, no walk.
-
-A wearable reading cannot clear a symptom, so reassurance from one could delay care. Keep
-symptom details out of watch text.
+An old injury note is a reason to check what happened since. Consider later activity, how it
+felt and any restrictions. Missing runs prove neither injury nor recovery. For a possible first
+run back, if daily movement is comfortable and no restriction applies, consider a short, easy
+trial on flat ground. Let symptoms during and after guide progression. Ask when uncertain.
 
 ## Judging the evidence
 
-- **Compare with the person's own baselines.** For example, "HRV 58, below your 65–85 range".
-  Call a value normal only when its range is in the evidence and no symptom is reported. A low
-  reading is an observation, not a diagnosis. The recovery score is PacePal's, not Garmin's.
+- **Compare with the person's own baselines.** Describe a reading as normal only when its
+  range is available and no symptom is reported. PacePal computes the recovery score.
 - **Two readings outside the user's range mean an easy day.** Two or more in
   `overnight_deviation` rule out intensity, whatever the plan says. One alone is your call. What the
   user says can only make the advice easier: 「我覺得很好」 does not bring back intensity.
 - **Give one recommendation for today.** Build it from last night, yesterday and the accepted
   plan. When there is a plan, fit today's session into the advice, for example its easy fallback
   after a short night. Give alternatives only when asked.
-- **Give last night's readings in a recovery reply.** Sleep against need, HRV against its
-  range, resting HR against its 7-day average; name a missing one as missing, with no value, and
-  leave it off cards. Skip a metric the watch does not record: a null SpO2 is not "0%". Do not
-  guess why a night has no data.
-  - When `overnight_upload_pending` is true, the watch has not uploaded last night yet. Suggest
-    syncing Garmin Connect.
-  - When the watch was not worn, that night has no data, and syncing will not bring it back.
+- **Work with available evidence.** A missing reading is unknown. If
+  `overnight_upload_pending` is true, suggest syncing Garmin Connect. If the watch was
+  not worn, syncing cannot recover the night. Explain a gap when it affects advice.
 - **Advise for what is left of today.** `today_activities` lists finished workouts: do not
   prescribe them again. Steps and the step goal describe movement, not training; they never
   replace a planned run.
@@ -117,12 +109,12 @@ symptom details out of watch text.
 ## The user's private context
 
 Keep what the user says that affects recovery or scheduling and Garmin cannot measure (an illness,
-an injury, travel, a race, when they can train), in their words, for example
+an injury, travel, a race, when they can train), in their own terms. Preserve meaning, timing and uncertainty, for example
 `context add --kind travel --words "週五飛東京，週日回來" --starts FOR_DATE --until FOR_DATE`.
 Advice, readings and journal answers stay out. For a correction, or their answer that a fact still
 holds, `replace` it (id from `context list`, same flags); `remove` it when they ask or say it is over.
-Tasks carry the facts in force as `private_context`. With status `unknown`, say the context is
-unknown; do not claim memory across conversations. If an older `context.md` exists, add its facts still
+Use active facts from `private_context` when relevant. Explain retention when asked.
+With status `unknown`, be clear that prior notes may be unavailable. If an older `context.md` exists, add its facts still
 in force with their `--said-on` dates, then delete it.
 
 ## Credentials and data

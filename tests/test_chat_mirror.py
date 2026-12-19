@@ -63,9 +63,8 @@ class ChatMirrorTest(support.CliCase):
         # One message: today's card, then tonight's bedtime card that the same run put on Wrist Bridge.
         today, bedtime = result["chat_mirror"].split("\n\n")
         self.assertEqual(today.splitlines()[0], f"Today | {card['headline']}")
-        for text in (card["sub"], card["detail"], "Recovery 72/100", "HRV 70 ms", "Resting HR 50 bpm",
-                     "Sleep 6h 00m", f"Card v{card['ver']}"):
-            self.assertIn(text, today)
+        self.assertEqual(today.splitlines()[1:], [card["sub"], card["detail"], f"Card v{card['ver']}"])
+        self.assertEqual(card["recovery_data"], {"score": 72, "hrv_ms": 70, "rhr_bpm": 50, "sleep_min": 360})
         self.assertEqual(bedtime.splitlines(), [f"Bedtime | {night['headline']}", night["sub"], night["detail"],
                                                 f"Card v{night['ver']}"])
         # The evening run finds tonight's card already on Wrist Bridge and sends no second copy of it.
@@ -139,7 +138,7 @@ class ChatMirrorTest(support.CliCase):
                 "plan": "18:00 節奏跑 8K", "recovery_data": {"score": 72, "hrv_ms": 58, "rhr_bpm": 52, "sleep_min": 365}}
         self.assertEqual(orchestrator.mirror_text("morning", card, 3, "zht").splitlines(), [
             "今日建議｜恢復 72/100", "輕鬆跑 40分鐘", "昨晚睡得不錯，今天穩穩跑。", "今日課表：18:00 節奏跑 8K",
-            "恢復 72/100 · HRV 58 ms · 靜息心率 52 bpm · 睡眠 6h 05m", "卡片 v3"])
+            "卡片 v3"])
         self.assertEqual(orchestrator.mirror_text("bedtime", {"headline": "23:00 前就寝", "sub": "今晚需睡 7小时",
                                                               "detail": "今晚需睡 7小时。"}, 5, "zhs").splitlines(),
                          ["睡前｜23:00 前就寝", "今晚需睡 7小时", "今晚需睡 7小时。", "卡片 v5"])
