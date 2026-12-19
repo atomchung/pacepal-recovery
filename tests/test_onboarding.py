@@ -155,6 +155,8 @@ class OnboardingTest(unittest.TestCase):
                 found = onboarding.watch_connection(given, now)
                 self.assertEqual(found["state"], expected)
                 self.assertIn("reinstall", found["note"])
+                self.assertEqual("First sync pending" in found["note"], expected == "never_synced")
+                self.assertEqual("pair --wait" in found["note"], expected == "never_synced")
 
     def test_chat_path_without_key_starts_at_garmin_with_full_steps(self):
         result = self.progress("--channel", "chat", garmin=False)

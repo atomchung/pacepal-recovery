@@ -54,7 +54,7 @@ Keep the watch preference. A preview needs no code, schedule or channel switch.
    `next.say`'s steps, the code and a request to confirm Save.
 2. **Follow pairing.** Run `pair --wait` (allow two minutes). Follow `next` and its `reply_options`.
    When still waiting after a recheck, send the entire `reply` verbatim, with no commentary.
-   Confirm only at `test_card_seen`. On expiry repeat the request. For a lost code repeat with `--new`.
+   Recheck even after “I see it”. Confirm only at `test_card_seen`. On expiry repeat the request. For a lost code repeat with `--new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
 **Keep the token.** A private file shared with future jobs suffices. Only fresh machines need

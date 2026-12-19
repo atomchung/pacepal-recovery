@@ -217,7 +217,12 @@ def watch_connection(status, now):
     age = max(0, int(now.timestamp() - synced) // 60) if type(synced) is int else None
     limit = SYNC_RECENT_NIGHT_MINUTES if QUIET_HOURS[0] <= now.hour < QUIET_HOURS[1] else SYNC_RECENT_MINUTES
     state = "never_synced" if linked is False else "recent" if linked and age <= limit else "unconfirmed"
-    return {"state": state, "minutes_since_sync": age, "note": CONNECTION_NOTE}
+    note = CONNECTION_NOTE
+    if state == "never_synced":
+        note = ("First sync pending. Acknowledge what the user sees without confirming this card or setup. "
+                "Explain that the watch has not synced since pairing. During setup recheck with pair --wait "
+                "and follow its next step even if the user reports seeing a card. " + note)
+    return {"state": state, "minutes_since_sync": age, "note": note}
 
 
 def _cards(status):
