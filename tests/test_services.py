@@ -202,6 +202,11 @@ class ServiceTest(support.CliCase):
         self.assertEqual(result["activity_receipts_by_date"], {"2030-01-02": 2})
         self.assertEqual(result["card_receipts"]["day"]["views"], 0)
         self.assertNotIn("private", str(result))
+        self.assertEqual(result["card_receipts"]["day"]["watch_receipt"], "unconfirmed")
+        status["last_sync_at"] = 1893542400
+        self.assertEqual(commands.watch_receipts(status)["card_receipts"]["day"]["watch_receipt"], "unconfirmed")
+        status["cards"]["day"]["views"] = 1
+        self.assertEqual(commands.watch_receipts(status)["card_receipts"]["day"]["watch_receipt"], "view_reported")
 
 
 if __name__ == "__main__":

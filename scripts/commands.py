@@ -32,7 +32,7 @@ from errors import done
 from evidence import (hhmm, journal_answers_path, journal_saved_path, journal_set_lock, load_journal_set, parse_hhmm, parse_now,
                       sleep_history, timezone, timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
-from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
+from pairing import (FIRST_CARDS_SAY, awaiting_first_card, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
                      test_card_ref, wake_question)
 
 
@@ -435,6 +435,7 @@ def watch_receipts(status):
                     or card["ver"] < 1 or type(card.get("views")) is not int or card["views"] < 0):
                 raise errors.BriefError(errors.TRANSIENT, "invalid card receipt from Wrist Bridge")
             versions[slot] = {key: card.get(key) for key in ("for_date", "ver", "views")}
+            versions[slot]["watch_receipt"] = "view_reported" if card["views"] else "unconfirmed"
     receipts = status.get("activity_receipts")
     counts = None
     if receipts is not None:
@@ -446,7 +447,9 @@ def watch_receipts(status):
                 raise errors.BriefError(errors.TRANSIENT, "invalid workout receipt from Wrist Bridge")
             day = receipt["for_date"]
             counts[day] = counts.get(day, 0) + 1
-    return {"card_receipts": versions, "activity_receipts_by_date": counts}
+    return {"card_receipts": versions, "activity_receipts_by_date": counts,
+            "receipt_note": ("Card versions identify publications on Bridge. A recent connection or sync time "
+                             "cannot confirm a matching card sync. With zero views, receipt remains unknown.")}
 
 PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", "internal_error")
 
@@ -733,6 +736,8 @@ def watch_status(args, bridge_factory=None):
     synced = status.get("last_sync_at")
     return {"kind": "watch_status", "paired": True, "watch_linked": onboarding.watch_linked(status),
             "setup_verified": type(status.get("setup_verified_at")) is int,
+            **({"setup_next": "For a first-card reply run pair --wait now and follow next, including any wake question."}
+               if awaiting_first_card(args.token_file) else {}),
             **wake_status_fields(status), **(watch_receipts(status) if args.receipts else {}),
             "connection": onboarding.watch_connection(status, parse_now(None, tz)),
             "app_version": status.get("app_version"), "last_sync_at": synced,

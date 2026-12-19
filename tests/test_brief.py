@@ -1272,6 +1272,9 @@ class LocalBridgeServerTest(Case):
         first = self.ok("watch-status", "--tz", TZ, bridge=lambda: client,
                         garmin=lambda: self.fail("watch-status must not read Garmin"))
         self.assertEqual((first["app_version"], first["last_sync_local"], first["watch_linked"]), (None, None, False))
+        with patch("commands.awaiting_first_card", return_value=True):
+            pending = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
+        self.assertIn("pair --wait", pending["setup_next"])
         payload.update(app_version="1.1.2", last_sync_at=86400)
         second = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
         self.assertEqual(second.pop("connection")["state"], "never_synced")
@@ -1284,7 +1287,7 @@ class LocalBridgeServerTest(Case):
         third = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
         # Linked once, decades ago: history, not a link that works now.
         self.assertEqual((third["watch_linked"], third["connection"]["state"]), (True, "unconfirmed"))
-        self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 3)
+        self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 4)
 
 
 class AgentHostAndFailureReportTest(Case):
