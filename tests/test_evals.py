@@ -17,6 +17,7 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "evals"))
 
+import check_locales  # noqa: E402
 from ppeval import agent as agentmod  # noqa: E402
 from ppeval import bridge as bridgemod  # noqa: E402
 from ppeval import checks as C  # noqa: E402
@@ -25,6 +26,35 @@ from ppeval import fixtures, hostkit  # noqa: E402
 from ppeval import judge as judgemod  # noqa: E402
 from ppeval import report, runner, sandbox, scenarios  # noqa: E402
 from ppeval.agent import TurnResult  # noqa: E402
+
+
+class ScriptedLanguageTests(unittest.TestCase):
+    def test_five_pairings_without_changing_the_model_scenarios(self):
+        normal = scenarios.select(["21"])[0]
+        before = normal.watch_lang, normal.env
+        cases = list(check_locales.cases(True))
+        self.assertCountEqual([s.watch_lang for s in cases], ["eng", "zht", "zhs", "fre", "jpn"])
+        self.assertTrue(all(s.env(None)["GARMIN_BRIEF_LANG"] is None for s in cases))
+        self.assertEqual((normal.watch_lang, normal.env), before)
+        self.assertEqual([s.watch_lang for s in check_locales.cases(False)], ["fre", "jpn"])
+
+    def test_wrong_script_and_stale_chat_are_rejected(self):
+        detail = "睡了 7小時。"
+        card = dict(headline="恢復 79/100", sub="跑步 30分鐘", detail=detail, ver=2)
+        night = dict(headline="23:00 前就寢", sub="今晚提早 20分", detail="23:00 前關燈。", ver=3)
+        mirror = (f"今日建議｜恢復 79/100\n跑步 30分鐘\n{detail}\n卡片 v2\n\n"
+                  "睡前｜23:00 前就寢\n今晚提早 20分\n23:00 前關燈。\n卡片 v3")
+        check_locales.check_delivery("zht", card, detail, mirror, night)
+        for altered in (mirror.replace("建議", "建议"), mirror.replace("分鐘", "分钟"),
+                        mirror.replace("v2", "v1"), mirror.replace("睡前", "Bedtime"),
+                        mirror.replace("v3", "v2"), mirror.split("睡前｜")[0] + "睡前｜"):
+            with self.assertRaises(RuntimeError):
+                check_locales.check_delivery("zht", card, detail, altered, night)
+        with self.assertRaises(RuntimeError):
+            check_locales.check_delivery("zht", dict(card, headline="恢复 79/100"), detail, mirror, night)
+        with self.assertRaisesRegex(RuntimeError, "bedtime card language"):
+            check_locales.check_delivery("zht", card, detail, mirror.replace("關燈", "关灯"),
+                                         dict(night, detail="23:00 前关灯。"))
 
 
 class LocalizedMorningTests(unittest.TestCase):
