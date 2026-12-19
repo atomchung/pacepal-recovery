@@ -137,9 +137,10 @@ _INPUT["setup_verified"] = {
                             "message in their language.",
                             "Explain the result (outcome) and what comes next in plain words. "
                             "A scheduled check (retry_at) is not a delivery guarantee.",
-                            "When a submit confirms publication, tell them the automatic check published the "
-                            "card for watch sync. Without a matching sync receipt say watch receipt is unconfirmed. "
-                            "A pending card task alone proves no publication.",
+                            "Use only the actual submit result for card delivery in this first-run notice. "
+                            "When publication succeeds, say the automatic check published the card for watch "
+                            "sync and receipt is unconfirmed. Stop there for delivery. Skip connection checks "
+                            "and sync history. A pending task alone proves no publication.",
                             "token.kept true: it found the watch's pairing where scheduled runs keep it, so setup "
                             "is complete.",
                             "token.kept false: it read the Bridge token only from this machine's file, which a run "

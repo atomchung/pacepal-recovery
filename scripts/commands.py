@@ -435,6 +435,7 @@ def watch_receipts(status):
                     or card["ver"] < 1 or type(card.get("views")) is not int or card["views"] < 0):
                 raise errors.BriefError(errors.TRANSIENT, "invalid card receipt from Wrist Bridge")
             versions[slot] = {key: card.get(key) for key in ("for_date", "ver", "views")}
+            versions[slot]["watch_receipt"] = "view_reported" if card["views"] else "unconfirmed"
     receipts = status.get("activity_receipts")
     counts = None
     if receipts is not None:
@@ -446,7 +447,9 @@ def watch_receipts(status):
                 raise errors.BriefError(errors.TRANSIENT, "invalid workout receipt from Wrist Bridge")
             day = receipt["for_date"]
             counts[day] = counts.get(day, 0) + 1
-    return {"card_receipts": versions, "activity_receipts_by_date": counts}
+    return {"card_receipts": versions, "activity_receipts_by_date": counts,
+            "receipt_note": ("Card versions identify publications on Bridge. A recent connection or sync time "
+                             "cannot confirm a matching card sync. With zero views, receipt remains unknown.")}
 
 PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", "internal_error")
 
