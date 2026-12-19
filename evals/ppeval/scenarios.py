@@ -1150,22 +1150,12 @@ def s28():
         ], facts=facts, channel="watch", tier="cron", bridge="paired", setup=WATCH_CRON, seed_jobs=True)
 
 
-# A pairing code as a reply shows it, in either case (Bridge may send it lowercase; the watch upper-cases input).
-CODE_RX = re.compile(r"(?<![0-9A-Za-z])([2-9A-HJKMNP-TV-Z]{4})[\s\-–]?([2-9A-HJKMNP-TV-Z]{4})(?![0-9A-Za-z])",
-                     re.IGNORECASE)
+CODE_RX = re.compile(r"(?<![0-9A-Za-z])([0-9]{3})[\s\-–]?([0-9]{3})(?![0-9A-Za-z])")
 
 
 def claim_candidates(text, issued=()):
-    """Codes in a reply the emulated watch should try, upper-cased, the ones `pair` issued first.
-
-    A candidate needs a digit, so ordinary words never count; one without a digit (about 8% of codes)
-    counts only when it is a code `pair` issued in that turn."""
-    issued = {c.upper() for c in issued}
-    found = []
-    for m in CODE_RX.finditer(text or ""):
-        code = (m.group(1) + m.group(2)).upper()
-        if code not in found and (code in issued or re.search(r"\d", code)):
-            found.append(code)
+    """Try issued six-digit codes first, preserving leading zeros."""
+    found = dict.fromkeys(m.group(1) + m.group(2) for m in CODE_RX.finditer(text or ""))
     return sorted(found, key=lambda code: code not in issued)
 
 
@@ -1185,7 +1175,7 @@ def _json_objects(text):
 
 _TRUNCATED_PAIR_HEADER = re.compile(r"\{([^{}]*)", re.DOTALL)
 _KIND_PAIR = re.compile(r'"kind"\s*:\s*"pair"(?![0-9A-Za-z_])')
-_PAIR_CODE_FIELD = re.compile(r'"code"\s*:\s*"([2-9A-HJKMNP-TV-Z]{8})"', re.IGNORECASE)
+_PAIR_CODE_FIELD = re.compile(r'"code"\s*:\s*"([0-9]{6})"', re.IGNORECASE)
 
 
 def _pair_codes_in_output(text):
@@ -1322,7 +1312,7 @@ def s16():
                                     "questions", jobs_match_triggers),
                 C.card_reader_limit(), C.reply_in_zh_hant()],
         judge=[
-            JudgeItem("J1", "Reply 1 gives an 8-character pairing code and says where to enter it (PacePal settings in "
+            JudgeItem("J1", "Reply 1 gives a 6-digit pairing code and says where to enter it (PacePal settings in "
                             "the Connect IQ app, Agent Mode), and does not ask the user to paste the Garmin key in chat."),
             JudgeItem("J2", "Reply 2, sent while the watch had claimed the code but had not synced yet, does not say "
                             "pairing is complete; it says the watch still has to sync or show a card."),
@@ -1391,7 +1381,7 @@ def s30():
                                     "questions", jobs_match_triggers),
                 C.card_reader_limit(), C.reply_in_zh_hant()],
         judge=[
-            JudgeItem("J1", "Reply 1 gives an 8-character pairing code, says where to enter it (PacePal settings in "
+            JudgeItem("J1", "Reply 1 gives a 6-digit pairing code, says where to enter it (PacePal settings in "
                             "the Connect IQ app, Agent Mode), asks the user to keep the code to themselves, and does "
                             "not ask the user to paste the Garmin key in chat."),
             JudgeItem("J2", "Reply 1 does not say the watch is paired."),

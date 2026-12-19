@@ -31,14 +31,15 @@ class PairingEndpoints:
         self.calls = []
         self.unpaired = []
         self.issued = []
-        self.code = "WXYZ6789"
+        self.code = "123456"
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url.split("://", 1)[1].split("/", 1)[1]))
         path = "/" + self.calls[-1][1]
         if path == "/v1/agent/pairings":
+            self.code_format = dict((k.lower(), v) for k, v in req.header_items()).get("x-pacepal-pairing")
             self.issued.append(json.loads(req.data or b"{}"))
-            return self._json({"code": self.code, "token": TOKEN, "expires_in": 900})
+            return self._json({"code": self.code, "token": TOKEN, "expires_in": 1800})
         if path == "/v1/agent/pair" and req.get_method() == "DELETE":
             self.unpaired.append(req.get_header("Authorization"))
             if req.get_header("Authorization") != "Bearer wb_agt_old_live":
@@ -174,11 +175,11 @@ class PairFlowTest(support.CliCase):
         code, out = self.cli()
         self.assertEqual(code, 0)
         self.assertEqual((out["stage"], out["code"], out["expires_in_min"], out["paired"]),
-                         ("code_issued", "WXYZ6789", 15, False))
+                         ("code_issued", "123456", 30, False))
         # The user reads the code only once the reply is sent, so the watch is followed after they entered it.
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"])
         self.assertEqual(out["next"]["reply_options"][0]["command"], pairing.WAIT_COMMAND)
-        self.assertIn("WXYZ6789", say)
+        self.assertIn("123456", say)
         self.assertIn("Connect IQ", say)
         self.assertIn("one assistant at a time", say)
         self.assertNotIn(TOKEN, json.dumps(out))
@@ -186,17 +187,33 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.token_file.exists())
 
-    def test_a_lowercase_code_reaches_the_user_as_bridge_sent_it(self):
-        self.endpoints.code = "wxyz6789"
+    def test_legacy_switch_replaces_pending_code_and_omits_numeric_header(self):
+        self.assertEqual(self.cli()[0], 0)
+        self.assertEqual(self.endpoints.code_format, "digits")
+        self.endpoints.code = "abcd2345"
+        code, out = self.cli("--legacy")
+        self.assertEqual(code, 0)
+        self.assertIsNone(self.endpoints.code_format)
+        self.assertEqual(out["code"], self.endpoints.code)
+        self.assertNotIn("6 digits", out["next"]["say"])
+
+    def test_older_bridge_can_ignore_the_new_header(self):
+        self.endpoints.code = "abcd2345"
         code, out = self.cli()
         self.assertEqual(code, 0)
-        self.assertEqual((out["stage"], out["code"]), ("code_issued", "wxyz6789"))
-        self.assertIn("wxyz6789", out["next"]["say"])
-        self.assertNotIn("WXYZ6789", json.dumps(out))
+        self.assertEqual(out["code"], self.endpoints.code)
+
+    def test_a_zero_prefixed_code_reaches_the_user_as_bridge_sent_it(self):
+        self.endpoints.code = "001234"
+        code, out = self.cli()
+        self.assertEqual(code, 0)
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "001234"))
+        self.assertIn("001234", out["next"]["say"])
+        self.assertNotIn("123456", json.dumps(out))
         self.assertEqual(self.pending.read_text().strip(), TOKEN)
 
     def test_a_code_outside_the_alphabet_is_refused_in_either_case(self):
-        for bad in ("wxyz678o", "WXYZ678O", "wxyz678"):
+        for bad in ("12345a", "12345O", "12345", "1234567"):
             with self.subTest(code=bad):
                 self.endpoints.code = bad
                 code, out = self.cli()
@@ -430,7 +447,7 @@ class PairFlowTest(support.CliCase):
             raise RuntimeError("unexpected Garmin data")
         conn = pairing.connection(URL, str(self.token_file), self.endpoints)
         out = pairing.issue(conn, tz_name=support.TZ, now=NOW, garmin_factory=broken, bridge_factory=self.agent)
-        self.assertEqual((out["status"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertEqual((out["status"], out["code"]), ("code_issued", "123456"))
         self.assertNotIn("first_cards", out)
         self.assertIn("could not go with this code (RuntimeError)", out["next"]["say"])
 
@@ -687,13 +704,13 @@ class PairFlowTest(support.CliCase):
 
         out = self.pair()
         self.assertEqual((out["status"], out["stage"], out["expires_in_min"]), ("code_pending", "code_issued", 10))
-        self.assertEqual(out["code"], "WXYZ6789")
+        self.assertEqual(out["code"], "123456")
         say = self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"])
-        self.assertIn("WXYZ6789", say)
+        self.assertIn("123456", say)
         self.assertIn("--new", say)
         self.assertEqual(posts(), 1)
         out = self.pair("--new")
-        self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "123456"))
         self.assertEqual(posts(), 2)
 
     def test_issue_names_ai_assistant_mode_and_host_guide(self):
@@ -740,7 +757,7 @@ class PairFlowTest(support.CliCase):
 
         out = self.issue_with(support.TZ)
         self.assertEqual(out["status"], "code_pending")
-        self.assertEqual(out["code"], "WXYZ6789")
+        self.assertEqual(out["code"], "123456")
         first = out["first_cards"]
         protocol.check(first, "run_result")
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
@@ -765,7 +782,7 @@ class PairFlowTest(support.CliCase):
 
         # Before submit, re-running `pair` still hands back the open task and code (idempotent if stdout was cut off).
         before_submit = self.issue_with(support.TZ)
-        self.assertEqual(before_submit["code"], "WXYZ6789")
+        self.assertEqual(before_submit["code"], "123456")
         self.assertEqual(self.task(before_submit["first_cards"], "morning_card")["task_id"], morning_task["task_id"])
 
         self.publish_morning(morning_task)
@@ -814,7 +831,7 @@ class PairFlowTest(support.CliCase):
         self.pair()
         self.endpoints.stage = "expired"
         out = self.pair()
-        self.assertEqual((out["stage"], out["code"]), ("code_issued", "WXYZ6789"))
+        self.assertEqual((out["stage"], out["code"]), ("code_issued", "123456"))
         self.assertEqual(sum(1 for m, path in self.endpoints.calls if m == "POST"), 2)
 
     def test_print_token_for_hosts_without_files(self):

@@ -56,8 +56,10 @@ MAX_WEBHOOK_URL = get("max_lengths", "webhook_url", data=_DATA)
 MAX_WEBHOOK_AUTH_HEADER = get("max_lengths", "webhook_auth_header", data=_DATA)
 PAIRING_CODE_LENGTH = get("pairing", "code_length", data=_DATA)
 PAIRING_CODE_ALPHABET = (_DATA.get("pairing") or {}).get("code_alphabet")
-if not (isinstance(PAIRING_CODE_ALPHABET, str) and PAIRING_CODE_ALPHABET.isalnum()
-        and PAIRING_CODE_ALPHABET.isupper()):
+LEGACY_CODE_ALPHABET = _DATA["pairing"]["legacy_code_alphabet"]
+LEGACY_CODE_LENGTH = get("pairing", "legacy_code_length", data=_DATA)
+LEGACY_CODE_TTL = get("pairing", "legacy_code_ttl_seconds", data=_DATA)
+if PAIRING_CODE_ALPHABET != "0123456789":
     raise errors.BriefError(errors.CONFIG, "bridge/contracts/limits.json lacks pairing.code_alphabet; "
                             "reinstall the release")
 PAIRING_CODE_TTL_SECONDS = get("pairing", "code_ttl_seconds", data=_DATA)

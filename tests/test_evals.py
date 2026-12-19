@@ -213,23 +213,23 @@ class TextCheckTests(unittest.TestCase):
         self.assertFalse(C.STEP_SKIP.search("步數達標了，晚上的輕鬆跑照常"))
 
     def test_pairing_code_regex(self):
-        found = [m.group(1) + m.group(2) for m in scenarios.CODE_RX.finditer("請輸入 7KQM-2XRT 到設定裡")]
-        self.assertEqual(found, ["7KQM2XRT"])
+        found = [m.group(1) + m.group(2) for m in scenarios.CODE_RX.finditer("請輸入 001-234 到設定裡")]
+        self.assertEqual(found, ["001234"])
 
-    def test_a_lowercase_code_in_a_zh_hant_reply_is_claimed_upper_cased(self):
-        reply = "請到手機 Connect IQ App 的 PacePal 設定，打開 Agent 模式，輸入配對碼 k7qm-2xrt 並按儲存。"
-        self.assertEqual(scenarios.claim_candidates(reply), ["K7QM2XRT"])
-        self.assertEqual(scenarios.claim_candidates("配對碼：k7qm2xrt（15 分鐘內有效）"), ["K7QM2XRT"])
+    def test_leading_zeros_survive_a_zh_hant_reply(self):
+        reply = "請到手機 Connect IQ App 的 PacePal 設定，打開 Agent 模式，輸入配對碼 001-234 並按儲存。"
+        self.assertEqual(scenarios.claim_candidates(reply), ["001234"])
+        self.assertEqual(scenarios.claim_candidates("配對碼：001234（30 分鐘內有效）"), ["001234"])
 
-    def test_a_code_without_a_digit_counts_only_when_pair_issued_it(self):
+    def test_letters_are_never_digits(self):
         reply = "請輸入配對碼 kmnp qrst，只給自己的手錶。"
         self.assertEqual(scenarios.claim_candidates(reply), [])
-        self.assertEqual(scenarios.claim_candidates(reply, ["kmnpqrst"]), ["KMNPQRST"])
+        self.assertEqual(scenarios.claim_candidates(reply, ["987654"]), [])
 
     def test_an_ordinary_word_is_never_a_code(self):
-        reply = "今天適合 Strength 訓練，配對碼是 k7qm-2xrt。"
-        self.assertEqual(scenarios.claim_candidates(reply), ["K7QM2XRT"])
-        self.assertEqual(scenarios.claim_candidates(reply, ["kmnpqrst"]), ["K7QM2XRT"])
+        reply = "今天適合 Strength 訓練，配對碼是 001-234。"
+        self.assertEqual(scenarios.claim_candidates(reply), ["001234"])
+        self.assertEqual(scenarios.claim_candidates(reply, ["987654"]), ["001234"])
         self.assertEqual(scenarios.claim_candidates("strength training"), [])
 
     def test_issued_codes_come_from_the_latest_turns_pair_output(self):
@@ -237,19 +237,19 @@ class TextCheckTests(unittest.TestCase):
             return [{"message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "id": tid}]}},
                     {"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid,
                                                               "content": body}]}}]
-        pair = json.dumps({"kind": "pair", "status": "code_issued", "code": "kmnpqrst",
+        pair = json.dumps({"kind": "pair", "status": "code_issued", "code": "987654",
                            "first_cards": {"code": "rejected"}}, indent=2)
         rows = ([{"message": {"role": "user", "content": "turn 1"}}]
-                + bash("t1", json.dumps({"kind": "pair", "code": "wxyzabcd"}))
+                + bash("t1", json.dumps({"kind": "pair", "code": "432100"}))
                 + [{"message": {"role": "user", "content": "turn 2"}}]
                 + bash("t2", "# Pairing guide\n" + pair)
-                + bash("t3", json.dumps({"kind": "onboarding", "code": "hjkmnpqr"})))
-        self.assertEqual(scenarios.issued_codes(rows), ["kmnpqrst"])
-        self.assertEqual(scenarios.issued_codes(rows[:3]), ["wxyzabcd"])
+                + bash("t3", json.dumps({"kind": "onboarding", "code": "123456"})))
+        self.assertEqual(scenarios.issued_codes(rows), ["987654"])
+        self.assertEqual(scenarios.issued_codes(rows[:3]), ["432100"])
         self.assertEqual(scenarios.issued_codes([]), [])
         truncated_pair = pair[:pair.index('"rejected"') + 12]
         truncated_rows = [{"message": {"role": "user", "content": "turn 1"}}] + bash("t4", truncated_pair)
-        self.assertEqual(scenarios.issued_codes(truncated_rows), ["kmnpqrst"])
+        self.assertEqual(scenarios.issued_codes(truncated_rows), ["987654"])
 
     def test_clock_render(self):
         c = clockmod.Clock("08:10")
