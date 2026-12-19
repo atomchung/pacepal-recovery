@@ -7,7 +7,7 @@ description: Set up or resume personal Garmin recovery summaries in chat or on t
 
 PacePal delivers Garmin advice in private chat or on the watch via Wrist Bridge.
 `scripts/brief.py` reads Garmin, keeps state and schedules, and publishes.
-Judge the evidence and write in the user's language and script (Traditional or Simplified Chinese as they write).
+Use the user’s language and script, including Traditional or Simplified Chinese.
 
 ## How work arrives
 
@@ -77,7 +77,7 @@ and daily questions.
 For current symptoms, put training on hold and suggest rest in plain language. Normal
 watch data cannot clear symptoms. With chest pain, tightness or dizziness, keep the activity
 advice to rest, including on the watch. Leave medical urgency and wording to the host's
-native safety guidance. Preserve any urgent help it calls for. Avoid diagnosing a cause.
+native safety guidance. Preserve urgent warnings. Don't guess a cause or emergency number. A time zone cannot establish location.
 Follow `delivery.selected_channel` even for symptoms. For `chat`, give advice only. Omit
 delivery, pairing and credentials. For `watch`, run `morning --refresh` and submit rest
 even before the first card. Keep symptoms private.
