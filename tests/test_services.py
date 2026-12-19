@@ -22,6 +22,15 @@ class ServiceTest(support.CliCase):
         return self.ok("setup", "--channel", channel, "--trigger", trigger, "--tz", TZ, "--wake", "07:00",
                        "--services", *names)
 
+    def test_setup_distinguishes_wake_from_first_check_and_shared_journal(self):
+        for tier, first in [("cron", "07:10"), ("timer", "06:55"), ("none", None)]:
+            result = self.ok("setup", "--channel", "chat", "--trigger", tier, "--tz", TZ, "--wake", "06:55")
+            timing = {"wake_reference": "06:55", "first_planned_check": first, "journal_with_morning": bool(first)}
+            self.assertEqual(result["morning_timing"], timing)
+            status = self.services("status")
+            self.assertEqual(status["morning_timing"], timing)
+            self.assertEqual("journal_schedule" in status, bool(first))
+
     def test_existing_jobs_without_local_preferences_and_missing_observations(self):
         self.assertEqual(self.services("status"),
                          {"kind": "service_status", "selection": None, "host_jobs": None, "gaps": None})
@@ -141,6 +150,18 @@ class ServiceTest(support.CliCase):
         self.assertNotIn("next_run_local", self.services("status"))
         self.setup_services("watch", "morning", trigger="cron")
         self.assertNotIn("journal_delivery", self.services("status", jobs=[]))
+
+    def test_morning_coverage_is_independent_of_the_evening_job(self):
+        self.setup_services("watch", "morning", "bedtime", "activity", "journal", trigger="cron")
+        status = self.services("status", jobs=[])
+        self.assertEqual(status["selected_service_count"], 4)
+        purpose = status["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions in chat"):
+            self.assertIn(phrase, purpose)
+        self.setup_services("chat", "morning", "bedtime", trigger="cron")
+        chat = self.services("status", jobs=[])["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions"):
+            self.assertNotIn(phrase, chat)
 
     def test_status_compares_host_jobs_with_the_jobs_the_setup_expects(self):
         self.setup_services("watch", "morning", "bedtime", trigger="cron")

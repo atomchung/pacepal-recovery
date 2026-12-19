@@ -96,6 +96,9 @@ class ReplacedBridge(support.FakeBridge):
 class RunEntrypointTest(support.CliCase):
     def setUp(self):
         super().setUp()
+        host = patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host")
+        host.start()
+        self.addCleanup(host.stop)
         # teardown --all deletes the token file: keep it inside the temporary directory.
         os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(self.root / "wrist-bridge-token")
         self.bridge = TeardownBridge()
@@ -483,7 +486,7 @@ class RunEntrypointTest(support.CliCase):
     def test_a_job_whose_watch_another_assistant_took_over_tells_the_user_once(self):
         bridge = ReplacedBridge()
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             # Reads before the run (a chat command, a lost answer) leave the notice for the run.
             for _ in range(2):
                 code, first = self.replaced_run("morning", ["morning"], "2026-01-10T08:00:00+08:00", bridge)
@@ -554,7 +557,7 @@ class RunEntrypointTest(support.CliCase):
             out = io.StringIO()
             with patch.dict(os.environ, {"WRIST_BRIDGE_TOKEN_FILE": str(self.root / "no-token")}), \
                     patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
-                    patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+                    patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
                 code = cli.main(argv, stdout=out)
             reason = "token_missing" if channel == "watch" else "garmin_key_missing"
             self.assertEqual(code, 0, out.getvalue())
@@ -565,7 +568,7 @@ class RunEntrypointTest(support.CliCase):
         """submit without injected clients: (exit code, failure kinds reported to Wrist Bridge)."""
         reported = []
         with patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"), \
-                patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+                patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             code = cli.main(["submit", "--task", task["task_id"], "--now", now],
                             stdin=io.StringIO(json.dumps(answer)), stdout=io.StringIO())
         return code, reported
@@ -599,7 +602,7 @@ class RunEntrypointTest(support.CliCase):
 
         reported = []
         with patch.object(cli, "run_teardown", failing_teardown), \
-                patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+                patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             code = cli.main(["teardown", "--all"], stdout=io.StringIO())
         self.assertEqual((code, reported), (errors.exit_code(errors.TRANSIENT), []))
 

@@ -104,6 +104,26 @@ class MorningEvidenceTest(Case):
         self.assertEqual(self.submit(task, {"decision": "delivered", "message": "Recovery looks fine."})[0], 0)
         self.assertEqual(self.call("morning", "--channel", "chat", *args)[0], NOTHING)
 
+    def test_preview_distinguishes_service_choice_from_a_watch_attempt(self):
+        for channel in ("chat", "watch", None):
+            with self.subTest(channel=channel), patch.object(
+                    cli.services, "saved_setup", return_value={"channel": channel} if channel else None):
+                result = self.ok("morning", "--preview", *AT_9)
+                delivery = result["delivery"]
+                self.assertEqual(delivery["selected_channel"], channel)
+                self.assertIs(delivery["watch_update_attempted"], False)
+                self.assertEqual("Chat only" in delivery["guide"], channel == "chat")
+                self.assertEqual("morning --refresh" in delivery["guide"], channel == "watch")
+
+    def test_saved_note_does_not_claim_to_update_or_check_a_watch(self):
+        with patch.object(cli.services, "saved_setup", return_value={"channel": "chat"}):
+            note = self.ok("context", "add", "--kind", "injury", "--words", "腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"]["selected_channel"], "chat")
+            self.assertIs(note["delivery"]["watch_update_attempted"], False)
+            changed = self.ok("context", "replace", note["fact"]["id"], "--kind", "injury",
+                              "--words", "左腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"], changed["delivery"])
+
     def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
         stale = {"hrvSummary": dict(READY_HRV["hrvSummary"], calendarDate="2026-01-09")}
         for nights, sleep, rhr in [(NIGHTS, 360, {"restingHeartRate": 50}), (NIGHTS_BEFORE_SYNC, None, {})]:
@@ -1313,7 +1333,7 @@ class AgentHostAndFailureReportTest(Case):
         os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_FIXTURE", None)
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             code, out = self.call("check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00", factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
         self.assertIn("private credential storage", out["error"]["message"])
@@ -1321,7 +1341,7 @@ class AgentHostAndFailureReportTest(Case):
 
     def test_chat_only_runs_never_report_to_bridge(self):
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)), \
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)), \
                 patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"):
             code, out = self.call("check", "--tz", TZ, factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))

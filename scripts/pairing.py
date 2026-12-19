@@ -13,6 +13,7 @@ import os
 import time
 import urllib.request
 
+import bridge_client
 import errors
 import evidence as ev
 import limits
@@ -56,8 +57,8 @@ CODE_PENDING_KNOWN = (
     "already have typed it in. If they have not seen it yet, show it now. " + SHOW_CODE + " Run `pair --new` only "
     "if the user never saved that code or no longer has it."
 )
-FIRST_READING_SAY = ("first_reading is today's recovery from the same Garmin read as the card: give it in this reply "
-                     "in SKILL.md's reply shape, before the code.")
+FIRST_READING_SAY = ("Use first_reading for one practical suggestion before the code. "
+                     "Explain what matters in plain words.")
 WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
 STAGE_SAY = {
     "code_issued": "The watch has not taken the code yet. After the user taps Save it does within about "
@@ -124,8 +125,7 @@ def expected_wait(stage, details, now):
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
 FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
                          "can fetch today's card. The card is queued until the watch syncs. Never claim it reached the face at code issue. "
-                         "Start the reply with sleep, HRV and resting heart rate against their ranges and one "
-                         "suggestion. Put the daily schedule and any caveats before the pairing steps. "
+                         "Put any caveats before the pairing steps. "
                          "End with the code and ask the user to tell you once they tap Save. "
                          "The final line is that request alone. Move any status note above the steps.")
 
@@ -137,10 +137,11 @@ FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason});
 FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
                        "name>` with the user's timezone now: the code stays the same, and that result carries the "
                        "card.")
-WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
+WAKE_FROM_GARMIN = ("{wake} is when the user usually woke in the last two weeks, from Garmin. "
+                    "Describe it as the wake reference only. Check times come from the scheduled jobs.")
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
-WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say in one line that they use this time and can be "
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say in one line that they use this time as a wake reference and can be "
                   "changed or stopped any time; `pair --wait` brings the question about it once the watch shows its "
                   "first card.")
 WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "
@@ -301,7 +302,7 @@ def code_steps(code, minutes, template=SHOW_CODE):
     return text
 
 
-def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=False, lang=None, bridge_factory=None, now=None,
+def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, print_token=False, lang=None, bridge_factory=None, now=None,
           tz_name=None, plan=None, key_file=None, garmin_factory=None):
     """`pair`: a new code, or the code still waiting for the watch.
 
@@ -322,6 +323,8 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=
             result = {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
                       "bridge_url": conn["url"], "expires_in_min": minutes, "host_guide": guide,
                       "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            if print_token:
+                result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
             record = pending_record(conn["token_file"], token)
             if record.get("code"):
                 # A result cut off before the code: the same code, shown again, so the user gets one code.
@@ -360,7 +363,9 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=
         except errors.BriefError:
             pass  # expired or gone: Bridge drops its cards with the code
         drop_pending(conn["token_file"])
-    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, opener=conn["opener"])
+    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, beta=beta, opener=conn["opener"])
+    if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:
+        state.write_private_text(state.branded_bridge_file(conn["token_file"]), "1")
     state.write_private_text(pending, token)
     save_pending_record(conn["token_file"], token, code=code)
     state.mark_onboarding(reset=("code_cards_at",))
@@ -651,7 +656,7 @@ def first_cards_due(token_file=None):
 
 
 def connection(url=None, token_file=None, opener=None):
-    return {"url": bridge_url(url), "token_file": token_file, "opener": opener or urllib.request.urlopen}
+    return {"url": bridge_url(url, token_file), "token_file": token_file, "opener": opener or urllib.request.urlopen}
 
 
 def remove_pairing(url=None, token_file=None, bridge_factory=None):
@@ -668,7 +673,7 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
     pairing = "no_token"
     if tokens:
         try:
-            base = bridge_url(url)
+            base = bridge_url(url, token_file)
         except errors.BriefError as err:
             return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
         pairing = "already_removed"
@@ -683,6 +688,7 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
                     return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
     removed = []
     for path in (state.bridge_token_file(token_file), state.pending_token_file(token_file),
+                 state.branded_bridge_file(token_file),
                  state.pending_code_file(token_file), state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE,
                  state.state_dir() / face_update.FILE):
         if path.exists():

@@ -29,7 +29,7 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, restart_check, configure_wake, end_wake_poll_pause, finish_wake,
+from commands import (local_delivery, check, restart_check, configure_wake, end_wake_poll_pause, finish_wake,
                       finish_wake_task, poll_wake, run_apple_health, run_coach, run_context, run_journal, run_onboarding, run_setup,
                       run_teardown, watch_status)
 from protocol import run_result
@@ -230,6 +230,7 @@ def parse_args(argv):
                       help=f"follow the pairing up to SECONDS (default {pairing.WAIT_DEFAULT_SECONDS}) until its "
                            "stage moves; when the watch has shown the setup card, prepare today's first cards")
     mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch")
+    pair.add_argument("--beta", action="store_true", help="request six digits only for an explicit 1.2.2 Beta user")
     mode.add_argument("--legacy", action="store_true", help="replace the current code for a face requiring eight characters")
     pair.add_argument("--print-token", action="store_true",
                       help="also return the token, for a host without files to keep in its Secrets as "
@@ -301,7 +302,7 @@ def parse_args(argv):
                         help=f"what the user said, in their words, up to {private_context.MAX_WORDS} characters")
         kc.add_argument("--said-on", help="YYYY-MM-DD the user said it (default today)")
         kc.add_argument("--starts", help="YYYY-MM-DD it begins, for a trip or race still ahead")
-        kc.add_argument("--until", help="YYYY-MM-DD the last day it applies, when the user gave one; a race "
+        kc.add_argument("--until", help="YYYY-MM-DD last applicable day from a date or duration the user gave; a race "
                                         "ends on its day")
     k_rm = k_sub.add_parser("remove", help="drop facts the user no longer wants kept")
     k_rm.add_argument("fact_ids", metavar="ID", nargs="*")
@@ -328,6 +329,8 @@ def parse_args(argv):
     # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if args.command == "pair" and args.beta and (args.wait is not None or args.legacy):
+        parser.error("--beta cannot be used with --wait or --legacy")
     return args
 
 
@@ -425,7 +428,7 @@ def run_morning(args, ctx):
         orch.journal_evidence(ctx, facts)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
-        return facts
+        return dict(facts, delivery=local_delivery())
     if args.refresh:
         return single("morning --refresh", orch.refresh(ctx, first_card=True, on_face=True))
     if args.withdraw:
@@ -540,6 +543,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
             return pairing.issue(conn, host=args.host, source=args.source, new=args.new or args.legacy, legacy=args.legacy,
+                                 beta=args.beta,
                                  print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
                                  now=args.now, tz_name=args.tz, plan=args.plan, key_file=args.key_file,
                                  garmin_factory=garmin_factory)
@@ -626,7 +630,7 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
                           stdin=stdin)
     except errors.BriefError as err:
         if err.report and report:
-            report_failure(getattr(args, "bridge_url", None), err.report)
+            report_failure(getattr(args, "bridge_url", None), err.report, token_file=getattr(args, "token_file", None))
         result = blocked_run(args, err)
         if result is None:
             print(json.dumps(err.payload(), ensure_ascii=False), file=out)

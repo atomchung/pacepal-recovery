@@ -14,7 +14,7 @@ PacePal 恢復助理在你自己的 AI 助理裡執行，例如 Grok Bot、ChatG
 
 ## 隱私與條款
 
-- Garmin 金鑰留在助理的私密設定，不要貼到聊天。Wrist Bridge 存什麼、怎麼刪除，見 [Wrist Bridge 隱私說明](https://wrist-bridge-production.up.railway.app/privacy?lang=zh-Hant)。
+- Garmin 金鑰留在助理的私密設定，不要貼到聊天。Wrist Bridge 存什麼、怎麼刪除，見 [Wrist Bridge 隱私說明](https://pacepal.paceandstaystrong.com/privacy?lang=zh-Hant)。
 - 排程讀不到 Bridge token 或 Garmin 金鑰時，助理會送一筆匿名失敗回報，只有助理類型、失敗種類和版本號；在排程指令加上 `PACEPAL_FAILURE_REPORT=0` 就不送。
 - 條款見 [服務條款第 13 條](https://paceandstaystrong.com/zh/terms.html#pacepal-terms)。
 

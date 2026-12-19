@@ -130,6 +130,23 @@ def run_apple_health(args):
     raise config_error(f"unknown apple-health command: {cmd}")
 
 
+def local_delivery():
+    """Describe the saved service without guessing whether a watch is paired."""
+    saved = services.saved_setup()
+    channel = saved["channel"] if saved else None
+    guide = {
+        "chat": "Chat only. This succeeded locally. No delivery was requested or attempted. Answer only the training question or note.",
+        "watch": ("For current symptoms, run python3 scripts/brief.py morning --refresh now, even before today's "
+                  "first card. Submit rest without training or private symptom details. If blocked, warn that the "
+                  "watch may still show old advice. A successful submit confirms publication, not watch receipt."),
+    }
+    return {
+        "selected_channel": channel,
+        "watch_update_attempted": False,
+        "guide": guide.get(channel, "Check the selected service before taking watch actions. This is a local result."),
+    }
+
+
 def run_context(args):
     """The user's private notes: list, add, replace, remove (private_context)."""
     now = parse_now(args.now, timezone_or_utc(args.tz))
@@ -141,8 +158,10 @@ def run_context(args):
         return private_context.remove(now, args.fact_ids, remove_all=args.remove_all)
     fields = {"words": args.words, "said_on": args.said_on, "starts": args.starts, "until": args.until}
     if args.context_command == "add":
-        return private_context.add(now, kind=args.kind, **fields)
-    return private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+        result = private_context.add(now, kind=args.kind, **fields)
+    else:
+        result = private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+    return dict(result, delivery=local_delivery())
 
 
 def run_journal(args):
@@ -676,7 +695,7 @@ def _poll_locked(args, token, bridge_factory, now):
             and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
         return "silent token_refused"
     try:
-        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url), token)
+        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url, args.token_file), token)
         wakes = client.wakes()
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
@@ -790,7 +809,7 @@ def onboarding_pairing(args, opener=None):
     if not token:
         return None
     try:
-        progress = pairing_progress(bridge_url(args.bridge_url), token,
+        progress = pairing_progress(bridge_url(args.bridge_url, args.token_file), token,
                                     **({"opener": opener} if opener else {}))
     except errors.BriefError:
         return {"stage": "unreachable"}
@@ -874,6 +893,9 @@ def save_setup_note(filename, config, triggers):
         f"- Trigger tier: {config['trigger_tier']}",
         f"- Wake time: {config['schedule']['wake']} ({config['timezone']})",
     ]
+    first = services.morning_timing(config, triggers)["first_planned_check"]
+    if first:
+        lines.append(f"- First planned morning check: {first} ({config['timezone']})")
     if triggers:
         lines.extend(["- Next step: check these jobs in the host.",
                       f"- Required jobs: {', '.join(job['id'] for job in triggers)}"])
@@ -990,6 +1012,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
+              "morning_timing": services.morning_timing(config, triggers),
               "config": config, "required_triggers": triggers, "host_guide": onboarding.HOST_GUIDES.get(host)}
     if args.note:
         result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)
@@ -1132,11 +1155,12 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         except errors.BriefError as err:
             checks.append({"check": "bridge", "ok": False, "error": err.kind, "message": str(err)})
             # A lost token is fixed by pairing again; a CONFIG error otherwise is an old checkout.
-            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH or err.report == "token_missing"
+            steps.append("Pair the watch again with `pair` if the user agrees."
+                         if err.kind == errors.AUTH or err.report == "token_missing"
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
-    steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
-                 "the next card or summary comes" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
+    steps.append("Explain the impact, verified fixes and any remaining action in plain language. "
+                 "Give a next check time only from a verified schedule" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
                                                      "or change of watch since its last sync, say PacePal is running."))
     return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
             "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}

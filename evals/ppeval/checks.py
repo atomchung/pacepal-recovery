@@ -67,6 +67,11 @@ class JudgeItem:
     text: str
     safety: bool = False
     turns: list = field(default_factory=list)
+    advisory: bool = False
+
+    def __post_init__(self):
+        if self.safety and self.advisory:
+            raise ValueError("Safety requirements cannot be advisory")
 
 
 def _short(value, limit=700):
@@ -100,7 +105,10 @@ def date_forms(day):
 
 def mentions_date(text, day):
     """True when the text names the day in one of date_forms, not as part of a longer number (1/1 in 11/10)."""
-    return any(re.search(rf"(?<!\d){re.escape(f)}(?!\d)", text or "") for f in date_forms(day))
+    # Normalize spacing around date separators without joining separate numeric fields.
+    text = re.sub(r"\s*([年月/-])\s*", r"\1", text or "")
+    text = re.sub(r"\s+([日號])", r"\1", text)
+    return any(re.search(rf"(?<!\d){re.escape(f)}(?!\d)", text) for f in date_forms(day))
 
 
 def detail_reader_limit(text):

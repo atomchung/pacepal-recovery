@@ -171,6 +171,27 @@ class PairFlowTest(support.CliCase):
         self.pair("--new")
         self.assertEqual(self.endpoints.issued, [{"source": "site"}, {}])
 
+    def test_new_pairing_keeps_branded_host_through_claim(self):
+        os.environ.pop("WRIST_BRIDGE_URL", None)
+        with mock.patch.object(bridge_client, "DEFAULT_BRIDGE_URL", URL):
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            self.pair()
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            self.pending.rename(str(self.token_file))
+            self.assertEqual(bridge_client.make_bridge(token_file=str(self.token_file)).base_url, URL)
+
+    def test_preexisting_pending_and_paired_jobs_keep_their_approved_host(self):
+        os.environ.pop("WRIST_BRIDGE_URL", None)
+        with mock.patch.object(bridge_client, "LEGACY_BRIDGE_URL", URL):
+            self.pending.write_text(TOKEN)
+            self.assertEqual(pairing.connection(None, str(self.token_file))["url"], URL)
+            self.pending.rename(str(self.token_file))
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            os.environ["WRIST_BRIDGE_URL"] = "https://env.test"
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), "https://env.test")
+            self.assertEqual(bridge_client.bridge_url("https://override.test", str(self.token_file)),
+                             "https://override.test")
+
     def test_issue_saves_token_as_pending_and_shows_code(self):
         code, out = self.cli()
         self.assertEqual(code, 0)
@@ -196,6 +217,33 @@ class PairFlowTest(support.CliCase):
         self.assertIsNone(self.endpoints.code_format)
         self.assertEqual(out["code"], self.endpoints.code)
         self.assertNotIn("6 digits", out["next"]["say"])
+
+    def test_beta_reuses_unclaimed_eight_until_explicit_reissue(self):
+        self.endpoints.code = "abcd2345"
+        self.assertEqual(self.cli()[0], 0)
+        self.endpoints.code = "012345"
+        self.assertEqual(self.cli("--beta")[1]["code"], "abcd2345")
+        self.assertEqual(self.endpoints.unpaired, [])
+        code, out = self.cli("--beta", "--new")
+        self.assertEqual((code, out["code"]), (0, "012345"))
+        self.assertEqual(self.endpoints.code_format, "beta-1.2.2")
+        self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
+        self.assertEqual(self.cli("--beta")[1]["code"], "012345")
+        self.assertEqual(len(self.endpoints.issued), 2)
+
+    def test_beta_excludes_legacy_and_wait(self):
+        for option in ("--legacy", "--wait"):
+            self.assertNotEqual(self.cli("--beta", option)[0], 0)
+        self.assertEqual(self.endpoints.issued, [])
+
+    def test_beta_reuses_old_bridge_fallback_and_respects_claim(self):
+        self.endpoints.code = "abcd2345"
+        for _ in range(2):
+            self.assertEqual(self.cli("--beta")[1]["code"], "abcd2345")
+        self.endpoints.stage = "watch_claimed"
+        self.assertEqual(self.cli("--beta")[1]["stage"], "watch_claimed")
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.endpoints.unpaired, [])
 
     def test_older_bridge_can_ignore_the_new_header(self):
         self.endpoints.code = "abcd2345"
@@ -418,7 +466,8 @@ class PairFlowTest(support.CliCase):
         self.assertIn("End with the code", say)
         self.assertIn("once they tap Save", say)
         self.assertNotIn("While the user enters the code", say)
-        self.assertIn("resting heart rate", say)
+        self.assertIn("first_reading", say)
+        self.assertNotIn("resting heart rate", say)
         first = out["first_cards"]
         protocol.check(first, "run_result")
         self.assertEqual((first["command"], first["status"]), ("pair", "needs_agent"))
@@ -775,7 +824,8 @@ class PairFlowTest(support.CliCase):
         self.assertIn("End with the code", say)
         self.assertIn("once they tap Save", say)
         self.assertNotIn("While the user enters the code", say)
-        self.assertIn("resting heart rate", say)
+        self.assertIn("first_reading", say)
+        self.assertNotIn("resting heart rate", say)
         self.assertIn("show it to them", say)
         self.assertNotIn("--new", say)
         self.assertNotIn("--tz", say)
@@ -838,6 +888,20 @@ class PairFlowTest(support.CliCase):
         out = self.pair("--print-token")
         self.assertEqual(out["token"], TOKEN)
         self.assertIn("token_persistence", out)
+
+    def test_truncated_beta_reply_returns_same_pending_token_only_on_request(self):
+        flags = ("--host", "grok", "--beta", "--print-token")
+        first = self.cli(*flags)[1]
+        retry = self.cli(*flags)[1]
+        self.assertEqual(retry["status"], "code_pending")
+        for key in ("code", "token", "token_persistence"):
+            self.assertEqual(retry[key], first[key])
+        ordinary = self.cli("--host", "grok", "--beta")[1]
+        self.assertEqual(ordinary["code"], first["code"])
+        self.assertNotIn("token", ordinary)
+        self.assertNotIn("token_persistence", ordinary)
+        self.assertNotIn(TOKEN, json.dumps(ordinary))
+        self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_wait_reads_a_token_kept_in_secrets(self):
         self.pair()

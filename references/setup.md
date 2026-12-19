@@ -9,15 +9,12 @@ Clone https://github.com/atomchung/pacepal-recovery into the user's private work
 
 ## Progress
 
-Run `onboarding --host KIND` before your first setup reply and after each step, with the flags from the
-user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
+Run `onboarding --host KIND` before replying and after each step. Include answered flags,
+`--source` as for `pair`, and `--jobs FILE` if available.
 
-Read the one file `host_guide` names: your host's keys, jobs, approvals and tappable replies. Null
-means this guide is enough. KIND is `other` when `--help` does not list your assistant.
+Read `host_guide` if provided. For hosts missing from `--help`, use KIND `other`.
 
-Tell the user where they are and what comes next, in their language: the current stage's steps as a
-numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
-API", not as Garmin features.
+Keep stages private. Explain the next step in the user's language.
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request and its `reply_options`.
@@ -31,8 +28,8 @@ messages already answered.
 
 Mark a stage done only when `onboarding` says `done`.
 
-After each step, update the private setup note with the next step, the user's flags and verified
-host job IDs. Keep credentials, codes and health readings out.
+Keep the private setup note current with next step, flags and verified job IDs.
+Exclude credentials, codes and readings.
 
 ## Connect PacePal to the Garmin API
 
@@ -40,22 +37,24 @@ host job IDs. Keep credentials, codes and health readings out.
 2. The user creates a key and saves it as the `onboarding` steps say.
 3. Run `check`. Tell the user the key works on `key_verified: true`.
 
-Give the first reading in chat in SKILL.md's reply shape: on the watch path from `pair`'s
-`first_reading`, else from `morning --preview`. Compare sleep, HRV and resting heart rate with
-the user's ranges and suggest one activity. A user who wanted one reading is done.
+Give one practical suggestion from `pair`'s `first_reading` or, without pairing, from
+`morning --preview`. Explain what matters in plain language. A single reading ends here.
 
 ## Pair the watch
 
-The watch path needs the PacePal face with AI Assistant Mode. Without it, offer the chat path.
+If installation fails, pause watch setup. With Garmin data, give today's advice in chat
+from `morning --preview` first. Then help with the reported issue or ask where they got stuck.
+Keep the watch preference. A preview needs no code, schedule or channel switch.
 
-1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
+1. **Get a code.** Run `pair --host KIND`. Add `--beta` only if they say 1.2.2 Beta.
+   Skip version questions. Use `--source`:
    `site` if the link has `from=site`; `watch` for PacePal's settings message; else none.
-   Retry truncated `pair` output for the same code and open tasks. Publish `first_cards` and set
+   Retry truncated output with the same flags. Publish `first_cards` and set
    up daily service now. Give the reading, schedule and any storage issues first. Finish with
    `next.say`'s steps, the code and a request to confirm Save.
 2. **Follow pairing.** Run `pair --wait` (allow two minutes). Follow `next` and its `reply_options`.
    When still waiting after a recheck, send the entire `reply` verbatim, with no commentary.
-   Confirm only at `test_card_seen`. For lost or expired codes run `pair --new`.
+   Recheck even after “I see it”. Confirm only at `test_card_seen`. On expiry repeat the request. For a lost code repeat with `--new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
 **Keep the token.** A private file shared with future jobs suffices. Only fresh machines need
@@ -86,9 +85,10 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Confirm the daily updates, wake time and how to change or stop them. Skip the list of jobs.
-For daily chat, include an invitation in their language:「隨時在這裡問『今天恢復如何？』就能看。」
-For the watch, mention on-demand advice and the first run report. Ask only what `next` asks.
+Call `wake_reference` the wake time. Verify `first_planned_check` against jobs.
+Close with any remaining action and what the user will see next. A check time cannot
+guarantee delivery. Keep the closing reply to the services requested. Save planning
+invitations for the first-week prompts. Ask only what `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -108,8 +108,8 @@ morning.
 ## Set up again after an update
 
 For `setup_outdated`, submit `delivered` if the chat already shows the notice. Otherwise
-explain in the user's language that cards continue, what each item in `changes` does and
-how to turn it off. Offer to update the jobs. If they agree, follow these steps.
+explain why the update matters, that cards continue, and any change to user controls.
+Offer to update the jobs. If they agree, follow these steps.
 
 1. Run `setup` with the task's `job_choices` and the setup note; ask only for the rest.
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the entry of the same `id`, else
@@ -135,8 +135,10 @@ Pass actual host job rows to `services status --jobs -` as JSON.
 - `jobs_version` is the command's `--jobs-version` or 0.
 - No listing available? Omit `--jobs`. Status is unknown.
 
-Lead with each service's next check from `next_run_local` when available.
-Use only saved settings and host jobs for status. Journal questions appear only in chat.
-Name and offer to fix each `gaps` and `job_check` entry. For watch queries use
+Use saved settings and host jobs to answer what is running and what needs attention. Give
+the next check from `next_run_local` when relevant. When `journal_with_morning` is true, explain
+that questions come in chat with morning checks and have no separate job.
+A paused evening job skips that update. Morning checks can still produce the bedtime card and catch up on workouts.
+Explain `gaps` and `job_check`. Offer fixes only for broken jobs. Keep working checks. For watches use
 `watch-status --receipts` for versions and views. Call it connected only for
 `connection.state` of `recent` and follow its `note`.
