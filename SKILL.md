@@ -42,10 +42,10 @@ Outside Safety, end with any `face_update` in the user's language.
 
 | The user wants | Run |
 | --- | --- |
-| How recovery looks today | `morning --preview` |
+| Recovery or a training decision in chat | `morning --preview` |
 | Today's workouts reviewed in chat | `activity --channel chat` |
 | Tonight's bedtime | `bedtime --preview` |
-| Today's watch advice changed by a symptom, fatigue or plans | `morning --refresh` |
+| Update a paired watch after symptoms, fatigue or changed plans | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
