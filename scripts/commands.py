@@ -135,7 +135,7 @@ def local_delivery():
     saved = services.saved_setup()
     channel = saved["channel"] if saved else None
     guide = {
-        "chat": "Chat only. Answer here. Omit watch delivery, credential and pairing commentary.",
+        "chat": "Chat only. This succeeded locally. No delivery was requested or attempted. Answer only the training question or note.",
         "watch": ("For current symptoms, run python3 scripts/brief.py morning --refresh now, even before today's "
                   "first card. Submit rest without training or private symptom details. If blocked, warn that the "
                   "watch may still show old advice. A successful submit confirms publication, not watch receipt."),
@@ -893,6 +893,9 @@ def save_setup_note(filename, config, triggers):
         f"- Trigger tier: {config['trigger_tier']}",
         f"- Wake time: {config['schedule']['wake']} ({config['timezone']})",
     ]
+    first = services.morning_timing(config, triggers)["first_planned_check"]
+    if first:
+        lines.append(f"- First planned morning check: {first} ({config['timezone']})")
     if triggers:
         lines.extend(["- Next step: check these jobs in the host.",
                       f"- Required jobs: {', '.join(job['id'] for job in triggers)}"])
@@ -1009,6 +1012,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
+              "morning_timing": services.morning_timing(config, triggers),
               "config": config, "required_triggers": triggers, "host_guide": onboarding.HOST_GUIDES.get(host)}
     if args.note:
         result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)

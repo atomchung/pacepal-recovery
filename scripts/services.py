@@ -480,6 +480,15 @@ def read_host_jobs(path, stdin=None):
     return [host_job(row) for row in rows]
 
 
+def morning_timing(config, triggers):
+    """Keep the wake reference separate from the planned checks and observed runs."""
+    first = next((t["time_local"] for t in triggers
+                  if t["service"] == "morning" and t["trigger"] == "schedule"), None)
+    return {"wake_reference": config["schedule"]["wake"], "first_planned_check": first,
+            "journal_with_morning": bool(first and "journal" in config["services"]
+                                         and (config["channel"] == "chat" or config.get("mirror_chat", True)))}
+
+
 def next_host_morning_run(jobs, now_ts, until):
     """Epoch seconds of the earliest enabled scheduled watch morning run in (now_ts, until), else None.
 
@@ -534,6 +543,9 @@ def run(args):
     if selected is not None:
         result["selected_service_count"] = len(selected["services"])
         expected = plan_for(selected)
+        result["morning_timing"] = morning_timing(selected, expected)
+        if result["morning_timing"]["journal_with_morning"]:
+            result["journal_schedule"] = "Explain that chat questions run with the morning checks, without a separate job."
         result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",
                                                             "events", "chat_mirror", "purpose")
                                     if key in t} for t in expected]

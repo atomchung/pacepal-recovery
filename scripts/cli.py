@@ -424,12 +424,11 @@ def run_morning(args, ctx):
         if (facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"])
                 and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date())):
             ev.mark_no_overnight_data(facts)
-        facts["delivery"] = local_delivery()
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
-        return facts
+        return dict(facts, delivery=local_delivery())
     if args.refresh:
         return single("morning --refresh", orch.refresh(ctx, first_card=True, on_face=True))
     if args.withdraw:

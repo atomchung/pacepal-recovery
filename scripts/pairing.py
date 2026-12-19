@@ -137,10 +137,11 @@ FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason});
 FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
                        "name>` with the user's timezone now: the code stays the same, and that result carries the "
                        "card.")
-WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
+WAKE_FROM_GARMIN = ("{wake} is when the user usually woke in the last two weeks, from Garmin. "
+                    "Describe it as the wake reference only. Check times come from the scheduled jobs.")
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
-WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say in one line that they use this time and can be "
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say in one line that they use this time as a wake reference and can be "
                   "changed or stopped any time; `pair --wait` brings the question about it once the watch shows its "
                   "first card.")
 WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "

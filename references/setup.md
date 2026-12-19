@@ -86,6 +86,8 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
+Distinguish `morning_timing.wake_reference` from `first_planned_check`. When confirming
+the wake time, call it the wake time. Report checks only from verified jobs.
 Close with any remaining action and what the user will see next. A check time cannot
 guarantee delivery. Keep the closing reply to the services requested. Save planning
 invitations for the first-week prompts. Ask only what `next` asks.
@@ -136,7 +138,8 @@ Pass actual host job rows to `services status --jobs -` as JSON.
 - No listing available? Omit `--jobs`. Status is unknown.
 
 Use saved settings and host jobs to answer what is running and what needs attention. Give
-the next check from `next_run_local` when relevant. Journal questions appear only in chat.
+the next check from `next_run_local` when relevant. When `journal_with_morning` is true, explain
+that questions come in chat with morning checks and have no separate job.
 A paused evening job skips that update. Morning checks can still produce the bedtime card and catch up on workouts.
 Explain `gaps` and `job_check`. Offer fixes only for broken jobs. Keep working checks. For watches use
 `watch-status --receipts` for versions and views. Call it connected only for
