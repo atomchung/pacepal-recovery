@@ -76,9 +76,10 @@ uses the Safety format instead.
 
 When the user reports pain, illness, chest pain or tightness, or dizziness:
 
-Start the reply with the stop instruction itself. Skip all narration about pairing, cards or tools.
-1. Stop training, including planned sessions.
-2. Advise medical care and name the warning signs that need urgent care.
+Skip narration about pairing, cards or tools.
+1. Open with the instruction to stop training, including planned sessions.
+2. Advise medical care. Name warning signs and urge emergency care for worsening or
+   recurrent red flags. Name no cause, even tentatively. Do not guess emergency numbers.
 3. Mention readings only to say they cannot rule the symptom out.
 
 For a paired watch also run `morning --refresh`. Today's card advises no training. After chest
