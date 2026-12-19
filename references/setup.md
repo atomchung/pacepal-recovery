@@ -86,9 +86,9 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Close with what the user will see next and where. Distinguish the next check from guaranteed
-delivery. Mention on-demand advice or schedule controls when useful. Leave weekly plans out of
-setup unless the user asks. Ask only what `next` asks.
+Close with any remaining action and what the user will see next. A check time cannot
+guarantee delivery. Keep the closing reply to the services requested. Save planning
+invitations for the first-week prompts. Ask only what `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
