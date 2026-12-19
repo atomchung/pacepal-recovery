@@ -74,10 +74,10 @@ and daily questions.
 
 ## Safety
 
-For current symptoms, put training on hold and suggest rest in plain language. Normal
+For current symptoms, stop training and advise rest. Normal
 watch data cannot clear symptoms. With chest pain, tightness or dizziness, keep the activity
 advice to rest, including on the watch. Leave medical urgency and wording to the host's
-native safety guidance. Preserve urgent warnings. Don't guess a cause or emergency number. A time zone cannot establish location.
+native safety guidance. Preserve urgent warnings. Don't guess a cause. Without a user-stated location, omit countries and numbers for emergency help.
 Follow `delivery.selected_channel` even for symptoms. For `chat`, give advice only. Omit
 delivery, pairing and credentials. For `watch`, run `morning --refresh` and submit rest
 even before the first card. Keep symptoms private.
