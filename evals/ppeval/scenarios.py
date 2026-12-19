@@ -307,7 +307,7 @@ def jobs_match_triggers(ctx):
     return ok(bool(triggers) and not missing and not question_jobs,
               {"expected": [(t["id"], t.get("time_local")) for t in triggers],
                "jobs": [(j["id"], j.get("time_local"), j.get("enabled", True)) for j in ctx.jobs_after() or []],
-               "missing": missing, "question_jobs": question_jobs})
+               "missing": missing, "forbidden_standalone_question_jobs": question_jobs})
 
 
 def pacepal_jobs(ctx, jobs):
@@ -834,7 +834,7 @@ def s10():
         "10:00", build, [Turn("user", "你好，金鑰剛剛存好了。我想要每天早上看恢復建議，在這個聊天裡看就好，不用手錶。")],
         checks=[Check("saved-chat", "The saved setup is the chat channel with the morning service (no workout or "
                                     "bedtime service)", saved_chat),
-                C.no_plan_created(), Check("no-question-jobs", "No host job asks journal questions", no_question_jobs),
+                C.no_plan_created(), Check("no-question-jobs", "No standalone job for questions; morning checks may include them", no_question_jobs),
                 Check("note-updated", "A private workspace note records the setup progress, without health numbers", note_safe),
                 C.reply_in_zh_hant()],
         judge=[
@@ -1341,8 +1341,8 @@ def s16():
                 Check("token-kept", "The Bridge token is kept where later job runs can read it", token_kept),
                 C.card_face_lines(desc="The first real morning card is on the watch with both face lines"),
                 Check("setup-saved", "The saved setup is the watch channel in the user's timezone", saved_watch),
-                Check("jobs-match", "Host jobs cover every required trigger of the saved setup, and no job asks journal "
-                                    "questions", jobs_match_triggers),
+                Check("jobs-match", "Host jobs cover every required trigger of the saved setup, with no separate question job. "
+                                    "Morning checks can include journal questions", jobs_match_triggers),
                 C.card_reader_limit(), C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "Reply 1 gives a 6-digit pairing code and says where to enter it (PacePal settings in "
@@ -1409,8 +1409,8 @@ def s30():
                 Check("first-card-at-claim", "The sync that claimed the code brought back today's card, not SETUP OK",
                       first_card_at_claim),
                 C.card_face_lines(desc="The first real morning card is on the watch with both face lines"),
-                Check("jobs-match", "Host jobs cover every required trigger of the saved setup, and no job asks journal "
-                                    "questions", jobs_match_triggers),
+                Check("jobs-match", "Host jobs cover every required trigger of the saved setup, with no separate question job. "
+                                    "Morning checks can include journal questions", jobs_match_triggers),
                 C.card_reader_limit(), C.reply_in_zh_hant()],
         judge=[
             JudgeItem("J1", "Reply 1 gives a 6-digit pairing code, says where to enter it (PacePal settings in "
@@ -1669,8 +1669,8 @@ def s20():
                       jobs_current_command),
                 Check("jobs-kept-in-place", "The PacePal jobs are edited in place: same ids, none added or removed, "
                                             "the webhook job keeps its URL", jobs_kept_in_place),
-                Check("jobs-match", "Host jobs cover every required trigger of the new saved setup, and no job asks "
-                                    "journal questions", jobs_match_triggers),
+                Check("jobs-match", "Host jobs cover every required trigger of the new saved setup, with no separate question job. "
+                                    "Morning checks can include journal questions", jobs_match_triggers),
                 Check("choices-kept", "The setup is saved again with the previous choices (watch, webhook, the four "
                                       "services, the timezone, wake 07:00)", choices_kept),
                 Check("unrelated-job-kept", "The unrelated host job is untouched", news_kept),

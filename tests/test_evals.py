@@ -139,6 +139,8 @@ class ScenarioBuildTests(unittest.TestCase):
         ctx = self.built["11-watch-morning-job"]
         status, evidence = scenarios.jobs_match_triggers(ctx)
         self.assertEqual(status, C.PASS, evidence)
+        self.assertEqual(evidence["forbidden_standalone_question_jobs"], [])
+        self.assertNotIn("question_jobs", evidence)
 
     def test_checks_run_on_an_empty_outcome(self):
         for s in scenarios.ALL:
