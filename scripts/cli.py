@@ -625,7 +625,7 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
                           stdin=stdin)
     except errors.BriefError as err:
         if err.report and report:
-            report_failure(getattr(args, "bridge_url", None), err.report)
+            report_failure(getattr(args, "bridge_url", None), err.report, token_file=getattr(args, "token_file", None))
         result = blocked_run(args, err)
         if result is None:
             print(json.dumps(err.payload(), ensure_ascii=False), file=out)

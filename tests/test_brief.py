@@ -1313,7 +1313,7 @@ class AgentHostAndFailureReportTest(Case):
         os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_FIXTURE", None)
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             code, out = self.call("check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00", factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
         self.assertIn("private credential storage", out["error"]["message"])
@@ -1321,7 +1321,7 @@ class AgentHostAndFailureReportTest(Case):
 
     def test_chat_only_runs_never_report_to_bridge(self):
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)), \
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)), \
                 patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"):
             code, out = self.call("check", "--tz", TZ, factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))

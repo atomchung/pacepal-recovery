@@ -13,6 +13,7 @@ import os
 import time
 import urllib.request
 
+import bridge_client
 import errors
 import evidence as ev
 import face_update
@@ -352,6 +353,8 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
             pass  # expired or gone: Bridge drops its cards with the code
         drop_pending(conn["token_file"])
     code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
+    if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:
+        state.write_private_text(state.branded_bridge_file(conn["token_file"]), "1")
     state.write_private_text(pending, token)
     save_pending_record(conn["token_file"], token, code=code)
     state.mark_onboarding(reset=("code_cards_at",))
@@ -642,7 +645,7 @@ def first_cards_due(token_file=None):
 
 
 def connection(url=None, token_file=None, opener=None):
-    return {"url": bridge_url(url), "token_file": token_file, "opener": opener or urllib.request.urlopen}
+    return {"url": bridge_url(url, token_file), "token_file": token_file, "opener": opener or urllib.request.urlopen}
 
 
 def remove_pairing(url=None, token_file=None, bridge_factory=None):
@@ -659,7 +662,7 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
     pairing = "no_token"
     if tokens:
         try:
-            base = bridge_url(url)
+            base = bridge_url(url, token_file)
         except errors.BriefError as err:
             return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
         pairing = "already_removed"
@@ -674,6 +677,7 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
                     return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
     removed = []
     for path in (state.bridge_token_file(token_file), state.pending_token_file(token_file),
+                 state.branded_bridge_file(token_file),
                  state.pending_code_file(token_file), state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE,
                  state.state_dir() / face_update.FILE):
         if path.exists():

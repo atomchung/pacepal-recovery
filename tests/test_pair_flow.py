@@ -170,6 +170,27 @@ class PairFlowTest(support.CliCase):
         self.pair("--new")
         self.assertEqual(self.endpoints.issued, [{"source": "site"}, {}])
 
+    def test_new_pairing_keeps_branded_host_through_claim(self):
+        os.environ.pop("WRIST_BRIDGE_URL", None)
+        with mock.patch.object(bridge_client, "DEFAULT_BRIDGE_URL", URL):
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            self.pair()
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            self.pending.rename(str(self.token_file))
+            self.assertEqual(bridge_client.make_bridge(token_file=str(self.token_file)).base_url, URL)
+
+    def test_preexisting_pending_and_paired_jobs_keep_their_approved_host(self):
+        os.environ.pop("WRIST_BRIDGE_URL", None)
+        with mock.patch.object(bridge_client, "LEGACY_BRIDGE_URL", URL):
+            self.pending.write_text(TOKEN)
+            self.assertEqual(pairing.connection(None, str(self.token_file))["url"], URL)
+            self.pending.rename(str(self.token_file))
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), URL)
+            os.environ["WRIST_BRIDGE_URL"] = "https://env.test"
+            self.assertEqual(bridge_client.bridge_url(None, str(self.token_file)), "https://env.test")
+            self.assertEqual(bridge_client.bridge_url("https://override.test", str(self.token_file)),
+                             "https://override.test")
+
     def test_issue_saves_token_as_pending_and_shows_code(self):
         code, out = self.cli()
         self.assertEqual(code, 0)

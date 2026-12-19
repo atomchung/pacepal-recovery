@@ -676,7 +676,7 @@ def _poll_locked(args, token, bridge_factory, now):
             and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
         return "silent token_refused"
     try:
-        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url), token)
+        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url, args.token_file), token)
         wakes = client.wakes()
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
@@ -790,7 +790,7 @@ def onboarding_pairing(args, opener=None):
     if not token:
         return None
     try:
-        progress = pairing_progress(bridge_url(args.bridge_url), token,
+        progress = pairing_progress(bridge_url(args.bridge_url, args.token_file), token,
                                     **({"opener": opener} if opener else {}))
     except errors.BriefError:
         return {"stage": "unreachable"}
