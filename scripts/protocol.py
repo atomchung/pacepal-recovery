@@ -125,9 +125,7 @@ _CONVERSATION_DELIVERED = {
               "Your final reply opens with it, in full; no line about what you ran goes before it."]}
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
-                  "rules": ['Follow "Set up again after an update" in the guide.',
-                            "The message also names each entry of the evidence's changes, when it has any, in plain words "
-                            "without command names or flags.",
+                  "rules": ['Follow "Set up again after an update" in the guide using the relevant changes.',
                             "Submit after the chat message was sent; the old jobs do not hand the notice "
                             "out again."]},
 }
@@ -137,9 +135,8 @@ _INPUT["setup_verified"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ["The last setup test: handle the tasks in card_tasks first, then send the user one short "
                             "message in their language.",
-                            "Say which job ran and when (job, ran_at) and what it did (outcome): the card you just "
-                            "published, a card already on the watch, or that it waits for last night's sleep and "
-                            "checks again (at retry_at when given).",
+                            "Explain the result (outcome) and what comes next in plain words. "
+                            "A scheduled check (retry_at) is not a delivery guarantee.",
                             "token.kept true: it found the watch's pairing where scheduled runs keep it, so setup "
                             "is complete.",
                             "token.kept false: it read the Bridge token only from this machine's file, which a run "

@@ -117,6 +117,12 @@ def access_token_file():
     return pathlib.Path(raw).expanduser() if raw else DEFAULT_ACCESS_TOKEN_FILE
 
 
+def branded_bridge_file(explicit=None):
+    """Local flag for the approved host. Never load an endpoint from disk."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".pacepal")
+
+
 def pending_token_file(explicit=None):
     """Token issued with a pairing code; it moves to the token file once a watch claims the code."""
     tf = bridge_token_file(explicit)

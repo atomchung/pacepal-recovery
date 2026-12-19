@@ -1237,47 +1237,28 @@ _MIRROR_TITLES = {"morning": {"fr": "Aujourd’hui", "ja": "今日の提案", "e
                   "bedtime": {"fr": "Coucher", "ja": "就寝", "en": "Bedtime", "zht": "睡前", "zhs": "睡前"}}
 _MIRROR_PLAN = {"morning": {"fr": "Séance du jour", "ja": "今日のメニュー", "en": "Today's plan", "zht": "今日課表", "zhs": "今日课表"},
                 "day": {"fr": "À suivre", "ja": "次の予定", "en": "Up next", "zht": "接下來", "zhs": "接下来"}}
-# The Recovery data page's labels as the watch shows them, then the word before the card version.
-_MIRROR_DATA = {"ja": ("回復", "安静時心拍", "睡眠", "カード"),
-                "fr": ("Récupération", "FC au repos", "Sommeil", "Carte"),
-                "en": ("Recovery", "Resting HR", "Sleep", "Card"), "zht": ("恢復", "靜息心率", "睡眠", "卡片"),
-                "zhs": ("恢复", "静息心率", "睡眠", "卡片")}
+_MIRROR_VERSION = {"ja": "カード", "fr": "Carte", "en": "Card", "zht": "卡片", "zhs": "卡片"}
 
 
 def mirror_text(slot, card, ver, lang):
-    """The chat copy of a watch card: its title and face lines, the long-press text, the morning
-    card's Recovery data and the card version Wrist Bridge gave it."""
-    lang = lang if lang in _MIRROR_DATA else "en"
+    """Mirror the card and its version. The full readings remain on the watch's data page."""
+    lang = lang if lang in _MIRROR_VERSION else "en"
     colon = " : " if lang == "fr" else ": " if lang == "en" else "："
     lines = [f"{_MIRROR_TITLES[slot][lang]}{' | ' if lang in ('en', 'fr') else '｜'}{card['headline']}", card["sub"],
              card["detail"]]
     if card.get("plan") and slot in _MIRROR_PLAN:
         lines.append(f"{_MIRROR_PLAN[slot][lang]}{colon}{card['plan']}")
-    score_label, rhr_label, sleep_label, card_label = _MIRROR_DATA[lang]
-    data = (card.get("recovery_data") or {}) if slot == "morning" else {}
-    numbers = []
-    if data.get("score") is not None:
-        numbers.append(f"{score_label} {data['score']}/100")
-    if data.get("hrv_ms") is not None:
-        numbers.append(f"HRV {data['hrv_ms']} ms")
-    if data.get("rhr_bpm") is not None:
-        numbers.append(f"{rhr_label} {data['rhr_bpm']} bpm")
-    if data.get("sleep_min") is not None:
-        hours, minutes = divmod(data["sleep_min"], 60)
-        numbers.append(f"{sleep_label} {hours}h {minutes:02d}m")
-    if numbers:
-        lines.append(" · ".join(numbers))
-    lines.append(f"{card_label} v{ver}")
+    lines.append(f"{_MIRROR_VERSION[lang]} v{ver}")
     return "\n".join(line for line in lines if line)
 
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _REVIEW_QUESTION = {
-    "ja": "{said}に「{words}」とお聞きしました。今も同じですか？返信がなければ{ends}からは参考にしません。",
-    "fr": "Le {said}, vous avez dit « {words} ». Toujours valable ? Sans réponse, je n’en tiendrai plus compte dès le {ends}.",
-    "zht": "你 {said} 說「{words}」，現在還是這樣嗎？沒回覆的話，{ends} 起就不再參考。",
-    "zhs": "你 {said} 说“{words}”，现在还是这样吗？没回复的话，{ends} 起就不再参考。",
-    "en": 'On {said} you said "{words}". Is that still so? Without a reply it stops counting from {ends}.',
+    "ja": "{said}に「{words}」とお聞きしました。今も同じですか？",
+    "fr": "Le {said}, vous avez dit « {words} ». Toujours valable ?",
+    "zht": "你 {said} 說「{words}」，現在還是這樣嗎？",
+    "zhs": "你 {said} 说“{words}”，现在还是这样吗？",
+    "en": 'On {said} you said "{words}". Is that still so?',
 }
 
 
@@ -1292,7 +1273,7 @@ def review_questions(facts, lang):
             return d.strftime("%d/%m")
         return f"{_MONTHS[d.month - 1]} {d.day}" if lang == "en" else f"{d.month}/{d.day}"
 
-    return "\n".join(_REVIEW_QUESTION[lang].format(said=day(f["said_on"]), words=f["words"], ends=day(f["expires_on"]))
+    return "\n".join(_REVIEW_QUESTION[lang].format(said=day(f["said_on"]), words=f["words"])
                      for f in facts)
 
 

@@ -42,6 +42,7 @@ UNREACHABLE_BRIDGE_URL = "http://127.0.0.1:9"
 # No test reaches the production Bridge, even one that clears the environment: the default address
 # becomes a closed local port for the whole test run.
 bridge_client.DEFAULT_BRIDGE_URL = UNREACHABLE_BRIDGE_URL
+bridge_client.LEGACY_BRIDGE_URL = UNREACHABLE_BRIDGE_URL
 ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_ACCESS_TOKEN", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
              "GARMIN_BRIEF_LANG", "GARMIN_BRIEF_JOURNAL", "WRIST_BRIDGE_URL", "WRIST_BRIDGE_TOKEN",
              "PACEPAL_AGENT_HOST", "PACEPAL_WAKE_URL", "PACEPAL_WAKE_AUTHORIZATION",

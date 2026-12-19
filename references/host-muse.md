@@ -54,7 +54,9 @@ for example because Muse replaced the machine, pair again.
 **Approvals.** Muse holds a request to a site it has not been allowed to reach on a review card,
 which appears in the side panel's shield tab or above the message box as a task that needs review.
 Three sites need it: GitHub (cloning and `update`), Garmin (the card names `garmin.com`, which
-covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway.app`. On each card the user picks the option
+covers `personal.connectapi.garmin.com`) and PacePal (`pacepal.paceandstaystrong.com`). Muse shows `paceandstaystrong.com`
+and covers all its subdomains. Existing pairings can still use `wrist-bridge-production.up.railway.app`.
+For unattended runs explain the scope before the user picks the option
 that always allows the site (Chinese interface: 「這個網站一律允許」), which covers the chat and scheduled
 jobs. The card highlights the option that allows it once, so before your first request to each site,
 tell the user a card is coming and which option to pick. The option for one scheduled task has to be

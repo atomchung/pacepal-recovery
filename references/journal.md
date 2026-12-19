@@ -19,10 +19,8 @@ They come as `journal_ask` in a `morning_chat` task, after the reading and any f
 or in a separate `journal_chat` message after the morning card. Write that message in this order:
 
 1. [Weekly review](weekly.md), only with `weekly_review`.
-2. With `journal_ask.overnight_deviation`, open with what moved, each number against the user's
-   range, for example「昨晚靜止心率 58，比平常高 6 下；HRV 41，低於你的 45–60」. Leave the numbers out
-   when yesterday's training explains the night, such as a race, or the user has just told you how
-   they feel.
+2. With `journal_ask.overnight_deviation`, mention what changed if it helps explain the
+   advice and the user has not heard it already. Keep the focus on today's decision.
 3. One sentence per entry of `journal_ask.changes`: what changed, in the words of its `out_prompt`,
    `in_prompt` or `question_prompt`, and why (`reason`).
    For `same_answer`, say the last 14 valid answers were identical (「最近 14 次答案都一樣」).
@@ -41,7 +39,7 @@ or in a separate `journal_chat` message after the morning card. Write that messa
 Today's advice never waits for answers. Leave unanswered days blank, send no reminders and
 ask only that morning's questions the next day.
 
-When the user returns to finish, respond to what they just said first. Check `journal today`
+Follow the user's lead. A greeting alone is not a request to resume. When they want to finish, check `journal today`
 silently. Ask only the open questions as written, without recounting the lookup or past answers.
 
 ## Recording answers
