@@ -424,6 +424,14 @@ def run_morning(args, ctx):
         if (facts["overnight_upload_pending"] and ev.usual_wearer(facts["sleep"]["recorded_prev_7"])
                 and ev.no_overnight_data(ctx.garmin, ctx.tz, ctx.now.date())):
             ev.mark_no_overnight_data(facts)
+        saved = services.saved_setup()
+        facts["delivery"] = {
+            "selected_channel": saved["channel"] if saved else None,
+            "watch_update_attempted": False,
+            "guide": ("Chat only. Answer here without a watch update or pairing advice."
+                      if saved and saved["channel"] == "chat" else
+                      "Preview only. Check the saved channel and pairing before any watch action."),
+        }
         facts["planned_sessions"] = coach.find_today_sessions(ctx.plan(), ctx.today)
         orch.journal_evidence(ctx, facts)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question

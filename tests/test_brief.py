@@ -104,6 +104,16 @@ class MorningEvidenceTest(Case):
         self.assertEqual(self.submit(task, {"decision": "delivered", "message": "Recovery looks fine."})[0], 0)
         self.assertEqual(self.call("morning", "--channel", "chat", *args)[0], NOTHING)
 
+    def test_preview_distinguishes_service_choice_from_a_watch_attempt(self):
+        for channel in ("chat", "watch", None):
+            with self.subTest(channel=channel), patch.object(
+                    cli.services, "saved_setup", return_value={"channel": channel} if channel else None):
+                result = self.ok("morning", "--preview", *AT_9)
+                delivery = result["delivery"]
+                self.assertEqual(delivery["selected_channel"], channel)
+                self.assertIs(delivery["watch_update_attempted"], False)
+                self.assertEqual("Chat only" in delivery["guide"], channel == "chat")
+
     def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
         stale = {"hrvSummary": dict(READY_HRV["hrvSummary"], calendarDate="2026-01-09")}
         for nights, sleep, rhr in [(NIGHTS, 360, {"restingHeartRate": 50}), (NIGHTS_BEFORE_SYNC, None, {})]:

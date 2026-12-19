@@ -40,6 +40,9 @@ Outside Safety, end with any `face_update` in the user's language.
 
 ## Conversation commands
 
+Chat-only advice needs no watch action or pairing. A preview sends nothing.
+Report only actions and errors confirmed by receipts.
+
 | The user wants | Run |
 | --- | --- |
 | Recovery or a training decision in chat | `morning --preview` |
@@ -49,7 +52,7 @@ Outside Safety, end with any `face_update` in the user's language.
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
 | A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
 
-Each command is `python3 scripts/brief.py …` and takes `--help`. Read these when needed:
+Run `python3 scripts/brief.py …`. Read as needed:
 
 - [setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
   changing or stopping services, and status.
@@ -64,8 +67,7 @@ Each command is `python3 scripts/brief.py …` and takes `--help`. Read these wh
 ## Replying in chat
 
 Read the evidence. Explain what to do and why in everyday language. Use numbers when
-they help the decision. For a workout, relate what happened to the plan and how the user
-felt, where known. Give details when asked.
+they help the decision. Relate workouts to the plan and reported effort. Give details when asked.
 
 Clarify timing when relevant, especially for older or partial data. Label estimates. Use `sleep.minutes` for time asleep;
 the start-to-end interval includes awake time. Answer first when possible. Ask only
@@ -127,8 +129,7 @@ replace it:
 - **Garmin key:** revoke it and create a new one.
 - **Bridge token:** re-pair the watch.
 
-Each person runs PacePal with their own key in their own assistant. The Personal API gives
-read-only access to one's own data.
+The Personal API reads only the key holder’s data.
 
 ## Limits
 
