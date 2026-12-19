@@ -76,7 +76,7 @@ The morning job brings the daily questions: create no journal, question or remin
    private `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
-   Create one job per entry; copy its `job_text` as the whole text. Muse adds to it.
+   Save each `job_text` intact as one job. Registration does not run updates. Muse adds to it.
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry: create the job, then run its `register_command` yourself as
      `host-grok.md` says. It works when `webhook_working` is true; until then

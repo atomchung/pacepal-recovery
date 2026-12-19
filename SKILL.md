@@ -48,12 +48,12 @@ Preview sends nothing. Report only confirmed actions and errors.
 | Tonight's bedtime | `bedtime --preview` |
 | Update a paired watch after symptoms, fatigue or changed plans | `morning --refresh` |
 | A wrong card taken off the watch | `morning`, `bedtime` or `activity` with `--withdraw` |
-| A restart, what is enabled, or whether the watch syncs | `restart --jobs FILE`, `watch-status [--receipts]` |
+| First card or code confirmation | `pair --wait`, follow `next` |
+| Restart, services or sync status | `restart --jobs FILE`, `watch-status [--receipts]` |
 
 Run `python3 scripts/brief.py …`. Read as needed:
 
-- [setup.md](references/setup.md): connecting Garmin and the watch, the schedule,
-  changing or stopping services, and status.
+- [setup.md](references/setup.md): Garmin, pairing, schedules, services and status.
 - Your host's keys, jobs and approvals: only the one `--host` names, [grok](references/host-grok.md),
   [dot](references/host-dot.md) or [muse](references/host-muse.md). For any other host, setup.md.
 - [cards.md](references/cards.md): the watch card tasks.
