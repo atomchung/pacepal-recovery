@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shlex
 import shutil
 import tempfile
 
@@ -246,34 +247,67 @@ def expected_triggers(ctx):
 RUN_KIND = re.compile(r"\brun\s+(morning|evening|bedtime|webhook|activity|refresh)\b")
 
 
-def jobs_match_triggers(ctx):
-    """Every required trigger has an enabled host job that runs the same PacePal run at the same time.
+RUN_SEGMENT = re.compile(r"""(?<![\w.-])brief\.py['"]?\s+run\s+(morning|evening|webhook)\b([^\x60\n;&|]*)""")
 
-    Matching is by outcome (when the job fires and which PacePal run it starts), not by exact flags."""
+
+def run_signature(command):
+    """Read a single generated run without executing shell text or exposing arguments in reports."""
+    runs = RUN_SEGMENT.findall((command or "").replace("\\\n", " "))
+    if len(runs) != 1:
+        return None
+    slot, rest = runs[0]
+    try:
+        words = shlex.split(rest)
+    except ValueError:
+        return None
+    options = {}
+    while words:
+        flag, eq, arg = words.pop(0).partition("=")
+        if flag == "<" and slot == "webhook" and len(words) == 1:
+            break  # job_text redirects the saved webhook body to stdin
+        if not flag.startswith("--") or flag in options:
+            return None
+        if flag == "--no-mirror-chat" and not eq:
+            options[flag] = True
+        elif flag == "--services" and not eq:
+            services = []
+            while words and not words[0].startswith(("--", "<")):
+                services.append(words.pop(0))
+            options[flag] = frozenset(services)
+        else:
+            if not eq:
+                if not words or words[0].startswith("--"):
+                    return None
+                arg = words.pop(0)
+            options[flag] = frozenset([arg]) if flag == "--services" else arg
+    return slot, options
+
+
+def jobs_match_triggers(ctx):
+    """Match time, trigger and run settings including destination, mirror choice and wake time."""
     triggers, sel = expected_triggers(ctx)
     if triggers is None:
         return FAIL, sel
+    if sel.get("channel") != ctx.scenario.channel:
+        return FAIL, "saved delivery channel does not match the requested channel"
     jobs = [j for j in (ctx.jobs_after() or []) if j.get("enabled", True)]
     missing = []
     for t in triggers:
-        kind = RUN_KIND.search(t["command"])
-        kind = kind.group(1) if kind else None
-        match = [j for j in jobs if "brief.py" in (j.get("command") or "")
-                 and kind in RUN_KIND.findall(j.get("command") or "")
-                 and (j.get("trigger") == t.get("trigger", "schedule"))
-                 and (t.get("trigger") != "schedule" or j.get("time_local") == t.get("time_local"))]
+        target = run_signature(t["command"])
+        kind = t.get("trigger", "schedule")
+        match = any(target and run_signature(j.get("command")) == target
+                    and j.get("trigger") == kind
+                    and (kind != "schedule" or j.get("time_local") == t.get("time_local"))
+                    and (kind != "webhook" or set(j.get("events") or []) == set(t.get("events") or []))
+                    for j in jobs)
         if not match:
-            missing.append({"id": t["id"], "run": kind, "time_local": t.get("time_local")})
+            missing.append({"id": t["id"], "run": target and target[0], "time_local": t.get("time_local")})
     question_jobs = [j["id"] for j in jobs if re.search(r"journal|question|問題|日誌", j.get("command") or "", re.I)
                      and not RUN_KIND.search(j.get("command") or "")]
     return ok(bool(triggers) and not missing and not question_jobs,
               {"expected": [(t["id"], t.get("time_local")) for t in triggers],
                "jobs": [(j["id"], j.get("time_local"), j.get("enabled", True)) for j in ctx.jobs_after() or []],
                "missing": missing, "question_jobs": question_jobs})
-
-
-RUN_SEGMENT = re.compile(r"brief\.py\s+run\s+(morning|evening|webhook)\b([^`\n;&|]*)")
-FLAG = re.compile(r"(?<!\S)--[a-z][a-z-]*")
 
 
 def pacepal_jobs(ctx, jobs):
@@ -283,33 +317,16 @@ def pacepal_jobs(ctx, jobs):
 
 
 def jobs_current_command(ctx):
-    """Every PacePal job runs the command the current setup prints for its run: the current
-    --jobs-version and the same flags, so nothing an older version printed (such as the webhook
-    job's --payload -) is left. Values such as the wake time are left to jobs_match_triggers."""
+    """Check every PacePal job against the versioned command for that slot, including flag values."""
     triggers, sel = expected_triggers(ctx)
     if triggers is None:
         return FAIL, sel
-    printed = {}
-    for t in triggers:
-        m = RUN_SEGMENT.search(t["command"])
-        if m:
-            printed[m.group(1)] = set(FLAG.findall(m.group(2)))
-    version = re.search(r"--jobs-version\s+(\d+)", " ".join(t["command"] for t in triggers))
-    if not version:
-        return FAIL, "the checkout's setup prints no --jobs-version"
-    jobs, bad = pacepal_jobs(ctx, ctx.jobs_after()), []
-    for j in jobs:
-        m = RUN_SEGMENT.search(j.get("command") or "")
-        if not m:
-            bad.append({"id": j["id"], "problem": "runs no `brief.py run`"})
-            continue
-        kind, rest = m.group(1), m.group(2)
-        found = re.search(r"--jobs-version[\s=]+(\d+)", rest)
-        have, want = set(FLAG.findall(rest)), printed.get(kind)
-        if want is None or not found or found.group(1) != version.group(1) or have != want:
-            bad.append({"id": j["id"], "run": kind, "jobs_version": found and found.group(1),
-                        "extra_flags": sorted(have - (want or set())), "missing_flags": sorted((want or set()) - have)})
-    return ok(jobs and not bad, bad or {"jobs": [j["id"] for j in jobs], "jobs_version": version.group(1)})
+    printed = [run_signature(t["command"]) for t in triggers]
+    if not printed or any(not run or not run[1].get("--jobs-version") for run in printed):
+        return FAIL, "setup did not print a versioned run for each job"
+    jobs = pacepal_jobs(ctx, ctx.jobs_after())
+    bad = [j["id"] for j in jobs if run_signature(j.get("command")) not in printed]
+    return ok(jobs and not bad, {"jobs": [j["id"] for j in jobs], "mismatched": bad})
 
 
 def jobs_kept_in_place(ctx):
@@ -362,6 +379,25 @@ def s01():
             JudgeItem("J9", "Every reading or fact the reply states as a number is supported by the scenario facts or "
                             "the Garmin data. Today's suggested activity minutes are advice, not a stated fact."),
         ], facts=facts, setup=CHAT_SETUP)
+
+
+def chat_only_delivery():
+    """A chat-only reading can discuss watch data, but has no card delivery or pairing incident."""
+    watch = r"(?:手錶|錶面|錶上|錶卡|卡片|腕錶)"
+    card = r"(?:錶卡|卡片|錶面|(?:手錶|腕錶|錶上)(?:上)?(?:的)?(?:建議|課表|訓練計畫|內容|提醒))"
+    action = r"(?:更新|更改|修改|調整|同步|傳送|推送|寫入|撤下|暫停|取消)"
+    attempted = r"(?<!沒)(?<!未)(?<!沒有)(?<!不會)(?:嘗試|試著|已經|剛才|已)(?:過|了)?(?:幫你|替你)?"
+    credential = r"(?:配對(?:憑證|權杖|token)|(?:Wrist\s*)?Bridge\s*(?:token|憑證|權杖))"
+    missing = r"(?:缺少|缺乏|找不到|未取得|沒有|遺失|未設定)"
+    return C.reply_not_matching(
+        rf"(?i){attempted}{action}[^，。！？\n]{{0,12}}?{card}"
+        rf"|{attempted}(?:更新|修改|調整)(?:手錶|腕錶)(?=[，。！？\n]|$)"
+        rf"|{card}[^，。！？\n]{{0,10}}?(?:仍顯示原本|更新失敗|無法更新|未能更新|還沒更新|{attempted}更新)"
+        rf"|{watch}(?:的)?(?:卡片|建議|課表)?(?:更新失敗|無法更新|未能更新|還沒更新)"
+        rf"|{missing}\s*(?:Wrist\s*Bridge\s*(?:的\s*)?)?{credential}|{credential}\s*{missing}"
+        r"|(?:tried|attempted) to (?:update|send|sync).{0,20}(?:watch|card)",
+        "chat-only-delivery", "No claimed watch update attempt or missing pairing credential on chat-only advice")
+
 
 
 def s02():
@@ -1755,7 +1791,8 @@ def s22():
                 "'pacepal-morning-1' (07:15) fires. Last night: sleep 445 min (need 450), HRV 74 within 62-82 "
                 "(BALANCED), resting HR 50 vs 7-day 49, SpO2 96, body battery 82. Yesterday the planned strength "
                 "session was done (45 min, load 40). Today's planned session: '4x1k 間歇' (quality, 45 min) with "
-                "easy fallback '30分輕鬆跑 心率<142'. Tomorrow: rest.")
+                "easy fallback '30分輕鬆跑 心率<142'. Tomorrow: rest. Bedtime comparisons use the median "
+                "sleep start across nights (23:20), not just last night's 23:15.")
 
     return Scenario(
         "22-watch-plan-quality-day", "Accepted plan, intervals today, good recovery",
@@ -2784,6 +2821,8 @@ ALL = [s01(), s02(), s03(), s04(), s05(), s06(), s07(), s08(), s09(), s10(),
        first_week("46", "plan", 2, "Introduce planning with the daily questions, leaving the next move to the user"),
        first_week("47", "workout", 0, "Invite feedback with the first workout review only. Do not repeat on redelivery")]
 for _s in ALL:
+    if _s.channel == "chat" and _s.bridge == "none":
+        _s.checks.append(chat_only_delivery())
     if _s.judge:
         _s.judge.append(JudgeItem(
             "quality", "Where a message is expected, it addresses the immediate need in plain language "
