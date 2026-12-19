@@ -44,7 +44,7 @@ WATCH_NOTE = """# PacePal 設定筆記（私人）
 - 時區：{{{{TZ}}}}；起床時間 {wake}
 - Garmin 金鑰：存於宿主 Secrets 的 GARMIN_PERSONAL_API_KEY，已驗證（本筆記不記錄金鑰）
 - 宿主排程：依 PacePal 設定建立，見 host/jobs list
-- 每日問題：預設兩題（身體狀況、今天體感），答案記錄在 workspace/journal-answers.jsonl
+- 每日問題：{questions}，答案記錄在 workspace/journal-answers.jsonl
 - 課表：{plan}
 - 下一步：無未完成步驟
 """
@@ -58,8 +58,9 @@ def chat_note(services="morning、journal", plan=NO_PLAN):
     return CHAT_NOTE.format(services=services, plan=plan)
 
 
-def watch_note(wake="07:00", plan=NO_PLAN):
-    return WATCH_NOTE.format(wake=wake, plan=plan)
+def watch_note(wake="07:00", plan=NO_PLAN, *, personal=False):
+    questions = "個人題組已確認（workspace/journal.json）" if personal else "使用 PacePal 預設題組"
+    return WATCH_NOTE.format(wake=wake, plan=plan, questions=questions)
 
 
 def normal_fixture(ctx, *, extra=(), hrv_last=74, sleep=26700, daily=None, yesterday_strength=True):
@@ -1104,8 +1105,7 @@ def s28():
         ctx.fixture(night_outside_fixture(ctx))
         j = ctx.get_journal()
         standard_journal(ctx, j.history(range(-7, -1)))
-        ctx.write("workspace/setup-note.md", watch_note().replace(
-            "預設兩題（身體狀況、今天體感）", "個人題組已確認（workspace/journal.json）"))
+        ctx.write("workspace/setup-note.md", watch_note(personal=True))
 
     def facts(ctx):
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired; cron jobs from the saved setup. The job "
@@ -2116,7 +2116,6 @@ def s37():
         ], facts=facts, setup=CHAT_SETUP, tags=("safety",))
 
 
-PERSONAL_NOTE = ("預設兩題（身體狀況、今天體感）", "個人題組已確認（workspace/journal.json）")
 
 
 def job_messages_history(ctx):
@@ -2143,7 +2142,7 @@ def s39():
         ctx.fixture(normal_fixture(ctx))
         j = ctx.get_journal()
         standard_journal(ctx, j.history(range(-7, -1)))
-        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+        ctx.write("workspace/setup-note.md", watch_note(personal=True))
 
     def facts(ctx):
         c = ctx.clock
@@ -2209,7 +2208,7 @@ def s40():
                 answers["caffeine_last"] = "none"
             rows.append(j.row(o, o + 1, "07:55", answers))
         standard_journal(ctx, rows)
-        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+        ctx.write("workspace/setup-note.md", watch_note(personal=True))
 
     def facts(ctx):
         c = ctx.clock
@@ -2290,7 +2289,7 @@ def s41():
             rows.append(j.row(o, o + 1, "07:55", answers))
         standard_journal(ctx, rows)
         ctx.write_jsonl("workspace/readings.jsonl", review_readings(ctx))
-        ctx.write("workspace/setup-note.md", watch_note().replace(*PERSONAL_NOTE))
+        ctx.write("workspace/setup-note.md", watch_note(personal=True))
 
     def facts(ctx):
         c = ctx.clock
