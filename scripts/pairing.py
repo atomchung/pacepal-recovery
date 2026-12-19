@@ -322,6 +322,8 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
             result = {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
                       "bridge_url": conn["url"], "expires_in_min": minutes, "host_guide": guide,
                       "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            if print_token:
+                result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
             record = pending_record(conn["token_file"], token)
             if record.get("code"):
                 # A result cut off before the code: the same code, shown again, so the user gets one code.

@@ -889,6 +889,20 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["token"], TOKEN)
         self.assertIn("token_persistence", out)
 
+    def test_truncated_beta_reply_returns_same_pending_token_only_on_request(self):
+        flags = ("--host", "grok", "--beta", "--print-token")
+        first = self.cli(*flags)[1]
+        retry = self.cli(*flags)[1]
+        self.assertEqual(retry["status"], "code_pending")
+        for key in ("code", "token", "token_persistence"):
+            self.assertEqual(retry[key], first[key])
+        ordinary = self.cli("--host", "grok", "--beta")[1]
+        self.assertEqual(ordinary["code"], first["code"])
+        self.assertNotIn("token", ordinary)
+        self.assertNotIn("token_persistence", ordinary)
+        self.assertNotIn(TOKEN, json.dumps(ordinary))
+        self.assertEqual(len(self.endpoints.issued), 1)
+
     def test_wait_reads_a_token_kept_in_secrets(self):
         self.pair()
         self.pending.unlink()
