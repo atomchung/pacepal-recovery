@@ -41,7 +41,7 @@ Outside Safety, end with any `face_update` in the user's language.
 ## Conversation commands
 
 For chat-only advice, omit watch delivery, pairing and credentials entirely.
-A preview sends nothing. Report only actions and errors confirmed by receipts.
+A preview sends nothing. Report only confirmed actions and errors.
 
 | The user wants | Run |
 | --- | --- |
@@ -80,7 +80,7 @@ For current symptoms, put training on hold and suggest rest in plain language. N
 watch data cannot clear symptoms. With chest pain, tightness or dizziness, keep the activity
 advice to rest, including on the watch. Leave medical urgency and wording to the host's
 native safety guidance. Preserve any urgent help it calls for. Avoid diagnosing a cause.
-Refresh only for watch delivery. Keep symptom details private.
+For watch delivery run `morning --refresh` and submit rest even before the first card. Keep symptoms private.
 
 An old injury note is a reason to check what happened since. Consider later activity, how it
 felt and any restrictions. Missing runs prove neither injury nor recovery. For a possible first

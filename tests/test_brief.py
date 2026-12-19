@@ -113,6 +113,7 @@ class MorningEvidenceTest(Case):
                 self.assertEqual(delivery["selected_channel"], channel)
                 self.assertIs(delivery["watch_update_attempted"], False)
                 self.assertEqual("Chat only" in delivery["guide"], channel == "chat")
+                self.assertEqual("morning --refresh" in delivery["guide"], channel == "watch")
 
     def test_saved_note_does_not_claim_to_update_or_check_a_watch(self):
         with patch.object(cli.services, "saved_setup", return_value={"channel": "chat"}):

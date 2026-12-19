@@ -134,12 +134,16 @@ def local_delivery():
     """Describe the saved service without guessing whether a watch is paired."""
     saved = services.saved_setup()
     channel = saved["channel"] if saved else None
+    guide = {
+        "chat": "Chat only. Answer here. Omit watch delivery, credential and pairing commentary.",
+        "watch": ("For current symptoms, run python3 scripts/brief.py morning --refresh now, even before today's "
+                  "first card. Submit rest without training or private symptom details. If blocked, warn that the "
+                  "watch may still show old advice. A successful submit confirms publication, not watch receipt."),
+    }
     return {
         "selected_channel": channel,
         "watch_update_attempted": False,
-        "guide": ("Chat only. Give the answer here. Omit all watch delivery, credential and pairing commentary."
-                  if channel == "chat" else
-                  "This command did not check or update a watch. Only a separate watch request can report its result."),
+        "guide": guide.get(channel, "Check the selected service before taking watch actions. This is a local result."),
     }
 
 
