@@ -138,6 +138,6 @@ Pass actual host job rows to `services status --jobs -` as JSON.
 Use saved settings and host jobs to answer what is running and what needs attention. Give
 the next check from `next_run_local` when relevant. Journal questions appear only in chat.
 A paused evening job skips that update. Morning checks can still produce the bedtime card and catch up on workouts.
-Explain the effect of `gaps` and `job_check` entries and offer to fix them. For watch queries use
+Explain `gaps` and `job_check`. Offer fixes only for broken jobs. Keep working checks. For watches use
 `watch-status --receipts` for versions and views. Call it connected only for
 `connection.state` of `recent` and follow its `note`.

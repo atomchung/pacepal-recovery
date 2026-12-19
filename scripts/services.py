@@ -268,7 +268,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
     triggers = []
     if "morning" in enabled:
         coverage = ""
-        if "journal" in enabled:
+        if "journal" in enabled and (channel == "chat" or mirror_chat):
             coverage += "; can ask journal questions in chat"
         if channel == "watch" and "bedtime" in enabled:
             coverage += "; can prepare the bedtime card independently of the evening update"
