@@ -9,11 +9,10 @@ Clone https://github.com/atomchung/pacepal-recovery into the user's private work
 
 ## Progress
 
-Run `onboarding --host KIND` before your first setup reply and after each step, with the flags from the
-user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
+Run `onboarding --host KIND` before replying and after each step. Include answered flags,
+`--source` as for `pair`, and `--jobs FILE` if available.
 
-Read the one file `host_guide` names: your host's keys, jobs, approvals and tappable replies. Null
-means this guide is enough. KIND is `other` when `--help` does not list your assistant.
+Read `host_guide` if provided. For hosts missing from `--help`, use KIND `other`.
 
 Keep stages private. Explain the next step in the user's language.
 
@@ -29,8 +28,8 @@ messages already answered.
 
 Mark a stage done only when `onboarding` says `done`.
 
-After each step, update the private setup note with the next step, the user's flags and verified
-host job IDs. Keep credentials, codes and health readings out.
+Keep the private setup note current with next step, flags and verified job IDs.
+Exclude credentials, codes and readings.
 
 ## Connect PacePal to the Garmin API
 
@@ -86,8 +85,7 @@ The morning job brings the daily questions: create no journal, question or remin
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Distinguish `morning_timing.wake_reference` from `first_planned_check`. When confirming
-the wake time, call it the wake time. Report checks only from verified jobs.
+Call `wake_reference` the wake time. Verify `first_planned_check` against jobs.
 Close with any remaining action and what the user will see next. A check time cannot
 guarantee delivery. Keep the closing reply to the services requested. Save planning
 invitations for the first-week prompts. Ask only what `next` asks.
