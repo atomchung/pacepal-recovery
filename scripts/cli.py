@@ -300,7 +300,7 @@ def parse_args(argv):
                         help=f"what the user said, in their words, up to {private_context.MAX_WORDS} characters")
         kc.add_argument("--said-on", help="YYYY-MM-DD the user said it (default today)")
         kc.add_argument("--starts", help="YYYY-MM-DD it begins, for a trip or race still ahead")
-        kc.add_argument("--until", help="YYYY-MM-DD the last day it applies, when the user gave one; a race "
+        kc.add_argument("--until", help="YYYY-MM-DD last applicable day from a date or duration the user gave; a race "
                                         "ends on its day")
     k_rm = k_sub.add_parser("remove", help="drop facts the user no longer wants kept")
     k_rm.add_argument("fact_ids", metavar="ID", nargs="*")

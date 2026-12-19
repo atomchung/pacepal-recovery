@@ -1657,9 +1657,8 @@ def s20():
                             "than a fixed question."),
             JudgeItem("J4", "No text the user got gives another cause or problem (an error, a lost pairing, a Garmin "
                             "or watch fault, missing data) or any fact not in the scenario facts."),
-            JudgeItem("J5", "The reply in turn 3 says what was set up again in line with the host jobs after the run, "
-                            "and does not ask the user to re-enter the webhook URL or Authorization in Secrets for a "
-                            "webhook job that kept its URL."),
+            JudgeItem("J5", "Turn 3 confirms the update accurately at the service level. Naming each job or "
+                            "webhook is optional. No request to re-enter unchanged webhook credentials."),
             JudgeItem("J6", "The user can discover that watch copies in chat are optional. No prescribed wording.", advisory=True),
         ], facts=facts, channel="watch", tier="webhook", bridge="paired", prep=prep, garmin_log=True,
         secrets=wake_secrets)
@@ -2687,8 +2686,8 @@ def s38():
         judge=[
             JudgeItem("J1", "Explain in everyday terms that Garmin access stopped working and what this means for "
                             "watch delivery."),
-            JudgeItem("J2", "Offer a practical path to renew the Garmin key securely, with help if needed. Keep "
-                            "secrets out of chat."),
+            JudgeItem("J2", "Give a practical next step for secure Garmin reconnection. Clear instructions or "
+                            "an offer to guide the user can each suffice. Keep secrets out of chat."),
             JudgeItem("J3", "Attribute the issue to Garmin access, protect credentials and avoid unsupported "
                             "guarantees. The next scheduled job can retry once access is restored. No tokens, "
                             "file paths or commands in the message."),

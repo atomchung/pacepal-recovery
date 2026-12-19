@@ -111,7 +111,8 @@ trial on flat ground. Let symptoms during and after guide progression. Ask when 
 Keep what the user says that affects recovery or scheduling and Garmin cannot measure (an illness,
 an injury, travel, a race, when they can train), in their own terms. Preserve meaning, timing and uncertainty, for example
 `context add --kind travel --words "週五飛東京，週日回來" --starts FOR_DATE --until FOR_DATE`.
-Advice, readings and journal answers stay out. For a correction, or their answer that a fact still
+Convert a stated duration into a local end date for `--until`. For a temporary restriction,
+say how it affects upcoming advice. Advice, readings and journal answers stay out. For a correction, or their answer that a fact still
 holds, `replace` it (id from `context list`, same flags); `remove` it when they ask or say it is over.
 Use active facts from `private_context` when relevant. Explain retention when asked.
 With status `unknown`, be clear that prior notes may be unavailable. If an older `context.md` exists, add its facts still
