@@ -137,7 +137,7 @@ def local_delivery():
     return {
         "selected_channel": channel,
         "watch_update_attempted": False,
-        "guide": ("Chat only. Answer here without a watch update or pairing advice."
+        "guide": ("Chat only. Give the answer here. Omit all watch delivery, credential and pairing commentary."
                   if channel == "chat" else
                   "This command did not check or update a watch. Only a separate watch request can report its result."),
     }

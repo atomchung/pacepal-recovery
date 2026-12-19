@@ -40,8 +40,8 @@ Outside Safety, end with any `face_update` in the user's language.
 
 ## Conversation commands
 
-Chat-only advice needs no watch action or pairing. A preview sends nothing.
-Report only actions and errors confirmed by receipts.
+For chat-only advice, omit watch delivery, pairing and credentials entirely.
+A preview sends nothing. Report only actions and errors confirmed by receipts.
 
 | The user wants | Run |
 | --- | --- |
@@ -80,7 +80,7 @@ For current symptoms, put training on hold and suggest rest in plain language. N
 watch data cannot clear symptoms. With chest pain, tightness or dizziness, keep the activity
 advice to rest, including on the watch. Leave medical urgency and wording to the host's
 native safety guidance. Preserve any urgent help it calls for. Avoid diagnosing a cause.
-For a paired watch run `morning --refresh` and keep symptom details private.
+Refresh only for watch delivery. Keep symptom details private.
 
 An old injury note is a reason to check what happened since. Consider later activity, how it
 felt and any restrictions. Missing runs prove neither injury nor recovery. For a possible first
@@ -136,5 +136,4 @@ The Personal API reads only the key holder’s data.
 - Garmin data appears only after the device syncs to Garmin Connect.
 - The Personal API has no skin temperature, Training Readiness or Health Status. SpO2 appears only
   when measured.
-- PacePal cannot write workouts to the Garmin Connect calendar. Today's adapted session shows on the
-  watch card.
+- PacePal cannot write workouts to the Garmin Connect calendar. Only a paired watch can show cards.
