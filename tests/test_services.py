@@ -142,6 +142,18 @@ class ServiceTest(support.CliCase):
         self.setup_services("watch", "morning", trigger="cron")
         self.assertNotIn("journal_delivery", self.services("status", jobs=[]))
 
+    def test_morning_coverage_is_independent_of_the_evening_job(self):
+        self.setup_services("watch", "morning", "bedtime", "activity", "journal", trigger="cron")
+        status = self.services("status", jobs=[])
+        self.assertEqual(status["selected_service_count"], 4)
+        purpose = status["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions in chat"):
+            self.assertIn(phrase, purpose)
+        self.setup_services("chat", "morning", "bedtime", trigger="cron")
+        chat = self.services("status", jobs=[])["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions"):
+            self.assertNotIn(phrase, chat)
+
     def test_status_compares_host_jobs_with_the_jobs_the_setup_expects(self):
         self.setup_services("watch", "morning", "bedtime", trigger="cron")
         expected = self.services("status")["expected_jobs"]

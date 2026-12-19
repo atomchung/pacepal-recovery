@@ -267,7 +267,13 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                            host, lang, mirror_chat)
     triggers = []
     if "morning" in enabled:
-        also_workouts = "; also catches up on completed workouts" if "activity" in enabled else ""
+        coverage = ""
+        if "journal" in enabled:
+            coverage += "; can ask journal questions in chat"
+        if channel == "watch" and "bedtime" in enabled:
+            coverage += "; can prepare the bedtime card independently of the evening update"
+        if "activity" in enabled:
+            coverage += "; also catches up on completed workouts"
         # Without a timer or a Bridge wake, fixed checks catch a late sleep upload; chat has no Bridge wake.
         if trigger_tier == "cron" or (channel == "chat" and trigger_tier != "timer"):
             for idx, hhmm in enumerate(cron_morning_checkpoints(wake), start=1):
@@ -279,8 +285,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "time_local": hhmm,
                     "command": command("morning"),
                     "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
-                               f"Garmin sends {'the summary' if channel == 'chat' else 'the card'}, the later ones "
-                               f"that day find nothing to do{also_workouts}",
+                               f"Garmin sends {'the summary' if channel == 'chat' else 'the card'} once{coverage}",
                 })
         else:
             entry = {
@@ -290,7 +295,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "trigger": "schedule",
                 "time_local": wake,
                 "command": command("morning"),
-                "purpose": ("the morning reading in chat" if channel == "chat" else "the morning card") + also_workouts,
+                "purpose": ("the morning reading in chat" if channel == "chat" else "the morning card") + coverage,
             }
             if trigger_tier == "timer":
                 entry["dynamic_retry"] = True
@@ -527,6 +532,7 @@ def run(args):
         result["journal_delivery"] = "chat_only"
     result.update(host_jobs=jobs, gaps=service_gaps(selected, jobs))
     if selected is not None:
+        result["selected_service_count"] = len(selected["services"])
         expected = plan_for(selected)
         result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",
                                                             "events", "chat_mirror", "purpose")
