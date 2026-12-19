@@ -33,15 +33,18 @@ so it keeps working when `SKILL.md` is rewritten or the `brief.py` command line 
   talks to the production Bridge, a Garmin account or a real watch.
 - Python 3.11+, standard library only.
 
-## French and Japanese watch acceptance
+## Watch language acceptance
 
-From the assistant checkout, run `python3 evals/check_locales.py` with the matching local Bridge
+From the assistant checkout, run `python3 evals/check_locales.py --all-languages` with the matching local Bridge
 checkout and virtualenv described above. This uses no model or real account. Each case pairs a fresh
 emulated watch and removes the sandbox language override, runs the configured morning trigger, submits
 scripted advice through the CLI, and checks the localized exercise name, versioned chat copy, bedtime
 copy and actual watch sync. A mismatch exits nonzero. The sandbox outbox is a temporary local file.
 
-For assistant-generated advice, run `python3 evals/run.py run --only 43 44 --jobs 2`. The same code
+The five scripted cases cover English, Traditional and Simplified Chinese, French and Japanese.
+Omit `--all-languages` for the French and Japanese pair, including when passing generated `--details`.
+
+For assistant-generated advice in French and Japanese, run `python3 evals/run.py run --only 43 44 --jobs 2`. The same code
 checks inspect the watch language, advice and chat copy. Language cues detect common fallbacks, while
 the judge evaluates fluent wording and training relevance. A rate-limited run remains a harness error
 even if the scripted check passes. Neither path verifies physical watch rendering or a live Muse account.
