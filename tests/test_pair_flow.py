@@ -218,6 +218,33 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["code"], self.endpoints.code)
         self.assertNotIn("6 digits", out["next"]["say"])
 
+    def test_beta_reuses_unclaimed_eight_until_explicit_reissue(self):
+        self.endpoints.code = "abcd2345"
+        self.assertEqual(self.cli()[0], 0)
+        self.endpoints.code = "012345"
+        self.assertEqual(self.cli("--beta")[1]["code"], "abcd2345")
+        self.assertEqual(self.endpoints.unpaired, [])
+        code, out = self.cli("--beta", "--new")
+        self.assertEqual((code, out["code"]), (0, "012345"))
+        self.assertEqual(self.endpoints.code_format, "beta-1.2.2")
+        self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
+        self.assertEqual(self.cli("--beta")[1]["code"], "012345")
+        self.assertEqual(len(self.endpoints.issued), 2)
+
+    def test_beta_excludes_legacy_and_wait(self):
+        for option in ("--legacy", "--wait"):
+            self.assertNotEqual(self.cli("--beta", option)[0], 0)
+        self.assertEqual(self.endpoints.issued, [])
+
+    def test_beta_reuses_old_bridge_fallback_and_respects_claim(self):
+        self.endpoints.code = "abcd2345"
+        for _ in range(2):
+            self.assertEqual(self.cli("--beta")[1]["code"], "abcd2345")
+        self.endpoints.stage = "watch_claimed"
+        self.assertEqual(self.cli("--beta")[1]["stage"], "watch_claimed")
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.endpoints.unpaired, [])
+
     def test_older_bridge_can_ignore_the_new_header(self):
         self.endpoints.code = "abcd2345"
         code, out = self.cli()

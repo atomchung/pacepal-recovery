@@ -15,7 +15,7 @@ user's answers, `--source` as for `pair` below, and `--jobs FILE` when you can l
 Read the one file `host_guide` names: your host's keys, jobs, approvals and tappable replies. Null
 means this guide is enough. KIND is `other` when `--help` does not list your assistant.
 
-Track stages privately. Explain only what matters for the next step in the user's language.
+Keep stages private. Explain the next step in the user's language.
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request and its `reply_options`.
@@ -47,14 +47,15 @@ If installation fails, pause watch setup. With Garmin data, give today's advice 
 from `morning --preview` first. Then help with the reported issue or ask where they got stuck.
 Keep the watch preference. A preview needs no code, schedule or channel switch.
 
-1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
+1. **Get a code.** Run `pair --host KIND`. Add `--beta` only if they say 1.2.2 Beta.
+   Skip version questions. Use `--source`:
    `site` if the link has `from=site`; `watch` for PacePal's settings message; else none.
-   Retry truncated `pair` output for the same code and open tasks. Publish `first_cards` and set
+   Retry truncated output with the same flags. Publish `first_cards` and set
    up daily service now. Give the reading, schedule and any storage issues first. Finish with
    `next.say`'s steps, the code and a request to confirm Save.
 2. **Follow pairing.** Run `pair --wait` (allow two minutes). Follow `next` and its `reply_options`.
    When still waiting after a recheck, send the entire `reply` verbatim, with no commentary.
-   Confirm only at `test_card_seen`. For lost or expired codes run `pair --new`.
+   Confirm only at `test_card_seen`. On expiry repeat the request. For a lost code repeat with `--new`.
 3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
 **Keep the token.** A private file shared with future jobs suffices. Only fresh machines need

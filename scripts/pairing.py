@@ -301,7 +301,7 @@ def code_steps(code, minutes, template=SHOW_CODE):
     return text
 
 
-def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=False, lang=None, bridge_factory=None, now=None,
+def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, print_token=False, lang=None, bridge_factory=None, now=None,
           tz_name=None, plan=None, key_file=None, garmin_factory=None):
     """`pair`: a new code, or the code still waiting for the watch.
 
@@ -360,7 +360,7 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=
         except errors.BriefError:
             pass  # expired or gone: Bridge drops its cards with the code
         drop_pending(conn["token_file"])
-    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, opener=conn["opener"])
+    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, beta=beta, opener=conn["opener"])
     if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:
         state.write_private_text(state.branded_bridge_file(conn["token_file"]), "1")
     state.write_private_text(pending, token)

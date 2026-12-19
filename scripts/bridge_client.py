@@ -131,11 +131,11 @@ def report_failure(url, kind, *, token_file=None, opener=urllib.request.urlopen)
         return False
 
 
-def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False, numeric_pairing=False):
+def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False, pairing_format=None):
     """(parsed JSON object, Reply) for one Bridge call."""
     headers = {"Accept": "application/json", **base_headers()}
-    if numeric_pairing:
-        headers["X-PacePal-Pairing"] = "digits"
+    if pairing_format:
+        headers["X-PacePal-Pairing"] = pairing_format
     body = None
     if payload is not None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -152,13 +152,13 @@ def bad_answer(what):
     return errors.BriefError(errors.TRANSIENT, f"Wrist Bridge sent an unexpected answer while {what}")
 
 
-def issue_pairing(url, *, source=None, legacy=False, opener=urllib.request.urlopen):
+def issue_pairing(url, *, source=None, legacy=False, beta=False, opener=urllib.request.urlopen):
     """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated.
 
     ``source`` (site or watch) tells Bridge where the user started, for the funnel."""
     payload = {"source": source} if source in PAIRING_SOURCES else {}
     issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
-                      retry=False, opener=opener, numeric_pairing=not legacy)
+                      retry=False, opener=opener, pairing_format=None if legacy else ("beta-1.2.2" if beta else "digits"))
     code, token = issued.get("code"), issued.get("token")
     # Keep the code as text to preserve leading zeros.
     numeric = isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and all(

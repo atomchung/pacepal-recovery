@@ -230,6 +230,7 @@ def parse_args(argv):
                       help=f"follow the pairing up to SECONDS (default {pairing.WAIT_DEFAULT_SECONDS}) until its "
                            "stage moves; when the watch has shown the setup card, prepare today's first cards")
     mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch")
+    pair.add_argument("--beta", action="store_true", help="request six digits only for an explicit 1.2.2 Beta user")
     mode.add_argument("--legacy", action="store_true", help="replace the current code for a face requiring eight characters")
     pair.add_argument("--print-token", action="store_true",
                       help="also return the token, for a host without files to keep in its Secrets as "
@@ -328,6 +329,8 @@ def parse_args(argv):
     # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if args.command == "pair" and args.beta and (args.wait is not None or args.legacy):
+        parser.error("--beta cannot be used with --wait or --legacy")
     return args
 
 
@@ -540,6 +543,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
             return pairing.issue(conn, host=args.host, source=args.source, new=args.new or args.legacy, legacy=args.legacy,
+                                 beta=args.beta,
                                  print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
                                  now=args.now, tz_name=args.tz, plan=args.plan, key_file=args.key_file,
                                  garmin_factory=garmin_factory)
