@@ -24,7 +24,6 @@ LENGTHS = {*LIMITS["max_lengths"].values(), LIMITS["pairing"]["code_length"],
 # The same number with another meaning.
 NOT_CONTRACT = {
     ("coach.py", 900): "the slowest plan pace, 15:00 per km",
-    ("pairing.py", 900): "the longest `pair --wait`, an assistant choice",
 }
 
 
@@ -85,11 +84,11 @@ class SingleReaderTest(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_the_heuristics_catch_a_copy(self):
-        tree = ast.parse('MAX = 1024\nok = len(code) == 8\npath = BASE / "services.json"\nservices._path()\n')
+        tree = ast.parse('MAX = 1024\nok = len(code) == 6\npath = BASE / "services.json"\nservices._path()\n')
         self.assertEqual([n.value for n in file_names(tree) if n.value == "services.json"], ["services.json"])
         self.assertEqual(len(list(private_uses(tree, "services"))), 1)
         self.assertIn(1024, {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)} & DISTINCTIVE)
-        self.assertIn(8, LENGTHS)
+        self.assertIn(6, LENGTHS)
 
 
 if __name__ == "__main__":

@@ -124,9 +124,11 @@ def report_failure(url, kind, *, opener=urllib.request.urlopen):
         return False
 
 
-def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False):
+def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False, numeric_pairing=False):
     """(parsed JSON object, Reply) for one Bridge call."""
     headers = {"Accept": "application/json", **base_headers()}
+    if numeric_pairing:
+        headers["X-PacePal-Pairing"] = "digits"
     body = None
     if payload is not None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -143,21 +145,23 @@ def bad_answer(what):
     return errors.BriefError(errors.TRANSIENT, f"Wrist Bridge sent an unexpected answer while {what}")
 
 
-def issue_pairing(url, *, source=None, opener=urllib.request.urlopen):
+def issue_pairing(url, *, source=None, legacy=False, opener=urllib.request.urlopen):
     """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated.
 
     ``source`` (site or watch) tells Bridge where the user started, for the funnel."""
     payload = {"source": source} if source in PAIRING_SOURCES else {}
     issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
-                      retry=False, opener=opener)
+                      retry=False, opener=opener, numeric_pairing=not legacy)
     code, token = issued.get("code"), issued.get("token")
-    # Bridge may send the code in either case (the watch upper-cases what the user types); the user sees it as sent.
-    if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH
-            and all(ch in limits.PAIRING_CODE_ALPHABET for ch in code.upper())
-            and isinstance(token, str) and token):
+    # Keep the code as text to preserve leading zeros.
+    numeric = isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and all(
+        ch in limits.PAIRING_CODE_ALPHABET for ch in code)
+    old = isinstance(code, str) and len(code) == limits.LEGACY_CODE_LENGTH and all(
+        ch.upper() in limits.LEGACY_CODE_ALPHABET for ch in code) and code.isascii()
+    if not ((numeric or old) and isinstance(token, str) and token):
         raise bad_answer("requesting a pairing code")
     expires = issued.get("expires_in")
-    return code, token, expires if type(expires) is int and expires > 0 else limits.PAIRING_CODE_TTL_SECONDS
+    return code, token, expires if type(expires) is int and expires > 0 else (limits.LEGACY_CODE_TTL if old else limits.PAIRING_CODE_TTL_SECONDS)
 
 
 def pairing_progress(url, token, *, opener=urllib.request.urlopen):

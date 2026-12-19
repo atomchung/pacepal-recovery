@@ -1,6 +1,6 @@
 """Watch pairing: the code, the stages a pairing moves through, the setup card and the first cards.
 
-`pair` gets an 8-character code from Wrist Bridge for the user to type into PacePal settings.
+`pair` gets a 6-digit code from Wrist Bridge for the user to type into PacePal settings.
 `pair --wait` follows the watch through code_issued, watch_claimed, watch_synced and
 test_card_seen, and says in ``next`` what to tell the user and what to run. At test_card_seen
 it runs the first cards (orchestrator.first_cards) and returns them as ``first_cards``; `setup`
@@ -15,6 +15,7 @@ import urllib.request
 
 import errors
 import evidence as ev
+import limits
 import face_update
 import onboarding
 import orchestrator as orch
@@ -27,7 +28,7 @@ from protocol import SETUP_GUIDE, run_result
 
 WAIT_DEFAULT_SECONDS = 90
 POLL_SECONDS = 30
-WAIT_MAX_SECONDS = 900
+WAIT_MAX_SECONDS = limits.PAIRING_CODE_TTL_SECONDS
 PAIR_COMMAND = "python3 scripts/brief.py pair"
 WAIT_COMMAND = "python3 scripts/brief.py pair --wait"
 
@@ -39,7 +40,7 @@ TOKEN_PERSISTENCE = (
 SHOW_CODE = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(not Garmin Connect) → the watch → My Watch Faces → PacePal → Settings; "
-    "turn on step 2 (AI Assistant Mode), type the 8 characters into the pairing code field and tap Save. "
+    "turn on step 2 (AI Assistant Mode), enter the code exactly as shown in the pairing field and tap Save. "
     "PacePal must be the current watch face. The code works once and expires in {minutes} minutes. After Save "
     "the watch takes the "
     "code within about 5 minutes; until then the face shows its pairing screen. A watch pairs with one assistant "
@@ -292,7 +293,15 @@ def _stage(conn, now, lang, bridge_factory):
     return stage, details
 
 
-def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None,
+def code_steps(code, minutes, template=SHOW_CODE):
+    """Keep legacy instructions conditional so the normal setup stays short."""
+    text = template.format(code=code, minutes=minutes)
+    if code.isdigit() and len(code) == limits.PAIRING_CODE_LENGTH:
+        text += " Only if the user reports that their face requires eight characters, run brief.py pair --legacy."
+    return text
+
+
+def issue(conn, *, host=None, source=None, new=False, legacy=False, print_token=False, lang=None, bridge_factory=None, now=None,
           tz_name=None, plan=None, key_file=None, garmin_factory=None):
     """`pair`: a new code, or the code still waiting for the watch.
 
@@ -317,7 +326,7 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
             if record.get("code"):
                 # A result cut off before the code: the same code, shown again, so the user gets one code.
                 result["code"] = record["code"]
-                result["next"] = nxt(CODE_PENDING_KNOWN.format(code=record["code"], minutes=minutes),
+                result["next"] = nxt(code_steps(record["code"], minutes, CODE_PENDING_KNOWN),
                                      WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
             cards = _open_first_cards(record)
             if cards is not None:
@@ -351,7 +360,7 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
         except errors.BriefError:
             pass  # expired or gone: Bridge drops its cards with the code
         drop_pending(conn["token_file"])
-    code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
+    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, opener=conn["opener"])
     state.write_private_text(pending, token)
     save_pending_record(conn["token_file"], token, code=code)
     state.mark_onboarding(reset=("code_cards_at",))
@@ -359,7 +368,7 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
               "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"], "host_guide": guide,
               # The user sees the code only once this reply is sent: follow the watch after they saved it.
-              "next": nxt(SHOW_CODE.format(code=code, minutes=minutes), WAIT_COMMAND, when="after_user_confirms",
+              "next": nxt(code_steps(code, minutes), WAIT_COMMAND, when="after_user_confirms",
                           options=onboarding.CODE_OPTIONS)}
     if print_token:
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)

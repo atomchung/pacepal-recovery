@@ -230,6 +230,7 @@ def parse_args(argv):
                       help=f"follow the pairing up to SECONDS (default {pairing.WAIT_DEFAULT_SECONDS}) until its "
                            "stage moves; when the watch has shown the setup card, prepare today's first cards")
     mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch")
+    mode.add_argument("--legacy", action="store_true", help="replace the current code for a face requiring eight characters")
     pair.add_argument("--print-token", action="store_true",
                       help="also return the token, for a host without files to keep in its Secrets as "
                            "WRIST_BRIDGE_TOKEN (never show it in chat)")
@@ -538,7 +539,7 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         end_wake_poll_pause()  # the hook asks with the new token as soon as the watch claims it
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
-            return pairing.issue(conn, host=args.host, source=args.source, new=args.new,
+            return pairing.issue(conn, host=args.host, source=args.source, new=args.new or args.legacy, legacy=args.legacy,
                                  print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
                                  now=args.now, tz_name=args.tz, plan=args.plan, key_file=args.key_file,
                                  garmin_factory=garmin_factory)

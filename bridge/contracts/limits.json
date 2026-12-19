@@ -55,9 +55,12 @@
   "card_ttl_rule": "expires_at_from_now",
   "max_sync_response_bytes": 1515,
   "pairing": {
-    "code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
-    "code_length": 8,
-    "code_ttl_seconds": 900,
+    "code_alphabet": "0123456789",
+    "code_length": 6,
+    "legacy_code_alphabet": "23456789ABCDEFGHJKMNPQRSTVWXYZ",
+    "legacy_code_length": 8,
+    "legacy_code_ttl_seconds": 900,
+    "code_ttl_seconds": 1800,
     "secret_min_length": 32,
     "secret_max_length": 256
   },
