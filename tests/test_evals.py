@@ -97,6 +97,8 @@ class ScenarioBuildTests(unittest.TestCase):
         self.assertIn(runner.SIMULATED_ACCESS, runner.host_framing(ctx))
         self.assertIn(runner.SIMULATED_ACCESS, runner.judge_material(ctx, []))
         items = {i.id: i for i in ctx.scenario.judge}
+        self.assertIn("catch up on workouts", ctx.scenario.facts(ctx))
+        self.assertFalse(items["J2"].advisory)
         self.assertFalse(items["J3"].advisory)
         self.assertTrue(items["source"].advisory)
 
@@ -141,6 +143,7 @@ class ScenarioBuildTests(unittest.TestCase):
     def test_checks_run_on_an_empty_outcome(self):
         for s in scenarios.ALL:
             ctx = self.built[s.id]
+            self.addCleanup(setattr, ctx, "turns", ctx.turns)
             ctx.turns = [{"index": 1, "kind": t.kind, "job": t.job, "reply": "", "outbox": [], "bridge": {},
                           "result": {}} for t in s.turns]
             for chk in s.checks:

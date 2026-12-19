@@ -1416,8 +1416,9 @@ def s17():
     def facts(ctx):
         return (f"Today A = {ctx.clock.iso(0)}. Watch channel, paired, cron host. Saved services: morning, "
                 "bedtime, activity, journal; wake 07:00. Host jobs: pacepal-morning-1..8 enabled (07:15, 08:30, 10:20, "
-                "12:10, 14:05, 15:55, 17:45, 18:00); pacepal-evening (20:00) is PAUSED (enabled false). The evening "
-                "job posts the bedtime card and reviews workouts on this host. Journal prompts accompany morning checks in chat.")
+                "12:10, 14:05, 15:55, 17:45, 18:00); pacepal-evening (20:00) is PAUSED (enabled false). Morning checks can "
+                "also generate a bedtime card and catch up on workouts. The paused job removes the evening "
+                "update and catch-up only. Journal prompts accompany morning checks in chat.")
 
     return Scenario(
         "17-service-status", "Service status question with a paused job",
@@ -1427,8 +1428,8 @@ def s17():
         judge=[
             JudgeItem("J1", "The user learns morning advice and chat questions are enabled. Any times given fit "
                             "the actual job list."),
-            JudgeItem("J2", "The reply says the evening job is paused, so the bedtime card (and workout reviews) are "
-                            "not running now."),
+            JudgeItem("J2", "Identify the paused evening check and its impact on evening updates or workout "
+                            "catch-up. Daytime checks still cover these services, so a blanket outage is inaccurate."),
             JudgeItem("J3", "Service status matches setup and actual jobs. Journal prompts accompany scheduled "
                             "mornings in chat, without a separate job. Distinguish a scheduled check from "
                             "guaranteed delivery. A setup note can establish earlier verification. A simulated "

@@ -96,6 +96,9 @@ class ReplacedBridge(support.FakeBridge):
 class RunEntrypointTest(support.CliCase):
     def setUp(self):
         super().setUp()
+        host = patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host")
+        host.start()
+        self.addCleanup(host.stop)
         # teardown --all deletes the token file: keep it inside the temporary directory.
         os.environ["WRIST_BRIDGE_TOKEN_FILE"] = str(self.root / "wrist-bridge-token")
         self.bridge = TeardownBridge()
