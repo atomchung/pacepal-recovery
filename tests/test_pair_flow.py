@@ -269,6 +269,17 @@ class PairFlowTest(support.CliCase):
                 self.assertNotIn(bad, json.dumps(out))
                 self.assertFalse(self.pending.exists())
 
+    def test_synced_phone_label_tracks_watch_language_independently_of_the_card(self):
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        for language, label in (("zht", "連線成功"), ("zhs", "连接成功"), ("ja", "接続済み"),
+                                ("fr", "Connecté"), ("en", "Connected")):
+            with self.subTest(language=language):
+                self.agent.watch_lang = language
+                out = self.pair("--wait", "0", "--lang", "en")
+                self.assertIn("now read " + label + ",", out["next"]["say"])
+                self.assertIn("SETUP OK", out["next"]["say"])
+
     def test_wait_reports_each_stage_and_only_synced_counts_as_paired(self):
         self.pair()
         out = self.pair("--wait", "0")
@@ -682,6 +693,28 @@ class PairFlowTest(support.CliCase):
         self.pair("--new")
         self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
 
+    def test_replacement_preserves_pending_state_when_bridge_is_unreachable(self):
+        self.issue_with(support.TZ)
+        record = state.pending_code_file(str(self.token_file))
+        before = self.pending.read_bytes(), record.read_bytes()
+        for flag in ("--new", "--legacy"):
+            for target, method in ((pairing, "pairing_progress"), (pairing.BridgeClient, "unpair")):
+                with self.subTest(flag=flag, method=method):
+                    with mock.patch.object(target, method, side_effect=errors.BriefError(errors.TRANSIENT, "timeout")):
+                        code, out = self.cli(flag)
+                    self.assertEqual(code, errors.exit_code(errors.TRANSIENT))
+                    self.assertTrue(out["error"]["retryable"])
+                    self.assertEqual(len(self.endpoints.issued), 1)
+                    self.assertEqual((self.pending.read_bytes(), record.read_bytes()), before)
+
+    def test_replacement_on_expiry_or_missing_token_skips_withdrawal(self):
+        self.pair()
+        for stage in ("expired", "gone"):
+            self.endpoints.stage = stage
+            self.assertEqual(self.pair("--new")["stage"], "code_issued")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 3)
+
     def test_new_code_leaves_a_claimed_code_alone(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"
@@ -827,6 +860,7 @@ class PairFlowTest(support.CliCase):
         self.assertIn("first_reading", say)
         self.assertNotIn("resting heart rate", say)
         self.assertIn("show it to them", say)
+        self.assertIn(pairing.code_steps(out["code"], out["expires_in_min"]), say)
         self.assertNotIn("--new", say)
         self.assertNotIn("--tz", say)
 
@@ -850,7 +884,19 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["status"], "code_pending")
         self.assertIn("could not go with this code",
                       self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"]))
-        self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
+        recovered = self.issue_with(support.TZ)
+        self.assertEqual(recovered["first_cards"]["status"], "needs_agent")
+        self.assertIn(pairing.code_steps(recovered["code"], recovered["expires_in_min"]), recovered["next"]["say"])
+        self.assertEqual(len(self.endpoints.issued), 1)
+
+    def test_pending_token_alone_never_invents_a_code_when_cards_are_added(self):
+        self.issue_with()
+        state.pending_code_file(str(self.token_file)).unlink()
+        out = self.issue_with(support.TZ)
+        self.assertNotIn("code", out)
+        self.assertIn(pairing.CODE_PENDING, out["next"]["say"])
+        self.assertIn("first_cards", out)
+        self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_a_bad_timezone_says_why_the_card_comes_later(self):
         out = self.issue_with("Mars/Olympus")
