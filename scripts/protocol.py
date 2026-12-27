@@ -72,8 +72,7 @@ _INPUT = {
     "morning_refresh": {
         "publish": {"required": ["detail", "sub or suggest"],
                     "optional": ["headline", "state", "plan"],
-                    "rules": ["The card replaces today's advice: on the face when the evidence says on_face, "
-                              "otherwise quietly on the long-press.",
+                    "rules": ["The card replaces today's advice; PacePal decides where it shows.",
                               "Leave out headline so the face keeps the morning's call; send one only with a "
                               "changed state, which needs it. The morning's recovery score "
                               "(current_card recovery_score) stays and caps the state."]},
