@@ -894,8 +894,11 @@ class PairFlowTest(support.CliCase):
         state.pending_code_file(str(self.token_file)).unlink()
         out = self.issue_with(support.TZ)
         self.assertNotIn("code", out)
-        self.assertIn(pairing.CODE_PENDING, out["next"]["say"])
-        self.assertIn("first_cards", out)
+        for attempt in (out, self.issue_with(support.TZ)):
+            self.assertIn(pairing.CODE_PENDING, attempt["next"]["say"])
+            self.assertIn(pairing.FIRST_CARDS_SAY, attempt["next"]["say"])
+            self.assertNotIn("End with the code", attempt["next"]["say"])
+            self.assertIn("first_cards", attempt)
         self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_a_bad_timezone_says_why_the_card_comes_later(self):

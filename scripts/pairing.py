@@ -297,6 +297,11 @@ def _stage(conn, now, lang, bridge_factory):
     return stage, details
 
 
+def first_card_steps(result):
+    """Older hosts may have kept only the token, so they cannot show the code again."""
+    return FIRST_CARDS_WITH_CODE if result.get("code") else FIRST_CARDS_SAY
+
+
 def code_steps(code, minutes, template=SHOW_CODE):
     """Keep legacy instructions conditional so the normal setup stays short."""
     text = template.format(code=code, minutes=minutes)
@@ -338,7 +343,7 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
             if cards is not None:
                 # The first cards went with this code and are not submitted yet: hand out the same tasks.
                 result["first_cards"] = cards
-                result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+                result["next"]["say"] += " " + first_card_steps(result)
                 if record.get("first_reading"):
                     result["first_reading"] = record["first_reading"]
                     result["next"]["say"] += " " + FIRST_READING_SAY
@@ -353,7 +358,7 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
                     say = code_steps(result["code"], minutes, CODE_PENDING_WITH_CARDS)
                 else:
                     say = CODE_PENDING
-                say += " " + FIRST_CARDS_WITH_CODE
+                say += " " + first_card_steps(result)
                 if result.get("first_reading"):
                     say += " " + FIRST_READING_SAY
                 result["next"] = nxt(say, WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
@@ -496,7 +501,7 @@ def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
     if token:
         save_pending_record(options.token_file, token, first_cards=cards, first_reading=reading)
     if cards.get("status") == "needs_agent":
-        result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+        result["next"]["say"] += " " + first_card_steps(result)
     return True
 
 
