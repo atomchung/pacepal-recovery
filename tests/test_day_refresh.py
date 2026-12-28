@@ -204,6 +204,13 @@ class DayRefreshTest(support.CliCase):
         support.assert_card_valid(self, "morning", {k: v for k, v in payload.items()
                                                     if k not in ("replace", "expected_slot_ver")})
 
+    def test_refresh_rules_leave_card_placement_to_pacepal(self):
+        task = self.refresh_task(RefreshBridge(cards={"morning": morning_card()}))
+        rules = " ".join(task["input"]["decisions"]["publish"]["rules"])
+        self.assertNotIn("on_face", task["evidence"])
+        self.assertNotIn("on_face", rules)
+        self.assertIn("The card replaces today's advice; PacePal decides where it shows.", rules)
+
     def test_skip_leaves_the_card_as_it_is(self):
         bridge = RefreshBridge(cards={"morning": morning_card()})
         code, out = self.submit_refresh({"decision": "skip"}, bridge=bridge)
