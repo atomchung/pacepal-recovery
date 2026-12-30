@@ -45,6 +45,9 @@ class PairingEndpoints:
             if req.get_header("Authorization") != "Bearer wb_agt_old_live":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
             return self._json({"unpaired": True})
+        if path == "/v1/agent/pairing" and req.get_method() == "DELETE":
+            self.unpaired.append(req.get_header("Authorization"))
+            return self._json({"withdrawn": True})
         if path == "/v1/agent/pairing":
             if req.get_header("Authorization") != f"Bearer {TOKEN}" or self.stage == "gone":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
@@ -268,6 +271,17 @@ class PairFlowTest(support.CliCase):
                 self.assertNotEqual(code, 0)
                 self.assertNotIn(bad, json.dumps(out))
                 self.assertFalse(self.pending.exists())
+
+    def test_synced_phone_label_tracks_watch_language_independently_of_the_card(self):
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        for language, label in (("zht", "連線成功"), ("zhs", "连接成功"), ("ja", "接続済み"),
+                                ("fr", "Connecté"), ("en", "Connected")):
+            with self.subTest(language=language):
+                self.agent.watch_lang = language
+                out = self.pair("--wait", "0", "--lang", "en")
+                self.assertIn("now read " + label + ",", out["next"]["say"])
+                self.assertIn("SETUP OK", out["next"]["say"])
 
     def test_wait_reports_each_stage_and_only_synced_counts_as_paired(self):
         self.pair()
@@ -682,11 +696,88 @@ class PairFlowTest(support.CliCase):
         self.pair("--new")
         self.assertEqual(self.endpoints.unpaired, [f"Bearer {TOKEN}"])
 
+    def test_replacement_preserves_pending_state_when_bridge_is_unreachable(self):
+        self.issue_with(support.TZ)
+        record = state.pending_code_file(str(self.token_file))
+        before = self.pending.read_bytes(), record.read_bytes()
+        for flag in ("--new", "--legacy"):
+            for target, method in ((pairing, "pairing_progress"), (pairing.BridgeClient, "withdraw_code")):
+                with self.subTest(flag=flag, method=method):
+                    with mock.patch.object(target, method, side_effect=errors.BriefError(errors.TRANSIENT, "timeout")):
+                        code, out = self.cli(flag)
+                    self.assertEqual(code, errors.exit_code(errors.TRANSIENT))
+                    self.assertTrue(out["error"]["retryable"])
+                    self.assertEqual(len(self.endpoints.issued), 1)
+                    self.assertEqual((self.pending.read_bytes(), record.read_bytes()), before)
+
+    def test_replacement_on_expiry_or_missing_token_skips_withdrawal(self):
+        self.pair()
+        for stage in ("expired", "gone"):
+            self.endpoints.stage = stage
+            self.assertEqual(self.pair("--new")["stage"], "code_issued")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 3)
+
+    def test_claim_during_withdrawal_keeps_the_live_watch(self):
+        self.pair()
+        def claimed():
+            self.endpoints.stage = "watch_claimed"
+            return False
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=claimed):
+            self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_claim_during_auth_lookup_is_rechecked(self):
+        self.pair()
+        def claimed():
+            self.endpoints.stage = "watch_claimed"
+            raise errors.BriefError(errors.AUTH, "token in transition")
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=claimed):
+            self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_lost_withdrawal_response_allows_retry(self):
+        self.pair()
+        def lost():
+            self.endpoints.stage = "gone"
+            raise errors.BriefError(errors.TRANSIENT, "timeout")
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=lost):
+            self.assertNotEqual(self.cli("--new")[0], 0)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(self.pair("--new")["stage"], "code_issued")
+        self.assertEqual(len(self.endpoints.issued), 2)
+
     def test_new_code_leaves_a_claimed_code_alone(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"
-        self.pair("--new")
+        self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
         self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_new_code_preserves_synced_token(self):
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.assertEqual(self.pair("--new")["stage"], "watch_synced")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_older_bridge_never_falls_back_to_deleting_the_live_pair(self):
+        self.pair()
+        def old_server(req, timeout=None):
+            if req.get_method() == "DELETE":
+                self.assertTrue(req.full_url.endswith("/v1/agent/pairing"))
+                raise urllib.error.HTTPError(req.full_url, 405, "method not allowed", {}, io.BytesIO(b"{}"))
+            return self.endpoints(req, timeout)
+        with mock.patch.object(pairing, "BridgeClient", side_effect=lambda url, token, **kw:
+                               bridge_client.BridgeClient(url, token, opener=old_server)):
+            self.assertNotEqual(self.cli("--new")[0], 0)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_new_pairing_skips_a_previous_pairing_already_gone(self):
         os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"
@@ -827,6 +918,7 @@ class PairFlowTest(support.CliCase):
         self.assertIn("first_reading", say)
         self.assertNotIn("resting heart rate", say)
         self.assertIn("show it to them", say)
+        self.assertIn(pairing.code_steps(out["code"], out["expires_in_min"]), say)
         self.assertNotIn("--new", say)
         self.assertNotIn("--tz", say)
 
@@ -850,7 +942,22 @@ class PairFlowTest(support.CliCase):
         self.assertEqual(out["status"], "code_pending")
         self.assertIn("could not go with this code",
                       self.assert_next(out, pairing.WAIT_COMMAND, "after_user_confirms", ["entered", "stuck"]))
-        self.assertEqual(self.issue_with(support.TZ)["first_cards"]["status"], "needs_agent")
+        recovered = self.issue_with(support.TZ)
+        self.assertEqual(recovered["first_cards"]["status"], "needs_agent")
+        self.assertIn(pairing.code_steps(recovered["code"], recovered["expires_in_min"]), recovered["next"]["say"])
+        self.assertEqual(len(self.endpoints.issued), 1)
+
+    def test_pending_token_alone_never_invents_a_code_when_cards_are_added(self):
+        self.issue_with()
+        state.pending_code_file(str(self.token_file)).unlink()
+        out = self.issue_with(support.TZ)
+        self.assertNotIn("code", out)
+        for attempt in (out, self.issue_with(support.TZ)):
+            self.assertIn(pairing.CODE_PENDING, attempt["next"]["say"])
+            self.assertIn(pairing.FIRST_CARDS_SAY, attempt["next"]["say"])
+            self.assertNotIn("End with the code", attempt["next"]["say"])
+            self.assertIn("first_cards", attempt)
+        self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_a_bad_timezone_says_why_the_card_comes_later(self):
         out = self.issue_with("Mars/Olympus")

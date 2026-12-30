@@ -225,6 +225,13 @@ class BridgeClient:
             raise bad_answer("reading the watch status")
         return status
 
+    def withdraw_code(self):
+        """Never use the live-pair deletion endpoint to replace a pending code."""
+        result = self._request("DELETE", "/v1/agent/pairing", what="withdrawing the code", retry=False)
+        if not isinstance(result.get("withdrawn"), bool):
+            raise bad_answer("withdrawing the code")
+        return result["withdrawn"]
+
     def unpair(self):
         """Delete this pairing on Bridge with its cards, webhook and readings."""
         return self._request("DELETE", "/v1/agent/pair", what="removing the pairing", retry=False)

@@ -14,6 +14,7 @@ import time
 import urllib.request
 
 import bridge_client
+import coach
 import errors
 import evidence as ev
 import limits
@@ -60,6 +61,8 @@ CODE_PENDING_KNOWN = (
 FIRST_READING_SAY = ("Use first_reading for one practical suggestion before the code. "
                      "Explain what matters in plain words.")
 WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
+# PhonePairConnected in the face settings is independent of the title on the setup card.
+PHONE_CONNECTED = {"en": "Connected", "zht": "連線成功", "zhs": "连接成功", "ja": "接続済み", "fr": "Connecté"}
 STAGE_SAY = {
     "code_issued": "The watch has not taken the code yet. After the user taps Save it does within about "
                    "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
@@ -69,7 +72,7 @@ STAGE_SAY = {
                      "If that still says watch_claimed, the watch has not synced. "
                      "Send only the complete reply once, in the user's language. Keep the minutes and exact title.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
-                    "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
+                    "{connected}, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
 REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired with {assistant} before: {assistant} "
@@ -130,8 +133,8 @@ FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showi
                          "The final line is that request alone. Move any status note above the steps.")
 
 CODE_PENDING_WITH_CARDS = (
-    "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
-    "cards now go with it. If the user has not seen that code yet, show it to them with its steps.")
+    "Today's first cards now go with the same code. If the user has not seen the code yet, show it to them. "
+    + SHOW_CODE)
 FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason}); `pair --wait` prepares it once "
                      "the watch shows its first card.")
 FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
@@ -294,6 +297,11 @@ def _stage(conn, now, lang, bridge_factory):
     return stage, details
 
 
+def first_card_steps(result):
+    """Older hosts may have kept only the token, so they cannot show the code again."""
+    return FIRST_CARDS_WITH_CODE if result.get("code") else FIRST_CARDS_SAY
+
+
 def code_steps(code, minutes, template=SHOW_CODE):
     """Keep legacy instructions conditional so the normal setup stays short."""
     text = template.format(code=code, minutes=minutes)
@@ -335,7 +343,7 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
             if cards is not None:
                 # The first cards went with this code and are not submitted yet: hand out the same tasks.
                 result["first_cards"] = cards
-                result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+                result["next"]["say"] += " " + first_card_steps(result)
                 if record.get("first_reading"):
                     result["first_reading"] = record["first_reading"]
                     result["next"]["say"] += " " + FIRST_READING_SAY
@@ -346,7 +354,11 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
             if not marks.get("code_cards_at") and _cards_with_code(result, cards_options, now, garmin_factory,
                                                                    bridge_factory):
                 # Usually right after `pair --tz`: the user may not have the code yet, so wait for them.
-                say = CODE_PENDING_WITH_CARDS.format(minutes=minutes) + " " + FIRST_CARDS_WITH_CODE
+                if result.get("code"):
+                    say = code_steps(result["code"], minutes, CODE_PENDING_WITH_CARDS)
+                else:
+                    say = CODE_PENDING
+                say += " " + first_card_steps(result)
                 if result.get("first_reading"):
                     say += " " + FIRST_READING_SAY
                 result["next"] = nxt(say, WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
@@ -357,11 +369,22 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
     elif new and state.read_private_text(pending):
         # Withdraw a code no watch took yet, so Bridge drops the cards it holds for it.
         old = state.read_private_text(pending)
-        try:
-            if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
-                BridgeClient(conn["url"], old, opener=conn["opener"]).unpair()
-        except errors.BriefError:
-            pass  # expired or gone: Bridge drops its cards with the code
+        stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+        if stage in ("watch_claimed", "watch_synced"):
+            return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
+        if stage == "code_issued":
+            try:
+                withdrawn = BridgeClient(conn["url"], old, opener=conn["opener"]).withdraw_code()
+            except errors.BriefError as err:
+                if err.kind != errors.AUTH:
+                    raise
+                # A claim can land between Bridge's checks for active and pending tokens.
+                stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+                if stage == "code_issued":
+                    raise
+                withdrawn = stage in ("unknown", "expired")
+            if not withdrawn:
+                return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         drop_pending(conn["token_file"])
     code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, beta=beta, opener=conn["opener"])
     if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:
@@ -488,7 +511,7 @@ def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
     if token:
         save_pending_record(options.token_file, token, first_cards=cards, first_reading=reading)
     if cards.get("status") == "needs_agent":
-        result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+        result["next"]["say"] += " " + first_card_steps(result)
     return True
 
 
@@ -520,7 +543,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if stage == "watch_synced" and failed:
         say = SETUP_CARD_FAILED.format(headline=headline)
     else:
-        say = STAGE_SAY[stage].format(headline=headline, wait=wait_min)
+        connected = PHONE_CONNECTED[coach.normalize_lang(details.get("watch_lang"))]
+        say = STAGE_SAY[stage].format(headline=headline, wait=wait_min, connected=connected)
     if stage == "watch_synced" and not failed:
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
