@@ -369,7 +369,10 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
     elif new and state.read_private_text(pending):
         # Withdraw a code no watch took yet, so Bridge drops the cards it holds for it.
         old = state.read_private_text(pending)
-        if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
+        stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+        if stage in ("watch_claimed", "watch_synced"):
+            return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
+        if stage == "code_issued":
             try:
                 withdrawn = BridgeClient(conn["url"], old, opener=conn["opener"]).withdraw_code()
             except errors.BriefError as err:

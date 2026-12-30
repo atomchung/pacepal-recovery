@@ -753,8 +753,31 @@ class PairFlowTest(support.CliCase):
     def test_new_code_leaves_a_claimed_code_alone(self):
         self.pair()
         self.endpoints.stage = "watch_claimed"
-        self.pair("--new")
+        self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
         self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_new_code_preserves_synced_token(self):
+        self.pair()
+        self.endpoints.stage = "watch_synced"
+        self.assertEqual(self.pair("--new")["stage"], "watch_synced")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_older_bridge_never_falls_back_to_deleting_the_live_pair(self):
+        self.pair()
+        def old_server(req, timeout=None):
+            if req.get_method() == "DELETE":
+                self.assertTrue(req.full_url.endswith("/v1/agent/pairing"))
+                raise urllib.error.HTTPError(req.full_url, 405, "method not allowed", {}, io.BytesIO(b"{}"))
+            return self.endpoints(req, timeout)
+        with mock.patch.object(pairing, "BridgeClient", side_effect=lambda url, token, **kw:
+                               bridge_client.BridgeClient(url, token, opener=old_server)):
+            self.assertNotEqual(self.cli("--new")[0], 0)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(len(self.endpoints.issued), 1)
 
     def test_new_pairing_skips_a_previous_pairing_already_gone(self):
         os.environ["WRIST_BRIDGE_TOKEN"] = "wb_agt_old_unpaired"
