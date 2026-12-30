@@ -371,10 +371,17 @@ def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, 
         old = state.read_private_text(pending)
         if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
             try:
-                BridgeClient(conn["url"], old, opener=conn["opener"]).unpair()
+                withdrawn = BridgeClient(conn["url"], old, opener=conn["opener"]).withdraw_code()
             except errors.BriefError as err:
-                if err.kind != errors.AUTH:  # A rejected token is already gone.
+                if err.kind != errors.AUTH:
                     raise
+                # A claim can land between Bridge's checks for active and pending tokens.
+                stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+                if stage == "code_issued":
+                    raise
+                withdrawn = stage in ("unknown", "expired")
+            if not withdrawn:
+                return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
         drop_pending(conn["token_file"])
     code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, beta=beta, opener=conn["opener"])
     if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:

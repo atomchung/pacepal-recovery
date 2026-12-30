@@ -45,6 +45,9 @@ class PairingEndpoints:
             if req.get_header("Authorization") != "Bearer wb_agt_old_live":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
             return self._json({"unpaired": True})
+        if path == "/v1/agent/pairing" and req.get_method() == "DELETE":
+            self.unpaired.append(req.get_header("Authorization"))
+            return self._json({"withdrawn": True})
         if path == "/v1/agent/pairing":
             if req.get_header("Authorization") != f"Bearer {TOKEN}" or self.stage == "gone":
                 raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}"))
@@ -698,7 +701,7 @@ class PairFlowTest(support.CliCase):
         record = state.pending_code_file(str(self.token_file))
         before = self.pending.read_bytes(), record.read_bytes()
         for flag in ("--new", "--legacy"):
-            for target, method in ((pairing, "pairing_progress"), (pairing.BridgeClient, "unpair")):
+            for target, method in ((pairing, "pairing_progress"), (pairing.BridgeClient, "withdraw_code")):
                 with self.subTest(flag=flag, method=method):
                     with mock.patch.object(target, method, side_effect=errors.BriefError(errors.TRANSIENT, "timeout")):
                         code, out = self.cli(flag)
@@ -714,6 +717,38 @@ class PairFlowTest(support.CliCase):
             self.assertEqual(self.pair("--new")["stage"], "code_issued")
         self.assertEqual(self.endpoints.unpaired, [])
         self.assertEqual(len(self.endpoints.issued), 3)
+
+    def test_claim_during_withdrawal_keeps_the_live_watch(self):
+        self.pair()
+        def claimed():
+            self.endpoints.stage = "watch_claimed"
+            return False
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=claimed):
+            self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
+        self.assertEqual(self.endpoints.unpaired, [])
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_claim_during_auth_lookup_is_rechecked(self):
+        self.pair()
+        def claimed():
+            self.endpoints.stage = "watch_claimed"
+            raise errors.BriefError(errors.AUTH, "token in transition")
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=claimed):
+            self.assertEqual(self.pair("--new")["stage"], "watch_claimed")
+        self.assertEqual(len(self.endpoints.issued), 1)
+        self.assertEqual(self.token_file.read_text().strip(), TOKEN)
+
+    def test_lost_withdrawal_response_allows_retry(self):
+        self.pair()
+        def lost():
+            self.endpoints.stage = "gone"
+            raise errors.BriefError(errors.TRANSIENT, "timeout")
+        with mock.patch.object(pairing.BridgeClient, "withdraw_code", side_effect=lost):
+            self.assertNotEqual(self.cli("--new")[0], 0)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(self.pair("--new")["stage"], "code_issued")
+        self.assertEqual(len(self.endpoints.issued), 2)
 
     def test_new_code_leaves_a_claimed_code_alone(self):
         self.pair()
