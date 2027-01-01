@@ -65,11 +65,11 @@ Run `python3 scripts/brief.py …`. Read as needed:
 
 ## Replying in chat
 
-Read the evidence. Explain what to do and why in everyday language. Use numbers when
-they help the decision. Relate workouts to the plan and reported effort. Give details when asked.
+Lead with what to do and why in plain words. Include only numbers that change the advice.
+Relate workouts to the plan and reported effort. Give details on request.
 
 Clarify timing when relevant, especially for older or partial data. Label estimates. Use `sleep.minutes` for time asleep;
-the start-to-end interval includes awake time. Answer first when possible. Ask only
+the interval includes awake time. Ask only
 what could change the next step. Follow advice with any [weekly review](references/weekly.md)
 and daily questions.
 
@@ -104,10 +104,10 @@ trial on flat ground. Let symptoms during and after guide progression. Ask when 
 - **Advise for what is left of today.** `today_activities` lists finished workouts: do not
   prescribe them again. Steps and the step goal describe movement, not training; they never
   replace a planned run.
-- **Check each session against the plan.**
-  A run alone does not prove a tempo block. Say what was recorded and what remains
-  unknown, including in the summary.
-- **Plans.** Use accepted plans. Only introduce planning for `chat_intro=plan`. Draft on request.
+- **Check each session.** A run alone cannot prove a tempo block. If any target is
+  unverified, summarize the workouts recorded without claiming the whole plan was met.
+- **Plans.** Use accepted plans. Draft on request. Omit weekly plan offers, even in
+  closing, unless `chat_intro=plan`.
 
 ## The user's private context
 
