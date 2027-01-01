@@ -13,6 +13,7 @@ import stat
 import time
 
 import apple_health
+import external_records
 import coach
 import distance_units
 import errors
@@ -74,6 +75,7 @@ def run_coach(args, garmin_factory=None):
         end_day = today.isoformat()
         raw_items, complete = fetch_activities_range(garmin, start_day, end_day)
         summary = coach.summarize_training_history(raw_items, today, days=days)
+        external_records.enrich(summary, now)
         return {
             "kind": "coach_history",
             "status": "ready",

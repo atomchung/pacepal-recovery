@@ -1,6 +1,6 @@
 ---
 name: pacepal-recovery
-description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, private daily journal questions, service status, an optional weekly plan adapted to recovery, or when the user feels unwell or asks whether to train today.
+description: Set up or resume personal Garmin recovery summaries in chat or on the PacePal watch face. Use for a first reading, morning briefs, bedtime cards, post-workout reviews, external records, private daily journal questions, service status, an optional weekly plan adapted to recovery, or when the user feels unwell or asks whether to train today.
 ---
 
 # PacePal recovery
@@ -58,17 +58,18 @@ Run `python3 scripts/brief.py …`. Read as needed:
   [dot](references/host-dot.md) or [muse](references/host-muse.md). For any other host, setup.md.
 - [cards.md](references/cards.md): the watch card tasks.
 - [chat.md](references/chat.md): chat tasks, goal and workout replies, bedtime.
-- [journal.md](references/journal.md): the daily questions; answers, also against the score.
-- [plan.md](references/plan.md): a weekly plan, only when the user asks for one.
-- [apple-health.md](references/apple-health.md): optional Apple Health enrichment when the host supports it.
+- [journal.md](references/journal.md): daily questions and answers against the score.
+- [plan.md](references/plan.md): weekly planning on request.
+- [records.md](references/records.md): private imports and comparisons.
+- [apple-health.md](references/apple-health.md): optional Apple Health data.
 
 ## Replying in chat
 
-Read the evidence. Explain what to do and why in everyday language. Use numbers when
-they help the decision. Relate workouts to the plan and reported effort. Give details when asked.
+Lead with what to do and why in plain words. Include only numbers that change the advice.
+Relate workouts to the plan and reported effort. Give details on request.
 
 Clarify timing when relevant, especially for older or partial data. Label estimates. Use `sleep.minutes` for time asleep;
-the start-to-end interval includes awake time. Answer first when possible. Ask only
+the interval includes awake time. Ask only
 what could change the next step. Follow advice with any [weekly review](references/weekly.md)
 and daily questions.
 
@@ -103,10 +104,10 @@ trial on flat ground. Let symptoms during and after guide progression. Ask when 
 - **Advise for what is left of today.** `today_activities` lists finished workouts: do not
   prescribe them again. Steps and the step goal describe movement, not training; they never
   replace a planned run.
-- **Check each session against the plan.**
-  A run alone does not prove a tempo block. Say what was recorded and what remains
-  unknown, including in the summary.
-- **Plans.** Use accepted plans. Only introduce planning for `chat_intro=plan`. Draft on request.
+- **Check each session.** A run alone cannot prove a tempo block. If any target is
+  unverified, summarize the workouts recorded without claiming the whole plan was met.
+- **Plans.** Use accepted plans. Draft on request. Omit weekly plan offers, even in
+  closing, unless `chat_intro=plan`.
 
 ## The user's private context
 
