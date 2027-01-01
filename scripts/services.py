@@ -53,7 +53,7 @@ WEBHOOK_SERVICES = ("morning", "activity")
 # The job a wake-tier setup adds, by tier: its id, and the host job row's trigger.
 WAKE_JOB_IDS = {"webhook": "pacepal-webhook", "hook": "pacepal-wake-hook"}
 # Card languages a user can choose instead of the watch's; `setup --lang watch` drops the choice.
-CARD_LANGS = ("en", "zht", "zhs")
+CARD_LANGS = ("en", "zht", "zhs", "fr", "ja")
 FOLLOW_WATCH = "watch"
 
 
@@ -145,6 +145,11 @@ def _load(path):
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         return None  # a setup saved before versioning: run setup again
     return {"schema_version": SCHEMA_VERSION, **preference(data)}
+
+
+def has_setup_file():
+    """An unrecognized or damaged existing setup is still an existing installation."""
+    return _path().exists()
 
 
 def saved_setup(*, strict=False):
@@ -262,7 +267,13 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                            host, lang, mirror_chat)
     triggers = []
     if "morning" in enabled:
-        also_workouts = "; also catches up on completed workouts" if "activity" in enabled else ""
+        coverage = ""
+        if "journal" in enabled and (channel == "chat" or mirror_chat):
+            coverage += "; can ask journal questions in chat"
+        if channel == "watch" and "bedtime" in enabled:
+            coverage += "; can prepare the bedtime card independently of the evening update"
+        if "activity" in enabled:
+            coverage += "; also catches up on completed workouts"
         # Without a timer or a Bridge wake, fixed checks catch a late sleep upload; chat has no Bridge wake.
         if trigger_tier == "cron" or (channel == "chat" and trigger_tier != "timer"):
             for idx, hhmm in enumerate(cron_morning_checkpoints(wake), start=1):
@@ -274,8 +285,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                     "time_local": hhmm,
                     "command": command("morning"),
                     "purpose": "one of the fixed morning checks: the first run after last night's sleep reaches "
-                               f"Garmin sends {'the summary' if channel == 'chat' else 'the card'}, the later ones "
-                               f"that day find nothing to do{also_workouts}",
+                               f"Garmin sends {'the summary' if channel == 'chat' else 'the card'} once{coverage}",
                 })
         else:
             entry = {
@@ -285,7 +295,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "trigger": "schedule",
                 "time_local": wake,
                 "command": command("morning"),
-                "purpose": ("the morning reading in chat" if channel == "chat" else "the morning card") + also_workouts,
+                "purpose": ("the morning reading in chat" if channel == "chat" else "the morning card") + coverage,
             }
             if trigger_tier == "timer":
                 entry["dynamic_retry"] = True
@@ -332,7 +342,7 @@ def build_trigger_plan(channel, enabled_services, trigger_tier, wake=DEFAULT_WAK
                 "hook_script": "scripts/muse_hook.sh",
                 "poll_command": "python3 scripts/brief.py wake poll",
                 "command": command("webhook"),
-                "stdin": "the event JSON the hook handed over with its wake",
+                "stdin": "the JSON the hook handed over with its wake, whole or only its payload",
                 "register_command": "python3 scripts/brief.py wake register --poll",
                 "purpose": purpose + "; the hook asks Wrist Bridge every 5 minutes and wakes the assistant "
                            "only when there is a new wake",
@@ -470,6 +480,15 @@ def read_host_jobs(path, stdin=None):
     return [host_job(row) for row in rows]
 
 
+def morning_timing(config, triggers):
+    """Keep the wake reference separate from the planned checks and observed runs."""
+    first = next((t["time_local"] for t in triggers
+                  if t["service"] == "morning" and t["trigger"] == "schedule"), None)
+    return {"wake_reference": config["schedule"]["wake"], "first_planned_check": first,
+            "journal_with_morning": bool(first and "journal" in config["services"]
+                                         and (config["channel"] == "chat" or config.get("mirror_chat", True)))}
+
+
 def next_host_morning_run(jobs, now_ts, until):
     """Epoch seconds of the earliest enabled scheduled watch morning run in (now_ts, until), else None.
 
@@ -485,6 +504,27 @@ def next_host_morning_run(jobs, now_ts, until):
     return min(times) if times else None
 
 
+def next_runs_local(jobs, selected, now):
+    """First future scheduled check per service from host rows, never the setup template."""
+    from evidence import timezone  # evidence also reads saved_setup from this module
+
+    try:
+        tz = timezone(selected["timezone"] if selected else None)
+    except (errors.BriefError, ValueError):
+        return {}  # No trustworthy local time. The host rows still carry their original offsets.
+    earliest = {}
+    for job in jobs:
+        service = job["service"]
+        if not job["enabled"] or job["trigger"] != "schedule" or not job["next_run"]:
+            continue
+        if selected and (job["channel"] != selected["channel"] or service not in selected["services"]):
+            continue
+        when = dt.datetime.fromisoformat(job["next_run"].replace("Z", "+00:00"))
+        if when > now and (service not in earliest or when < earliest[service]):
+            earliest[service] = when
+    return {name: when.astimezone(tz).isoformat() for name, when in earliest.items()}
+
+
 def run(args):
     """Reading never schedules, pairs, posts, or verifies a host run."""
     selected = saved_setup(strict=True)
@@ -494,9 +534,18 @@ def run(args):
             jobs = read_host_jobs(args.jobs, getattr(args, "stdin", None))
         except (OSError, ValueError) as err:
             raise errors.BriefError(errors.CONFIG, f"invalid --jobs listing: {err}") from None
-    result = {"kind": "service_status", "selection": selected, "host_jobs": jobs, "gaps": service_gaps(selected, jobs)}
+    result = {"kind": "service_status", "selection": selected}
+    if jobs is not None:
+        result["next_run_local"] = next_runs_local(jobs, selected, dt.datetime.now(dt.timezone.utc))
+    if selected and "journal" in selected["services"]:
+        result["journal_delivery"] = "chat_only"
+    result.update(host_jobs=jobs, gaps=service_gaps(selected, jobs))
     if selected is not None:
+        result["selected_service_count"] = len(selected["services"])
         expected = plan_for(selected)
+        result["morning_timing"] = morning_timing(selected, expected)
+        if result["morning_timing"]["journal_with_morning"]:
+            result["journal_schedule"] = "Explain that chat questions run with the morning checks, without a separate job."
         result["expected_jobs"] = [{key: t[key] for key in ("id", "trigger", "time_local", "interval_seconds",
                                                             "events", "chat_mirror", "purpose")
                                     if key in t} for t in expected]

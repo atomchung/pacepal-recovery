@@ -1,4 +1,5 @@
 """Saved setup, host job listings and the gaps between them."""
+import datetime as dt
 import json
 import stat
 import unittest
@@ -20,6 +21,15 @@ class ServiceTest(support.CliCase):
     def setup_services(self, channel, *names, trigger="webhook"):
         return self.ok("setup", "--channel", channel, "--trigger", trigger, "--tz", TZ, "--wake", "07:00",
                        "--services", *names)
+
+    def test_setup_distinguishes_wake_from_first_check_and_shared_journal(self):
+        for tier, first in [("cron", "07:10"), ("timer", "06:55"), ("none", None)]:
+            result = self.ok("setup", "--channel", "chat", "--trigger", tier, "--tz", TZ, "--wake", "06:55")
+            timing = {"wake_reference": "06:55", "first_planned_check": first, "journal_with_morning": bool(first)}
+            self.assertEqual(result["morning_timing"], timing)
+            status = self.services("status")
+            self.assertEqual(status["morning_timing"], timing)
+            self.assertEqual("journal_schedule" in status, bool(first))
 
     def test_existing_jobs_without_local_preferences_and_missing_observations(self):
         self.assertEqual(self.services("status"),
@@ -112,6 +122,47 @@ class ServiceTest(support.CliCase):
         (self.root / "services.json").unlink()
         self.assertEqual(self.services("status", jobs=[hourly])["gaps"], [])
 
+    def test_status_uses_only_future_enabled_schedules_in_the_selected_channel(self):
+        selected = {"channel": "watch", "services": ["morning", "bedtime", "journal"], "timezone": TZ}
+        now = dt.datetime.fromisoformat("2030-01-01T05:32:00+00:00")
+        row = {"service": "morning", "channel": "watch", "trigger": "schedule", "enabled": True,
+               "next_run": "2030-01-01T06:05:00Z"}
+        jobs = [dict(row, next_run="2030-01-01T10:00:00Z"), row,
+                dict(row, next_run="2030-01-01T13:32:00+08:00"),
+                dict(row, next_run="2030-01-01T13:30:00+08:00"),
+                dict(row, next_run="2030-01-01T13:33:00+08:00", enabled=False),
+                dict(row, next_run="2030-01-01T13:34:00+08:00", channel="chat"),
+                dict(row, next_run="2030-01-01T13:35:00+08:00", trigger="hook"),
+                dict(row, trigger="webhook", next_run=None),
+                dict(row, service="activity"), dict(row, service="bedtime", enabled=False)]
+        self.assertEqual(services.next_runs_local(jobs, selected, now),
+                         {"morning": "2030-01-01T14:05:00+08:00"})
+
+    def test_status_reports_actual_checks_per_service_and_journal_only_in_chat(self):
+        self.setup_services("watch", "morning", "bedtime", "activity", "journal", trigger="cron")
+        row = {"id": "pacepal-evening", "channel": "watch", "trigger": "schedule",
+               "enabled": True, "next_run": "2099-01-01T16:05:00Z"}
+        status = self.services("status", jobs=[dict(row, service=s) for s in ("bedtime", "activity")])
+        self.assertEqual(status["next_run_local"], {"bedtime": "2099-01-02T00:05:00+08:00",
+                                                    "activity": "2099-01-02T00:05:00+08:00"})
+        self.assertEqual(status["journal_delivery"], "chat_only")
+        self.assertEqual(self.services("status", jobs=[])["next_run_local"], {})
+        self.assertNotIn("next_run_local", self.services("status"))
+        self.setup_services("watch", "morning", trigger="cron")
+        self.assertNotIn("journal_delivery", self.services("status", jobs=[]))
+
+    def test_morning_coverage_is_independent_of_the_evening_job(self):
+        self.setup_services("watch", "morning", "bedtime", "activity", "journal", trigger="cron")
+        status = self.services("status", jobs=[])
+        self.assertEqual(status["selected_service_count"], 4)
+        purpose = status["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions in chat"):
+            self.assertIn(phrase, purpose)
+        self.setup_services("chat", "morning", "bedtime", trigger="cron")
+        chat = self.services("status", jobs=[])["expected_jobs"][0]["purpose"]
+        for phrase in ("bedtime card", "completed workouts", "journal questions"):
+            self.assertNotIn(phrase, chat)
+
     def test_status_compares_host_jobs_with_the_jobs_the_setup_expects(self):
         self.setup_services("watch", "morning", "bedtime", trigger="cron")
         expected = self.services("status")["expected_jobs"]
@@ -151,6 +202,11 @@ class ServiceTest(support.CliCase):
         self.assertEqual(result["activity_receipts_by_date"], {"2030-01-02": 2})
         self.assertEqual(result["card_receipts"]["day"]["views"], 0)
         self.assertNotIn("private", str(result))
+        self.assertEqual(result["card_receipts"]["day"]["watch_receipt"], "unconfirmed")
+        status["last_sync_at"] = 1893542400
+        self.assertEqual(commands.watch_receipts(status)["card_receipts"]["day"]["watch_receipt"], "unconfirmed")
+        status["cards"]["day"]["views"] = 1
+        self.assertEqual(commands.watch_receipts(status)["card_receipts"]["day"]["watch_receipt"], "view_reported")
 
 
 if __name__ == "__main__":

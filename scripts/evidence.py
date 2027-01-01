@@ -20,13 +20,14 @@ import recovery_score
 import services
 import state
 import weekly_review
+import weekly_report
 from errors import done, later
 from garmin_client import activity_local_date, activity_type_key, fetch_activities_range, nights_list, normalize_activity
 
 
 # A usual wearer's morning card waits until last night's sleep reaches Garmin, at most until local
-# SLEEP_WAIT_HOUR:00 of that date, and there is none after that hour. It does not wait after a night
-# off the wrist (no_overnight_data), when no sleep is coming.
+# SLEEP_WAIT_HOUR:00 of that date, and there is none after that hour. An empty night in Garmin
+# (no_overnight_data) ends the wait earlier: the card goes out without the sleep.
 # The morning window closes WAIT_CUTOFF_MARGIN_SECONDS early, so a run never reports a cutoff that
 # Bridge would reject as already passed. A usual wearer recorded sleep on at least SLEEP_USUAL_NIGHTS
 # of the 7 nights before last night; an empty sleep history counts as none. Everyone else gets the
@@ -35,11 +36,26 @@ SLEEP_WAIT_HOUR = 18
 
 SLEEP_USUAL_NIGHTS = 4
 
-# A usual wearer without sleep may have left the watch off all night; then nothing is on its way and
-# the card does not wait. The watch says so itself (morning_wait.night_worn in the Bridge status).
-# When it cannot tell, Garmin does: heart rate from after these local hours has arrived and there is
-# none during them.
+# A night is empty when Garmin has heart rate from after these local hours and none during them: nothing
+# was worn, or the device worn at night has not synced yet.
 NIGHT_HOURS = (1, 5)
+
+# Garmin can receive the morning's heart rate before the night's, so an empty night there settles
+# nothing at first sight: a scheduled morning keeps waiting, with a recheck UNWORN_WAIT_MINUTES after a
+# run first saw it. Any run from UNWORN_SETTLE_MINUTES on settles it, so a fixed check that comes
+# a little earlier (the cron tier's second one, 75 minutes after the first) does not wait for the next.
+UNWORN_WAIT_MINUTES = 90
+UNWORN_SETTLE_MINUTES = 70
+EMPTY_NIGHT_FILE = "empty-night.json"
+# The reason the wait's check-in carries. Wrist Bridge keeps it with its time, so a run on a fresh machine
+# knows when the empty night was first seen.
+EMPTY_NIGHT_REASON = "sleep_not_synced"
+# The recheck that settles it has to leave time before the window closes for a hook's poll, its one repeat
+# 15 minutes later when the first run broke off, and that run's start.
+UNWORN_LAST_START_SECONDS = 30 * 60
+
+# After advice went out without last night's sleep: minutes until each look for a sleep that came late.
+LATE_SLEEP_RECHECK_MIN = (30, 90, 180, 300)
 
 WAIT_CUTOFF_MARGIN_SECONDS = 300
 
@@ -335,13 +351,13 @@ def usual_wearer(recorded_prev_7):
     """Wait for sleep only for someone who usually records it."""
     return recorded_prev_7 >= SLEEP_USUAL_NIGHTS
 
-def watch_night_worn(status_data, target_date):
-    """The watch's own answer on whether it was worn last night, or None when it has not said."""
+def watch_was_worn(status_data, target_date):
+    """Whether the watch says it was worn last night, so its sleep is still to come.
+
+    Its no is not used: it speaks for that watch only, and the night may be on another Garmin device
+    that has not synced yet."""
     wait = (status_data or {}).get("morning_wait")
-    if not isinstance(wait, dict) or wait.get("for_date") != target_date:
-        return None
-    worn = wait.get("night_worn")
-    return worn if isinstance(worn, bool) else None
+    return isinstance(wait, dict) and wait.get("for_date") == target_date and wait.get("night_worn") is True
 
 def night_missing_from_heart_rate(heart, tz, today):
     """True when Garmin's heart rate series for `today` goes on past the night with no reading in it.
@@ -353,15 +369,71 @@ def night_missing_from_heart_rate(heart, tz, today):
     return any(t >= end for t in read_at) and not any(start <= t < end for t in read_at)
 
 def no_overnight_data(garmin, tz, today, status_data=None):
-    """Whether last night left nothing to wait for: the watch's answer, else Garmin's heart rate."""
-    worn = watch_night_worn(status_data, today.isoformat())
-    if worn is not None:
-        return not worn
+    """Whether last night shows no data right now in Garmin's heart rate, unless the watch was worn.
+
+    For a reading the user asks for. A scheduled morning uses night_off_wrist, which gives a night still
+    on its way to Garmin time to arrive."""
+    return garmin_night_empty(garmin, tz, today, status_data) is True
+
+def garmin_night_empty(garmin, tz, today, status_data=None):
+    """no_overnight_data's answer, or None when Garmin's heart rate cannot be read."""
+    if watch_was_worn(status_data, today.isoformat()):
+        return False
     try:
         heart = garmin.heart_rate(today.isoformat())
     except errors.BriefError:
-        return False  # cannot tell, so the card waits and the wait still gets reported
+        return None  # cannot tell, so the card waits and the wait still gets reported
     return night_missing_from_heart_rate(dated_reading(heart, today), tz, today)
+
+def night_off_wrist(garmin, tz, now, status_data=None):
+    """(source, settle_at) for a scheduled morning without last night's sleep.
+
+    source: "garmin" when the card goes out without the sleep, which may still come (late_sleep_times),
+    else None and the card waits. settle_at: the Unix time an empty night in Garmin settles, while that
+    is still open."""
+    today = now.date()
+    if watch_was_worn(status_data, today.isoformat()):
+        return None, None
+    reported = empty_night_reported_at(status_data, today)
+    empty = garmin_night_empty(garmin, tz, today)
+    # One failed read does not undo the empty night an earlier run saw and reported.
+    if empty is False or (empty is None and reported is None):
+        return None, None
+    now_ts = int(now.timestamp())
+    first_seen = min(empty_night_seen_at(today, now_ts), now_ts if reported is None else reported)
+    settle_at = first_seen + UNWORN_WAIT_MINUTES * 60
+    closes = sleep_cutoff(today, tz) - WAIT_CUTOFF_MARGIN_SECONDS
+    if now_ts - first_seen >= UNWORN_SETTLE_MINUTES * 60 or settle_at > closes - UNWORN_LAST_START_SECONDS:
+        return "garmin", None  # waited long enough, or waiting on would leave the day without a card
+    return None, settle_at
+
+def late_sleep_times(now, tz):
+    """When to look again for a night that had not arrived when today's advice went out (Unix seconds)."""
+    closes = sleep_cutoff(now.date(), tz) - WAIT_CUTOFF_MARGIN_SECONDS - UNWORN_LAST_START_SECONDS
+    times = [int(now.timestamp()) + minutes * 60 for minutes in LATE_SLEEP_RECHECK_MIN]
+    return [when for when in times if when <= closes]
+
+def empty_night_reported_at(status_data, today):
+    """When a run reported this date's empty night to Wrist Bridge, while that wait is open; else None."""
+    checkin = ((status_data or {}).get("checkins") or {}).get("morning")
+    if (not isinstance(checkin, dict) or checkin.get("for_date") != today.isoformat()
+            or checkin.get("result") != "awaiting_sleep" or checkin.get("reason") != EMPTY_NIGHT_REASON):
+        return None
+    return checkin.get("at") if type(checkin.get("at")) is int else None
+
+def empty_night_seen_at(today, now_ts):
+    """When a run first saw this date's empty night in Garmin; recorded now when none did."""
+    path = state.state_dir() / EMPTY_NIGHT_FILE
+    try:
+        with state.locked(path, wait=2):
+            saved = state.read_json(path)
+            seen = saved.get("first_seen_at") if isinstance(saved, dict) else None
+            if type(seen) is int and saved.get("for_date") == today.isoformat() and seen <= now_ts:
+                return seen
+            state.write_private_json(path, {"for_date": today.isoformat(), "first_seen_at": now_ts})
+    except OSError:
+        pass  # nothing remembered: the card waits for the sleep, as without this check
+    return now_ts
 
 def mark_no_overnight_data(facts):
     """Swap the upload-pending flag, which asks the user to sync, for no_overnight_data."""
@@ -612,8 +684,10 @@ def percentile(values, fraction):
     low, high = math.floor(k), math.ceil(k)
     return ordered[low] + (ordered[high] - ordered[low]) * (k - low)
 
-def recheck_times(now_ts, until, anchor, lags, limit):
-    """Up to `limit` ascending Unix times for Wrist Bridge to wake the assistant again."""
+def recheck_times(now_ts, until, anchor, lags, limit, settle_at=None):
+    """Up to `limit` ascending Unix times for Wrist Bridge to wake the assistant again.
+
+    settle_at: a time that has to be among them (night_off_wrist)."""
     if len(lags) >= WAIT_MIN_LAG_NIGHTS:
         offsets = [round(percentile(lags, f)) for f in (0.5, 0.75, 0.9)]
     else:
@@ -631,6 +705,9 @@ def recheck_times(now_ts, until, anchor, lags, limit):
         if kept and when - kept[-1] <= WAIT_MERGE_SECONDS:
             continue  # within 10 minutes of an earlier check: the earlier one covers it
         kept.append(when)
+    if settle_at is not None and usable(settle_at):
+        others = [when for when in kept if abs(when - settle_at) > WAIT_MERGE_SECONDS]
+        return sorted(others[:limit - 1] + [settle_at])
     return kept[:limit]
 
 def bedtime_anchor(now, watch=False):
@@ -1095,7 +1172,7 @@ def daily_questions(today, explicit=None):
                                                since=for_date.isoformat()):
                 _save_set(path, personal)
                 questions, _ = journal.validate_personal(personal, journal.load_library())
-        pending = journal.open_questions(questions, by_date, for_date.isoformat())
+        pending = journal.open_questions(questions, by_date, for_date.isoformat(), today=today)
         changes = _with_prompts(journal_changes.pending_changes(personal), questions, personal)
     except (errors.BriefError, journal.JournalError, readings.ReadingsError, OSError, ValueError):
         return None
@@ -1156,29 +1233,94 @@ def announce_journal_changes(changes, explicit=None):
         pass
 
 
+def weekly_steps(garmin, start, end):
+    """One dated range read. An unavailable target or incomplete day cannot count as a miss."""
+    if not hasattr(garmin, "summaries"):
+        return {}
+    try:
+        rows = garmin.summaries(start, end)
+    except errors.BriefError:
+        return {}
+    if isinstance(rows, dict):
+        rows = rows.get("data")
+    result = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("calendarDate"), str):
+            continue
+        if row.get("isComplete") is not True or not start <= row["calendarDate"] <= end:
+            continue
+        load = today_load(row)
+        result[row["calendarDate"]] = {k: v if type(v) is int and v >= 0 else None
+                                       for k, v in load.items() if k in ("steps", "step_goal")}
+    return result
+
+
+def weekly_runs(items):
+    """Keep only comparable outdoor runs with recorded course, distance, duration and heart rate."""
+    for item in items:
+        day, course = activity_local_date(item), item.get("courseId")
+        if not day or not course or activity_type_key(item) != "running" or item.get("parentActivityId"):
+            continue
+        values = [item.get(k) for k in ("distance", "duration", "averageHR")]
+        if all(weekly_report.number(v) and v > 0 for v in values):
+            yield dict(day=day, course=course, metres=values[0], seconds=values[1], hr=values[2])
+
+
+def weekly_sessions(items, start, end):
+    """Normalize complete, deduplicated Garmin results at the provider boundary."""
+    sessions = {(start + dt.timedelta(days=i)).isoformat(): [] for i in range((end-start).days)}
+    ids = {str(item["activityId"]) for item in items if item.get("activityId") is not None}
+    for item in items:
+        day = activity_local_date(item)
+        kind = activity_type_key(item)
+        if kind in ("timer", "stopwatch") or str(item.get("parentActivityId")) in ids:
+            continue
+        if day is None:
+            return None
+        if day in sessions:
+            label = {"running": "跑步", "walking": "健走", "strength_training": "重訓",
+                     "cycling": "騎車", "swimming": "游泳", "yoga": "瑜伽"}.get(kind, "運動")
+            # Keep only known workout categories. Free-form names may contain private locations.
+            if kind == "running" and str(item.get("activityName")).strip().casefold() in (
+                    "intervals", "interval run", "interval training", "間歇跑", "间歇跑"):
+                label = "間歇跑"
+            sessions[day].append((label, item.get("duration")))
+    return sessions
+
+
 def weekly_review_inputs(garmin, today, plan=None, explicit=None, *, with_journal=True):
     """What weekly_review.review() needs for the review sent on `today`: last week's nights (Garmin's
     sleep over the readings log), the training loads, the plan and, with_journal, the daily questions.
 
-    Reads Garmin twice: sleep for the last SLEEP_READ_NIGHTS nights and the activities of last week and
+    Reads daily summaries, sleep for the last SLEEP_READ_NIGHTS nights and the activities of last week and
     the RANGE_NIGHTS days before it."""
     week = weekly_review.last_week(today)
     first = dt.date.fromisoformat(week[0])
     start = first - dt.timedelta(days=weekly_review.RANGE_NIGHTS)
     try:
-        nights = readings.read(readings_path(explicit), start, dt.date.fromisoformat(week[-1]))
+        nights = readings.read(readings_path(explicit), start, today)
     except (readings.ReadingsError, OSError, ValueError):
         nights = {}
-    for night in sleep_history(garmin, today)["nights"]:
-        minutes = (night.get("sleepTimeSeconds") or 0) // 60
+    try:
+        rows = sleep_history(garmin, today)["nights"]
+    except errors.BriefError as exc:
+        if exc.kind not in (errors.TRANSIENT, errors.RATE_LIMIT):
+            raise
+        rows = []
+    for night in rows:
+        seconds = night.get("sleepTimeSeconds")
+        minutes = int(seconds / 60 + .5) if weekly_report.number(seconds) else None
         if night.get("calendarDate") and minutes:
             nights.setdefault(night["calendarDate"], {})["sleep_minutes"] = minutes
-    out = {"nights": nights}
+    previous = first - dt.timedelta(days=7)
+    out = {"nights": nights, "summaries": weekly_steps(garmin, previous.isoformat(), week[-1])}
     try:
         items, complete = fetch_activities_range(garmin, start.isoformat(), week[-1])
     except errors.BriefError:
         items, complete = [], False
     if complete:
+        out["activities"] = weekly_sessions(items, previous, today)
+        out["runs"] = list(weekly_runs(items))
         totals = {}
         for item in items:
             day = activity_local_date(item)

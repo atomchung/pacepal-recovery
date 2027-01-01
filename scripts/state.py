@@ -117,10 +117,22 @@ def access_token_file():
     return pathlib.Path(raw).expanduser() if raw else DEFAULT_ACCESS_TOKEN_FILE
 
 
+def branded_bridge_file(explicit=None):
+    """Local flag for the approved host. Never load an endpoint from disk."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".pacepal")
+
+
 def pending_token_file(explicit=None):
     """Token issued with a pairing code; it moves to the token file once a watch claims the code."""
     tf = bridge_token_file(explicit)
     return tf.with_name(tf.name + ".pending")
+
+
+def pending_code_file(explicit=None):
+    """The code issued with the pending token and its first cards, so `pair` run again shows the same ones."""
+    tf = bridge_token_file(explicit)
+    return tf.with_name(tf.name + ".pending-code")
 
 
 def setup_card_file(explicit=None):
@@ -136,6 +148,44 @@ def mark_onboarding(*, reset=(), **marks):
         with locked(directory / onboarding.MARKS_FILE):
             return onboarding.record(directory, write_private_json, reset=reset, **marks)
     except OSError:
+        return None
+
+
+def discovery_step(day, *, workout_end=None, commit=False, reserve=False):
+    """Preview or atomically advance a new installation's three mornings and first workout.
+
+    Keep only dates and one-time markers. Older installations have no start mark.
+    A failed state read/write should silence an invitation, never break a scheduled service.
+    """
+    try:
+        directory = state_dir()
+        with locked(directory / onboarding.MARKS_FILE):
+            marks = onboarding.load_marks(directory)
+            start = marks.get("discovery_start")
+            if type(start) is not int or day < marks.get("setup_saved_on", day):
+                return None
+            if workout_end is not None:
+                if workout_end < start or marks.get("first_workout_done"):
+                    return None
+                step, change = "workout", {"first_workout_done": True}
+            else:
+                dates = marks.get("brief_dates", [])
+                if not isinstance(dates, list) or len(dates) >= 3 or (dates and day <= dates[-1]):
+                    return None
+                step = ("journal", "goal", "plan")[len(dates)]
+                change = {"brief_dates": [*dates, day]}
+            # Chat jobs send before submitting. Reserve under the same lock so concurrent
+            # jobs cannot both prompt. Only a receipt can advance the morning count.
+            key = f"invited_{step}"
+            reserved = marks.get(key)
+            if commit:
+                write_private_json(directory / onboarding.MARKS_FILE, dict(marks, **change))
+            elif reserve and step != "journal" and not reserved:
+                write_private_json(directory / onboarding.MARKS_FILE, dict(marks, **{key: True}))
+            if reserved:
+                return None
+            return step
+    except (OSError, ValueError, TypeError):
         return None
 
 
@@ -239,6 +289,29 @@ def save_bedtime_record(night_of, **fields):
         record = dict(bedtime_record(night_of), night_of=night_of, **fields)
         write_private_json(state_dir() / BEDTIME_RECORD, record)
         return record
+
+
+LATE_SLEEP = "late-sleep.json"
+
+
+def late_sleep(day):
+    """The times to look for this day's late sleep, or None when the day's chat summary does not lack it.
+
+    For a user without a watch; the times for a watch card are on Wrist Bridge (morning_recheck)."""
+    data = read_json(state_dir() / LATE_SLEEP)
+    if not isinstance(data, dict) or data.get("for_date") != day or not isinstance(data.get("times"), list):
+        return None
+    return [t for t in data["times"] if type(t) is int]
+
+
+def save_late_sleep(day, times):
+    write_private_json(state_dir() / LATE_SLEEP, {"for_date": day, "times": times})
+
+
+def clear_late_sleep(day):
+    """Forget this day's times; a late answer to yesterday's task leaves today's."""
+    if late_sleep(day) is not None:
+        (state_dir() / LATE_SLEEP).unlink(missing_ok=True)
 
 
 UPDATE_NOTICE = "update_notice.json"

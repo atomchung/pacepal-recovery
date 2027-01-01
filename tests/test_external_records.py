@@ -69,21 +69,46 @@ class Records(CliCase):
         saved = self.save(row)
         self.assertEqual(self.ok("records", "show", saved["id"])["record"], row)
         facts = self.ok("morning", "--preview", *args)
-        self.assertNotIn("imports", original["reply_guide"])
-        self.assertIn("historical median", original["reply_guide"]["load"])
-        self.assertIn("imports", facts["reply_guide"])
+        self.assertNotIn("external_review", original)
+        self.assertNotIn("reply_guide", facts)
         self.assertEqual(facts.get("recovery_score"), original.get("recovery_score"))
         self.assertEqual(facts["planned_sessions"], original["planned_sessions"])
         self.assertTrue(facts["external_review"][0]["same_load_end_drop"])
         self.assertNotIn("Private", str(facts["external_review"]))
         morning = self.task(self.ok("morning", "--channel", "chat", "--tz", TZ,
                                     "--now", DAY + "T09:00+08:00"), "morning_chat")
-        self.assertEqual(morning["evidence"]["reply_guide"], facts["reply_guide"])
+        self.assertEqual(morning["evidence"]["external_review"], facts["external_review"])
+        self.assertNotIn("reply_guide", morning["evidence"])
         garmin = FakeGarmin(acts=[workout(8801, "16:00")])
         task = self.task(self.ok("activity", "--channel", "chat", *args, garmin=garmin))
         self.assertEqual(task["evidence"]["external_review"], facts["external_review"])
+        self.assertNotIn("Private", str(task))
+        self.assertNotIn("external_review", str(self.ok("morning", "--channel", "watch", "--tz", TZ,
+                                                         "--now", DAY + "T09:00+08:00")))
+        self.assertNotIn("external_review", str(self.ok("activity", "--channel", "watch", *args, garmin=garmin)))
         self.ok("records", "remove", saved["id"], "--confirmed")
         self.assertNotIn("external_review", self.ok("morning", "--preview", *args))
+        self.assertNotIn(saved["id"], records.path().read_text())
+        self.assertNotIn("Private", records.path().read_text())
+        self.assertNotEqual(self.call("records", "show", saved["id"])[0], 0)
+
+    def test_public_permissions_and_symlinks_cannot_expose_or_overwrite_data(self):
+        saved = self.save(sample("strength"))
+        target = records.path()
+        before = target.read_bytes()
+        target.chmod(0o644)
+        for mode in ("public", "link"):
+            if mode == "link":
+                original = target.with_suffix(".original")
+                target.rename(original)
+                original.chmod(0o600)
+                target.symlink_to(original)
+            with self.subTest(mode=mode):
+                code, error = self.call("records", "show", saved["id"])
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("Private", str(error))
+                self.assertNotEqual(self.call("records", "remove", saved["id"], "--confirmed")[0], 0)
+                self.assertEqual(target.read_bytes(), before)
 
     def test_same_source_and_method_only(self):
         for kind, field, value in [("activity", "distance_delta_m", 0), ("sleep", "asleep_delta_minutes", 0),
@@ -96,6 +121,26 @@ class Records(CliCase):
             self.assertEqual(records.compare([last], NOW + dt.timedelta(days=10)), [])
         old["exercises"][0]["sets"][1]["weight_kg"] = None
         self.assertNotIn("comparable_rep_deltas", records.compare([last, old], NOW)[0])
+
+    def test_other_sport_stays_visible_without_comparing_different_activities(self):
+        last = dict(sample(), sport="other")
+        old = dict(sample(day="2026-01-08"), sport="other", distance_m=100)
+        self.assertEqual(records.compare([last, old], NOW),
+                         [{"kind": "activity", "date": DAY, "sport": "other"}])
+        duplicate = dict(last, source="Another service")
+        self.assertTrue(records.compare([last, old, duplicate], NOW)[0]["overlap_unresolved"])
+
+    def test_incomplete_last_occurrence_blocks_only_that_exercise(self):
+        last = sample("strength")
+        partial = sample("strength", "2026-01-09")
+        partial["exercises"][0]["sets"][1]["weight_kg"] = None
+        older = sample("strength", "2026-01-08")
+        older["exercises"][0]["sets"][-1]["reps"] = 2
+        self.assertNotIn("comparable_rep_deltas", records.compare([last, partial, older], NOW)[0])
+        for row in (last, older):
+            row["exercises"].append(dict(title="Squat", sets=[
+                dict(type="normal", weight_kg=20, reps=8 if row is last else 6)]))
+        self.assertEqual(records.compare([last, partial, older], NOW)[0]["comparable_rep_deltas"], [2])
 
     def test_alternating_strength_and_nested_overlaps(self):
         last = sample("strength")

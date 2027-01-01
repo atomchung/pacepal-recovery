@@ -63,11 +63,11 @@ _CROSS_TYPES = frozenset({
 })
 
 
-VALID_CARD_LANGS = ("en", "zht", "zhs")
+VALID_CARD_LANGS = ("en", "zht", "zhs", "fr", "ja")
 
 
 def normalize_lang(value: Any, *, strict: bool = False) -> str:
-    """Normalize watch/CLI language code to 'zht', 'zhs', or 'en' (fallback)."""
+    """Normalize watch/CLI language code to 'zht', 'zhs', 'fr', 'ja', or 'en' (fallback)."""
     if value is None:
         return "en"
     raw = str(value).strip().lower().replace("_", "-")
@@ -77,10 +77,14 @@ def normalize_lang(value: Any, *, strict: bool = False) -> str:
         return "zht"
     if raw in ("zhs", "zh-hans", "zh-cn", "zh-sg", "chs"):
         return "zhs"
+    if raw in ("ja", "jpn", "ja-jp"):
+        return "ja"
+    if raw in ("fre", "fra", "fr", "fr-fr"):
+        return "fr"
     if raw in ("en", "eng", "en-us", "en-gb"):
         return "en"
     if strict:
-        raise ValueError(f"unsupported language {value!r}; use en, zht, or zhs")
+        raise ValueError(f"unsupported language {value!r}; use en, fr, ja, zht, or zhs")
     return "en"
 
 
@@ -101,7 +105,7 @@ def is_printable_watch_text(text: str) -> bool:
 _HAN = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 # A number written straight before one of these units stays attached ("6小時", "10分鐘"); the watch
 # colours and wraps such a quantity as one piece.
-_CJK_UNITS = ("分鐘", "分钟", "小時", "小时", "公里", "公尺", "英里", "毫秒", "分", "秒", "天", "次", "步", "圈", "組", "组", "米")
+_CJK_UNITS = ("時間", "日", "歩", "回", "分鐘", "分钟", "小時", "小时", "公里", "公尺", "英里", "毫秒", "分", "秒", "天", "次", "步", "圈", "組", "组", "米")
 _HAN_BEFORE_LATIN = re.compile(rf"([{_HAN}])(?=[A-Za-z0-9<>@+])")
 _LATIN_BEFORE_HAN = re.compile(rf"([A-Za-z0-9%])(?=[{_HAN}])")
 # A number then spaces then a unit; an ordinal ("第 3 組") keeps its space.
@@ -141,22 +145,22 @@ def clean_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
 
 
 _TRAILING_BOUNDARY = " ,.;:/—–，、；："
-_NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|分鐘|分钟|小時|小时|分|秒|公里|英里|米|次|組|组)?")
+_NUM_UNIT_TOKEN = re.compile(r"[+-]?\d[\d.:/-]*(?:[A-Za-z%]+|時間|日|歩|回|分鐘|分钟|小時|小时|分|秒|公里|英里|米|次|組|组)?")
 _CJK_CLAUSE_MARKS = "，。、；："
 _CJK_CLAUSE_WINDOW = 3
 _TRAILING_LABEL = re.compile(r"[A-Za-z]+\s*$")
 
 
-def _is_ascii_word_char(ch: str) -> bool:
-    return ch.isascii() and ch.isalnum()
+def _is_latin_word_char(ch: str) -> bool:
+    return ch.isalnum() and (ord(ch) <= 0xff or ch in "ŒœŸ")
 
 
 def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str:
-    """Trim watch text to max_len without slicing numbers, units or English words (#69).
+    """Trim watch text to max_len without slicing numbers, units or Latin-script words (#69).
 
     A cut inside a number, time or unit backs up to the start of that token and drops an English
     label written right before it (HRV 58, RHR +5bpm), since the label alone reads as a reading.
-    A cut inside an English word backs up to the start of that word. CJK text is cut at max_len:
+    A cut inside a Latin-script word backs up to the start of that word. CJK text is cut at max_len:
     every CJK character is a word boundary, so it only moves back to a full-width clause mark
     within the last few characters instead of dropping content.
     """
@@ -176,9 +180,9 @@ def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str
             if label and label.start() > 0:
                 cut = label.start()
             break
-    if 0 < cut < len(cleaned) and _is_ascii_word_char(cleaned[cut - 1]) and _is_ascii_word_char(cleaned[cut]):
+    if 0 < cut < len(cleaned) and _is_latin_word_char(cleaned[cut - 1]) and _is_latin_word_char(cleaned[cut]):
         j = cut
-        while j > 0 and _is_ascii_word_char(cleaned[j - 1]):
+        while j > 0 and _is_latin_word_char(cleaned[j - 1]):
             j -= 1
         if j > 0:
             cut = j
@@ -192,8 +196,8 @@ def truncate_watch_text(text: Any, max_len: int, uppercase: bool = False) -> str
     return result or cleaned[:max_len].rstrip()
 
 
-# Han ideographs plus CJK punctuation and fullwidth forms count as Chinese for the reader limit.
-_CHINESE_CHARS = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+# Han ideographs, Japanese kana, CJK punctuation and fullwidth forms count as Chinese for the reader limit.
+_CHINESE_CHARS = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u30ff\u31f0-\u31ff\uff00-\uffef]")
 
 
 def reader_limit(text: Any) -> int:
@@ -206,7 +210,7 @@ def reader_limit(text: Any) -> int:
 FACE_HEADLINE_CHINESE = 9
 FACE_SUB_CHINESE = 12
 # Headlines that name the day but carry no conclusion; the face line must say what to do.
-EMPTY_HEADLINES = frozenset({"今日", "今天", "今日建議", "今天建議", "今日建议", "今天建议", "TODAY", "TODAY'S PLAN"})
+EMPTY_HEADLINES = frozenset({"今日", "今天", "今日建議", "今天建議", "今日建议", "今天建议", "今日の予定", "今日の提案", "TODAY", "TODAY'S PLAN"})
 
 
 def face_limit(text: Any, max_len: int) -> int:
@@ -258,7 +262,7 @@ def format_pace(sec_per_km: int | float) -> str:
 
 def watch_duration(minutes: int, lang: str = "en") -> str:
     """Format hours and minutes as compact quantities on a watch card."""
-    hour_unit, minute_unit = {"zht": ("小時", "分鐘"), "zhs": ("小时", "分钟")}.get(lang, ("h", "min"))
+    hour_unit, minute_unit = {"ja": ("時間", "分"), "zht": ("小時", "分鐘"), "zhs": ("小时", "分钟")}.get(lang, ("h", "min"))
     hours, remainder = divmod(minutes, 60)
     if not hours:
         return f"{remainder}{minute_unit}"
@@ -332,11 +336,13 @@ def normalize_coach_activity(item: dict[str, Any]) -> dict[str, Any]:
 # ---------- structured step rendering (aligned with Coach time_axis model) ----------
 
 def _zh_minutes(lang: str) -> str:
+    if lang == "ja":
+        return "分"
     return "分钟" if lang == "zhs" else "分鐘"
 
 
 def _render_step_duration(step: dict[str, Any], lang: str = "en", units: distance_units.Units = distance_units.METRIC) -> str:
-    is_zh = lang in ("zht", "zhs")
+    is_zh = lang in ("zht", "zhs", "ja")
     if step.get("duration_min") is not None:
         val = float(step["duration_min"])
         num = f"{int(val)}" if val.is_integer() else f"{val:g}"
@@ -375,6 +381,8 @@ def _render_step_target(target: Any, lang: str = "en", units: distance_units.Uni
             return f"{at}{pace(low)}{per}"
     if kind == "hr_ceiling" and target.get("bpm") is not None:
         bpm = int(round(float(target["bpm"])))
+        if lang == "ja":
+            return f"心拍 <{bpm}"
         return f"心率 <{bpm}" if is_zh else f"<{bpm}bpm"
     return ""
 
@@ -398,6 +406,14 @@ def _render_work_step(step: dict[str, Any], lang: str = "en", units: distance_un
                 "easy": "輕鬆跑" if zht else "轻松跑",
             }
             return " ".join(p for p in (zh_map[lower], dur, tgt) if p)
+        if lang == "ja":
+            label = {"wu": "アップ", "warmup": "アップ", "cd": "ダウン", "cooldown": "ダウン",
+                     "jog": "ジョグ", "rest": "休憩", "easy": "軽いラン"}[lower]
+            return " ".join(p for p in (label, dur, tgt) if p)
+        if lang == "fr":
+            label = {"wu": "échauff.", "warmup": "échauff.", "cd": "retour au calme", "cooldown": "retour au calme",
+                     "jog": "trot", "rest": "repos", "easy": "facile"}[lower]
+            return " ".join(p for p in (dur, label, tgt) if p)
         label = "WU" if lower in ("wu", "warmup") else ("CD" if lower in ("cd", "cooldown") else lower)
         if dur and not tgt:
             return f"{dur} {label}"
@@ -442,20 +458,34 @@ def render_steps_watch_plan(steps: Any, lang: str = "en", units: distance_units.
             part = _render_work_step(item, lang=lang, units=units)
             if part:
                 rendered.append(part)
+    if lang in ("fr", "ja"):
+        # A saved plan can predate this language. Keep its original validation rules,
+        # and shorten the new rendering by whole steps instead of clipping a unit.
+        limit = min(MAX_PLAN, reader_limit(" + ".join(rendered)))
+        rendered = _shorter_steps(rendered, limit, mark_omission=True)
+        text = clean_watch_text(" + ".join(rendered), limit + 1)
+        if len(text) > limit:
+            return "Voir le plan complet" if lang == "fr" else "詳細はプランを確認"
+        return text
     if any(units):
         rendered = _shorter_steps(rendered)
     return clean_watch_text(" + ".join(rendered), MAX_PLAN)
 
 
-def _shorter_steps(parts: list[str]) -> list[str]:
+def _shorter_steps(parts: list[str], limit: int = MAX_PLAN, *, mark_omission: bool = False) -> list[str]:
     """Miles make a step's text longer than the metric one the plan was checked with: name equal
     neighbours once (`4x1mi @ 7:31/mi`), then leave out whole steps from the end, never half a pace."""
     out = []
     for part, same in itertools.groupby(parts):
         count = len(list(same))
         out.append(part if count == 1 else f"{count}x({part})" if " + " in part or "x" in part else f"{count}x{part}")
-    while len(out) > 1 and len(clean_watch_text(" + ".join(out), MAX_PLAN + 1)) > MAX_PLAN:
+    suffix = ""
+    while len(out) > 1 and len(clean_watch_text(" + ".join(out) + suffix, limit + 1)) > limit:
         out.pop()
+        if mark_omission:
+            suffix = "…"
+    if suffix:
+        out[-1] += suffix
     return out
 
 
@@ -485,9 +515,13 @@ def _render_session_watch_plan(session: dict[str, Any], lang: str, units: distan
             return clean_watch_text(title if title and any(ord(c) > 126 for c in title) else "今日休息，散步或伸展15分", MAX_PLAN)
         if lang == "zhs":
             return clean_watch_text(title if title and any(ord(c) > 126 for c in title) else "今日休息，散步或拉伸15分", MAX_PLAN)
+        if lang == "ja":
+            return clean_watch_text(title or "今日は休養。散歩かストレッチを15分", MAX_PLAN)
+        if lang == "fr":
+            return clean_watch_text(title or "Repos. Marche ou mobilité 15 min", MAX_PLAN)
         return clean_watch_text(title or "Off today. Walk or mobility 15min", MAX_PLAN)
     if title and dur is not None:
-        unit = "分" if lang in ("zht", "zhs") else "min"
+        unit = "分" if lang in ("zht", "zhs", "ja") else "min"
         return clean_watch_text(f"{title} ({int(round(float(dur)))}{unit})", MAX_PLAN)
     if title:
         return clean_watch_text(title, MAX_PLAN)
@@ -495,6 +529,10 @@ def _render_session_watch_plan(session: dict[str, Any], lang: str, units: distan
         return clean_watch_text({"run": "跑步訓練", "strength": "肌力訓練", "cross": "交叉訓練"}.get(sport, "今日訓練"), MAX_PLAN)
     if lang == "zhs":
         return clean_watch_text({"run": "跑步训练", "strength": "力量训练", "cross": "交叉训练"}.get(sport, "今日训练"), MAX_PLAN)
+    if lang == "ja":
+        return {"run": "ランニング", "strength": "筋トレ", "cross": "クロストレーニング"}.get(sport, "今日の運動")
+    if lang == "fr":
+        return {"run": "Course", "strength": "Musculation", "cross": "Entraînement croisé"}.get(sport, "Séance du jour")
     return clean_watch_text(f"{sport.upper()} session", MAX_PLAN)
 
 
@@ -583,6 +621,12 @@ def _valid_clock(value: Any) -> bool:
             and value[3:].isascii() and value[3:].isdigit() and int(value[3:]) < 60)
 
 
+def _stored_plan_limit_error(name: str, text: str) -> str | None:
+    """Validate the original saved-plan limits. Kana-only text used the Latin limit
+    before Japanese support. Render it at the current limit when displaying the card."""
+    return reader_limit_error(name, re.sub(r"[ぁ-ヿㇰ-ㇿ]", "a", text))
+
+
 def validate_plan(plan: Any, units: distance_units.Units = distance_units.METRIC) -> dict[str, Any]:
     """Validate plan.json structure, watch text, and supported session identities."""
     errors: list[str] = []
@@ -653,7 +697,7 @@ def validate_plan(plan: Any, units: distance_units.Units = distance_units.METRIC
             elif not is_printable_watch_text(raw_wp.strip()):
                 errors.append(f"{prefix}.watch_plan must use printable UTF-8 BMP characters only")
             else:
-                over = reader_limit_error(f"{prefix}.watch_plan", raw_wp)
+                over = _stored_plan_limit_error(f"{prefix}.watch_plan", raw_wp)
                 if over:
                     errors.append(over)
 
@@ -663,10 +707,10 @@ def validate_plan(plan: Any, units: distance_units.Units = distance_units.METRIC
             if not rendered_wp:
                 errors.append(f"{prefix}: unable to render a non-empty watch_plan")
             else:
-                # The watch language is unknown here, so every language's rendering must fit. The plan file is
-                # metric and outlives a unit change, so only the metric rendering decides whether it is valid.
+                # Preserve validation of stored metric plans across language and unit changes.
+                # New translations shorten the displayed steps separately.
                 for render_lang in ("en", "zht", "zhs"):
-                    over = reader_limit_error(f"{prefix} rendered watch_plan ({render_lang})",
+                    over = _stored_plan_limit_error(f"{prefix} rendered watch_plan ({render_lang})",
                                               render_session_watch_plan(sess, lang=render_lang, fit_reader=False))
                     if over:
                         errors.append(over)
@@ -978,6 +1022,32 @@ def build_planned_activity_card(
         if load is not None:
             parts.append(("負荷 " if lang == "zht" else "负荷 ") + str(load))
         detail = "、".join(parts) + (f"。{planned}：{title}。" if title else "。")
+    elif lang == "ja":
+        label = {"run": "ラン", "strength": "筋トレ"}[sport]
+        headline = label + "完了"
+        sub = label + "を記録"
+        if mins is not None:
+            sub = f"{mins}分／予定 {planned_min}分" if planned_min else f"{mins}分を記録"
+            if len(sub) > FACE_SUB_CHINESE:
+                sub = f"{mins}分を記録"
+        parts = [label if mins is None else f"{label} {mins}分"]
+        if avg_hr is not None:
+            parts.append(f"平均心拍 {avg_hr}")
+        if load is not None:
+            parts.append(f"負荷 {load}")
+        detail = "、".join(parts) + (f"。予定：{title}。" if title else "。")
+    elif lang == "fr":
+        label = {"run": "Course", "strength": "Musculation"}[sport]
+        headline = "SÉANCE TERMINÉE"
+        sub = title or label
+        if mins is not None:
+            sub = f"{mins} min sur {planned_min} min" if planned_min else f"{label} {mins} min"
+        parts = [label if mins is None else f"{label} {mins} min"]
+        if avg_hr is not None:
+            parts.append(f"FC moy. {avg_hr}")
+        if load is not None:
+            parts.append(f"charge {load}")
+        detail = ", ".join(parts) + (f". Prévu : {title}." if title else ".")
     else:
         headline = sport.upper() + " LOGGED"
         sub = f"Plan: {title}" if title else f"{sport.capitalize()} logged"
@@ -1021,7 +1091,7 @@ def build_planned_activity_card(
             return card
         local_start = dt.datetime.fromisoformat(f"{for_date}T{start}")
         card["next_plan_until"] = int(local_start.replace(tzinfo=timezone).timestamp())
-    labels = ({"zht": "下一堂 ", "zhs": "下一堂 ", "en": "Next: "} if start else
-              {"zht": "今日另排：", "zhs": "今日另排：", "en": "Also planned: "})
+    labels = ({"zht": "下一堂 ", "zhs": "下一堂 ", "ja": "次は ", "fr": "Suite : ", "en": "Next: "} if start else
+              {"zht": "今日另排：", "zhs": "今日另排：", "ja": "今日の予定：", "fr": "Aussi prévu : ", "en": "Also planned: "})
     card["plan"] = labels[lang] + (start + " " if start else "") + coach_plan.strip()
     return card

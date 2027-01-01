@@ -22,7 +22,9 @@ cannot be represented faithfully, ask instead of guessing.
 
 Use `records review` for recent comparisons even without Garmin. The same external_review in
 chat is supplementary. Keep sources separate from Garmin totals, scores and plan completion.
-Overlapping records need clarification. A rep delta compares the same exercise and load sequence.
+Overlapping records need clarification. Activities marked other have no common sport for comparison.
+Compare each exercise with its last occurrence only when both have complete working sets and
+identical weights in order. Skip that exercise if the last attempt is incomplete.
 Use `records list` to identify a copy and `records show ID` for its details. On explicit request,
 `records remove ID --confirmed` removes that local copy from future reviews. This leaves the
 source, earlier messages and already prepared tasks unchanged.

@@ -50,10 +50,10 @@ class WeekTest(unittest.TestCase):
         self.assertEqual(wr.last_week(thursday), [(thursday - dt.timedelta(days=7 - i)).isoformat() for i in range(7)])
 
 
-class SendOnlyWithFourNightsTest(unittest.TestCase):
-    def test_three_nights_send_nothing(self):
+class SleepCoverageTest(unittest.TestCase):
+    def test_partial_sleep_still_sends(self):
         data = nights(35, skip=LAST_WEEK[:4])
-        self.assertIsNone(wr.review(MONDAY, data))
+        self.assertEqual(wr.review(MONDAY, data)["sleep_nights"], 3)
 
     def test_four_nights_send_it(self):
         data = nights(35, skip=LAST_WEEK[:3])
@@ -61,10 +61,10 @@ class SendOnlyWithFourNightsTest(unittest.TestCase):
         self.assertEqual(result["sleep_nights"], 4)
         self.assertEqual(result["week"], {"from": "2026-12-07", "to": "2026-12-13"})
 
-    def test_this_mornings_night_is_not_last_week(self):
+    def test_monday_morning_counts_as_sunday_night(self):
         data = nights(35, skip=LAST_WEEK[:4])
         data[MONDAY.isoformat()] = {"sleep_minutes": 400}
-        self.assertIsNone(wr.review(MONDAY, data))
+        self.assertEqual(wr.review(MONDAY, data)["sleep_nights"], 4)
 
 
 class SectionsTest(unittest.TestCase):
@@ -86,6 +86,8 @@ class SectionsTest(unittest.TestCase):
         data = nights(35)
         for day in LAST_WEEK:
             data[day].update(sleep_minutes=360, hrv=50, resting_hr=50)
+        data[MONDAY.isoformat()] = {"sleep_minutes": 360}
+        data[LAST_WEEK[0]]["sleep_minutes"] = 420
         body = wr.review(MONDAY, data)["sections"][1]
         sleep = body["sleep_minutes"]
         self.assertEqual((sleep["week_avg"], sleep["nights"]), (360, 7))
@@ -191,13 +193,14 @@ class SectionsTest(unittest.TestCase):
         self.assertEqual([(d["date"], d["feel"]) for d in days if d["feel"]],
                          [("2026-12-07", "4"), ("2026-12-08", "4"), ("2026-12-09", "4"), ("2026-12-10", "4")])
 
-    def test_plan_completed_and_missed(self):
-        sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Easy", "status": "completed"},
+    def test_plan_reports_recorded_sport_without_claiming_prescribed_work(self):
+        sessions = [{"date": LAST_WEEK[0], "sport": "run", "title": "Tempo 20 min", "actual_minutes": 42, "status": "completed"},
                     {"date": LAST_WEEK[2], "sport": "run", "title": "Tempo", "status": "missed"},
                     {"date": LAST_WEEK[3], "sport": "rest", "status": "rest_honored"},
                     {"date": MONDAY.isoformat(), "sport": "run", "title": "Next", "status": "pending_today"}]
         plan = wr.review(MONDAY, nights(14), plan_sessions=sessions)["sections"][-1]["plan"]
-        self.assertEqual(plan, {"completed": [{"date": LAST_WEEK[0], "title": "Easy"}],
+        self.assertEqual(plan, {"recorded": [{"date": LAST_WEEK[0], "sport": "run", "actual_minutes": 42}],
+                                "different_sport": [],
                                 "missed": [{"date": LAST_WEEK[2], "title": "Tempo"}]})
 
     def test_nothing_is_stored(self):

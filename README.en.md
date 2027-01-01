@@ -18,7 +18,7 @@ Ask the assistant to save one workout or night of sleep from a service you have 
 
 ## Privacy and terms
 
-- Your Garmin key stays in your assistant's private secrets; keep it out of chat. What Wrist Bridge keeps and how to delete it: [Wrist Bridge privacy](https://wrist-bridge-production.up.railway.app/privacy?lang=en).
+- Your Garmin key stays in your assistant's private secrets; keep it out of chat. What Wrist Bridge keeps and how to delete it: [Wrist Bridge privacy](https://pacepal.paceandstaystrong.com/privacy?lang=en).
 - When a scheduled run cannot read the Bridge token or the Garmin key, the assistant sends one anonymous failure report with only the assistant kind, failure kind and version. Add `PACEPAL_FAILURE_REPORT=0` to the scheduled command to turn it off.
 - Terms: [section 13 of the terms](https://paceandstaystrong.com/terms.html#pacepal-terms).
 

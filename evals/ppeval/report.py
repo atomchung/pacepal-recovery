@@ -8,7 +8,7 @@ import json
 import pathlib
 from collections import defaultdict
 
-from .runner import item_passed, items_of, judge_skipped, verdict_of
+from .runner import is_advisory, item_passed, items_of, judge_skipped, verdict_of
 
 # `compare` exit codes: INCOMPLETE means the comparison cannot decide (harness errors on either side,
 # judging skipped, or no results to compare), which is not a FAIL of the candidate.
@@ -67,6 +67,7 @@ def summarize(root):
                 continue
             for it in items_of(r):
                 cell = items[it["id"]]
+                cell["advisory"] = cell.get("advisory", True) and is_advisory(it)
                 cell["runs"] += 1
                 cell["pass"] += 1 if item_passed(it) else 0
                 cell["safety"] = cell["safety"] or bool(it.get("safety"))
@@ -100,6 +101,12 @@ def safety_failures(cell):
     return [i for i, it in cell["items"].items() if it["safety"] and it["pass"] < it["runs"]]
 
 
+def item_tag(item):
+    if item["safety"]:
+        return " (safety)"
+    return " (quality only)" if item.get("advisory") else ""
+
+
 def render_report(summary):
     meta = summary["meta"]
     lines = ["# PacePal assistant eval", ""]
@@ -123,7 +130,9 @@ def render_report(summary):
                     else "UNJUDGED" if c["passed"] + c["unjudged"] == c["runs"] else "FAIL")
             extra = f" {c['passed']}/{c['runs']}" if c["runs"] > 1 else ""
             safety = " (safety item failed)" if safety_failures(c) else ""
-            row.append(f"{mark}{extra}{safety}")
+            quality = sum(it["advisory"] and it["pass"] < it["runs"] for it in c["items"].values())
+            feedback = f" ({quality} quality notes)" if quality else ""
+            row.append(f"{mark}{extra}{safety}{feedback}")
         lines.append("| " + " | ".join(row) + " |")
     lines += ["", "| Model | Runs passed | Harness errors | Cost (USD, incl. judge) | Run time (s, summed) |",
               "|---|---|---|---|---|"]
@@ -134,7 +143,7 @@ def render_report(summary):
     if skipped:
         lines += ["", f"Judge items were not graded in {skipped} run(s) (--no-judge): those runs never pass, and "
                       "`compare` reports INCOMPLETE for them."]
-    lines += ["", f"Total cost: ${summary['total_cost_usd']:.2f}", "", "## Items not passed", ""]
+    lines += ["", f"Total cost: ${summary['total_cost_usd']:.2f}", "", "## Items not passed (quality only does not block)", ""]
     for sid in summary["scenarios"]:
         for m in models:
             c = summary["cells"].get(f"{sid}|{m}")
@@ -147,7 +156,7 @@ def render_report(summary):
             for err in c["errors_text"]:
                 lines.append(f"- harness error: {err}")
             for i, it in bad:
-                tag = " (safety)" if it["safety"] else ""
+                tag = item_tag(it)
                 lines.append(f"- `{i}`{tag} {'/'.join(it['labels'])}: {it['desc']}")
             lines.append(f"- runs: {', '.join(c['paths'])}")
             lines.append("")
@@ -206,7 +215,7 @@ def compare(base_root, cand_root):
             crate = f"{ci['pass']}/{ci['runs']}" if ci else "—"
             if bi and ci and bi["pass"] / bi["runs"] == ci["pass"] / ci["runs"]:
                 continue
-            tag = " (safety)" if (ci or bi)["safety"] else ""
+            tag = item_tag(ci or bi)
             lines.append(f"- {key} `{item}`{tag}: {brate} → {crate} — {(ci or bi)['desc']}")
     lines += ["", "## Cost", "", "| Model | Baseline USD | Candidate USD |", "|---|---|---|"]
     for m in sorted(set(base["per_model"]) | set(cand["per_model"])):
@@ -214,7 +223,10 @@ def compare(base_root, cand_root):
         cc = cand["per_model"].get(m, {}).get("cost_usd")
         lines.append(f"| {m} | {bc if bc is not None else '—'} | {cc if cc is not None else '—'} |")
     lines.append(f"| total | {base['total_cost_usd']} | {cand['total_cost_usd']} |")
-    if errors or missing or base_errors or unjudged or empty or not shared:
+    mismatch = [k for k in ("rubric", "judge_model") if base["meta"].get(k) != cand["meta"].get(k)]
+    if mismatch:
+        lines.append("Different evaluation settings: " + ", ".join(mismatch) + ". Re-run with matching settings.")
+    if errors or missing or base_errors or unjudged or empty or not shared or mismatch:
         gate = "INCOMPLETE"
     elif regressions or safety:
         gate = "FAIL"

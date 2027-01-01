@@ -142,6 +142,96 @@ class WakePollTest(support.CliCase):
         self.assertTrue(all(r.get_method() == "GET" and r.full_url.endswith("/v1/agent/wakes")
                             for r in self.http.requests))
 
+    def run_wake(self, event, **kwargs):
+        return self.call("run", "webhook", *support.JOB, "--channel", "watch", "--trigger", "hook", "--tz", support.TZ,
+                         "--services", "morning", "activity", "--now", "2026-01-10T09:00:00+08:00", stdin=event, **kwargs)
+
+    def test_a_wake_no_run_finished_is_handed_over_once_more(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        now, later = 1796083500, 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        first = self.poll(now=now)
+        self.assertEqual(self.poll(now=later - 1), "silent no_new_wake")
+        self.assertEqual(self.poll(now=later), first)
+        self.assertEqual(self.poll(now=later * 2), "silent no_new_wake")
+
+    def test_a_finished_run_ends_the_wake_however_the_event_is_wrapped(self):
+        wrapped = {"decision": "wake", "reason": "bridge_wake", "payload": MORNING}
+        for name, event in {"bare": MORNING, "wrapped": wrapped}.items():
+            with self.subTest(name):
+                (self.root / commands.WAKE_POLL_STATE).unlink(missing_ok=True)
+                self.http.reply = {"wakes": [MORNING]}
+                self.assertTrue(self.poll(now=1796083500).startswith("wake {"))
+                code, out = self.run_wake(event, bridge=support.FakeBridge(checkins={"morning": {
+                    "for_date": "2026-01-10", "result": "quiet"}}))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
+
+    def test_a_failed_run_leaves_the_wake_for_the_retry(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        self.poll(now=1796083500)
+        code, _ = self.run_wake({"reason": "bridge_wake"})
+        self.assertNotEqual(code, 0)
+        self.assertTrue(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS).startswith("wake {"))
+
+    def test_a_card_never_submitted_leaves_the_wake_for_the_retry(self):
+        """The run answered with a card task; until that card is submitted the user has nothing."""
+        retry = 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        for submitted in (False, True):
+            with self.subTest(submitted=submitted):
+                (self.root / commands.WAKE_POLL_STATE).unlink(missing_ok=True)
+                self.http.reply = {"wakes": [MORNING]}
+                self.poll(now=1796083500)
+                bridge = support.FakeBridge()
+                code, out = self.run_wake(MORNING, garmin=support.FakeGarmin(), bridge=bridge)
+                self.assertEqual((code, out["status"]), (0, "needs_agent"), out)
+                if submitted:
+                    code, out = self.submit(self.task(out, "morning_card"), {"detail": "Keep today easy.",
+                                            "headline": "EASY DAY", "sub": "Easy 30min"}, now="2026-01-10T09:01:00+08:00",
+                                            garmin=support.FakeGarmin(), bridge=bridge)
+                    self.assertEqual(code, 0, out)
+                self.http.reply = {"wakes": []}
+                self.assertEqual(self.poll(now=retry).startswith("wake {"), not submitted)
+
+    def test_the_retry_survives_bridge_dropping_the_wake_but_not_a_newer_one(self):
+        now, retry = 1796083500, 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        newer = dict(WORKOUT, id="msg_" + "5" * 32, at=WORKOUT["at"] + 600)
+        for name, kept, then in (("expired", [], "wake"), ("replaced", [newer], "silent")):
+            with self.subTest(name):
+                (self.root / commands.WAKE_POLL_STATE).unlink(missing_ok=True)
+                self.http.reply = {"wakes": [WORKOUT]}
+                first = self.poll(now=now)
+                self.http.reply = {"wakes": kept}
+                if kept:
+                    self.assertIn(newer["id"], self.poll(now=retry - 1))
+                again = self.poll(now=retry)
+                self.assertEqual(again.split()[0], then)
+                if then == "wake":
+                    self.assertEqual(again, first)
+                self.assertEqual(self.poll(now=retry + 60), "silent no_new_wake")
+
+    def test_an_event_without_id_or_a_second_submit_ends_no_wake(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        self.poll(now=1796083500)
+        card = {"tasks": [{"task_id": "a", "kind": "activity_card"}]}
+        commands.finish_wake({"reason": WORKOUT["reason"]}, {"tasks": []})
+        commands.finish_wake(WORKOUT, card)
+        commands.finish_wake_task("a", errors.done("already_submitted", "fixture"))
+        retry = 1796083500 + commands.WAKE_POLL_RETRY_SECONDS
+        commands.finish_wake_task("a", {"tasks": [{"task_id": "b", "kind": "activity_card"}]})
+        self.assertTrue(self.poll(now=retry).startswith("wake {"))  # the second workout's card is still to come
+
+    def test_a_new_pairing_does_not_repeat_the_old_ones_wake(self):
+        self.http.reply = {"wakes": [WORKOUT]}
+        self.poll(now=1796083500)
+        self.token_file.write_text("synthetic-new-token\n")
+        self.http.reply = {"wakes": []}
+        self.assertEqual(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
+
+    def test_the_test_wake_is_never_repeated(self):
+        self.http.reply = {"wakes": [PING]}
+        self.poll(now=1796083500)
+        self.assertEqual(self.poll(now=1796083500 + commands.WAKE_POLL_RETRY_SECONDS), "silent no_new_wake")
+
     def test_the_token_comes_from_the_token_file_and_never_reaches_the_output(self):
         self.http.reply = {"wakes": [PING]}
         self.assertTrue(self.poll(real_client=True).startswith("wake {"))

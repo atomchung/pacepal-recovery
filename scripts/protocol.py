@@ -42,22 +42,20 @@ TASK_KINDS = {
 # last submit, so there the message comes with the submit and returns in the result's reply.
 CHAT_KINDS = ("morning_chat", "activity_chat", "bedtime_chat", "journal_chat")
 
-_ONE_PAGE = "one watch page: at most 41 characters with Chinese, 80 otherwise"
+_ONE_PAGE = "one watch page: at most 41 characters with Chinese or Japanese, 80 otherwise"
 _FIELDS = {
     "detail": f"the recommendation, 1-{MAX_DETAIL} characters and {_ONE_PAGE}",
-    "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese",
-    "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese",
+    "headline": f"face line 1, today's conclusion: at most {MAX_HEADLINE} characters, 9 with Chinese or Japanese",
+    "sub": f"face line 2: at most {MAX_SUB} characters, 12 with Chinese or Japanese",
     "suggest": 'face line 2 as {"activity": "Easy run", "minutes": "40" or "30-45"}, the activity named in '
                'card_lang; the unit is added',
     "state": "pose: push, easy or rest; never above the pose of today's recovery score (67+ push, 34-66 easy, "
              "0-33 rest)",
     "plan": f"today's accepted plan, 1-{MAX_PLAN} characters and {_ONE_PAGE}; only with a planned session",
     "night_action": "true when the advice is useful only within 30 minutes of the workout's end",
-    "today": "today's advice rewritten for the rest of the day, as an object with the morning_refresh fields "
-             "(detail, sub or suggest, and optionally headline, state, plan); only when the "
-             "evidence has morning_context; leave it out when today's advice does not change",
     "bedtime": "tonight's bedtime card rewritten, as an object with detail and optionally headline and sub; "
                "only when the evidence has bedtime_context; leave it out to keep the card",
+    "skip_intro": "true to omit the private chat invitation when already answered or inappropriate",
     "message": "the whole chat message, written from the evidence, as the user will read it",
 }
 _INPUT = {
@@ -74,22 +72,20 @@ _INPUT = {
     "morning_refresh": {
         "publish": {"required": ["detail", "sub or suggest"],
                     "optional": ["headline", "state", "plan"],
-                    "rules": ["The card replaces today's advice: on the face when the evidence says on_face, "
-                              "otherwise quietly on the long-press.",
+                    "rules": ["The card replaces today's advice; PacePal decides where it shows.",
                               "Leave out headline so the face keeps the morning's call; send one only with a "
                               "changed state, which needs it. The morning's recovery score "
                               "(current_card recovery_score) stays and caps the state."]},
         "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is."]},
     },
     "activity_card": {
-        "publish": {"required": ["detail"], "optional": ["plan", "night_action", "today", "bedtime"],
-                    "rules": ["detail reviews this workout only; what is left of today goes in today.",
+        "publish": {"required": ["detail"], "optional": ["plan", "night_action", "bedtime"],
+                    "rules": ["detail reviews this workout only; after the last workout today's advice comes as its own "
+                              "task.",
                               "plan confirms the remaining session with its reviewed title; omit it if "
-                              "the session is cancelled or uncertain.",
-                              "today goes on the long-press after the review; the face shows the review."]},
-        "record_only": {"required": [], "optional": ["today", "bedtime"],
-                        "rules": ["Records the workout without a card: only when this workout adds nothing.",
-                                  "A today sent with record_only goes on the face, since no review carries it."]},
+                              "the session is cancelled or uncertain."]},
+        "record_only": {"required": [], "optional": ["bedtime"],
+                        "rules": ["Records the workout without a card: only when this workout adds nothing."]},
     },
     "bedtime_card": {
         "publish": {"required": ["detail"], "optional": ["headline", "sub"],
@@ -103,9 +99,18 @@ _INPUT = {
 _NO_OVERNIGHT_DATA_CARD = {
     "publish": {"required": ["detail", "headline"],
                 "optional": ["state", "plan"],
-                "rules": ["The watch says there is no data for last night: it writes the face's second line and "
-                          "opens detail with it, so keep detail to 35 characters with Chinese, 61 otherwise."]},
+                "rules": ["The program writes the face's second line and opens detail: last night's sleep has not "
+                          "arrived. Keep detail to 34 characters with Chinese or Japanese, 61 otherwise."]},
     "skip": _INPUT["morning_card"]["skip"],
+}
+# Last night's sleep came after today's card went out without it.
+_SLEEP_UPDATE_CARD = {
+    "publish": dict(_INPUT["morning_card"]["publish"], rules=_INPUT["morning_card"]["publish"]["rules"] + [
+        "This replaces sleep_update.current_card, written before last night's sleep arrived. Judge the rest of the "
+        "day: today_activities are done.",
+        "Keep what the user asked for since: a current_card that rests them because they feel unwell stays a rest, "
+        "whatever the night shows."]),
+    "skip": {"required": [], "optional": [], "rules": ["Today's card stays as it is, without the night."]},
 }
 for _chat in CHAT_KINDS:
     _INPUT[_chat] = {
@@ -119,9 +124,7 @@ _CONVERSATION_DELIVERED = {
               "Your final reply opens with it, in full; no line about what you ran goes before it."]}
 _INPUT["setup_outdated"] = {
     "delivered": {"required": [], "optional": [],
-                  "rules": ['Follow "Set up again after an update" in the guide.',
-                            "The message also names each entry of the evidence's changes, when it has any, in plain words "
-                            "without command names or flags.",
+                  "rules": ['Follow "Set up again after an update" in the guide using the relevant changes.',
                             "Submit after the chat message was sent; the old jobs do not hand the notice "
                             "out again."]},
 }
@@ -131,15 +134,19 @@ _INPUT["setup_verified"] = {
     "delivered": {"required": [], "optional": [],
                   "rules": ["The last setup test: handle the tasks in card_tasks first, then send the user one short "
                             "message in their language.",
-                            "Say which job ran and when (job, ran_at) and what it did (outcome): the card you just "
-                            "published, a card already on the watch, or that it waits for last night's sleep and "
-                            "checks again (at retry_at when given).",
+                            "Explain the result (outcome) and what comes next in plain words. "
+                            "A scheduled check (retry_at) is not a delivery guarantee.",
+                            "Use only the actual submit result for card delivery in this first-run notice. "
+                            "When publication succeeds, say the automatic check published the card for watch "
+                            "sync and receipt is unconfirmed. Stop there for delivery. Skip connection checks "
+                            "and sync history. A pending task alone proves no publication.",
                             "token.kept true: it found the watch's pairing where scheduled runs keep it, so setup "
                             "is complete.",
                             "token.kept false: it read the Bridge token only from this machine's file, which a run "
                             "on a new machine would not find. Say the watch needs pairing again so its token is "
-                            "kept in Secrets, which you do when they next chat (Grok and Dot in "
-                            "references/hosts.md), and that the next scheduled run checks again.",
+                            "kept in Secrets, which you do when they next chat (Bridge token in "
+                            "references/host-grok.md or references/host-dot.md, whichever is your host), and that "
+                            "the next scheduled run checks again.",
                             "private_context_kept false: this run did not find the notes file setup made, so what "
                             "the user tells you in chat does not reach scheduled cards on this host. Say so in one "
                             "sentence: those cards rest on Garmin data.",
@@ -164,28 +171,34 @@ def in_conversation(kind, options):
     return kind in CHAT_KINDS and not (options or {}).get("trigger")
 
 
-def recovery_reply(facts):
-    """Keep measured history separate from any target the assistant proposes."""
-    reply = {
-        "opening": "One short line: status and a single activity or rest, chosen with yesterday's workout "
-                   "and the plan in mind. Skip lists of alternatives or examples.",
-        "evidence": "Then up to three short lines: data date and sleep vs need, HRV vs range, resting HR vs usual. "
-                    "Leave additional readings for follow-up. Safety guidance takes priority.",
-        "load": "Typical training-day load is a historical median. Label any proposed load target or cap "
-                "as your own estimate.",
-    }
-    if facts.get("external_review"):
-        reply["imports"] = "External comparisons are separate observations. Do not add them to Garmin totals."
-    return reply
-
-
 def input_shape(kind, conversation=False, evidence=None):
     """What `submit` accepts for a task kind, for the agent to read; conversation: see in_conversation."""
     guide, decisions, default = TASK_KINDS[kind]
     accepted = _INPUT[kind]
     if kind == "morning_card" and (evidence or {}).get("no_overnight_data"):
         accepted = _NO_OVERNIGHT_DATA_CARD
+    elif kind == "morning_card" and "sleep_update" in (evidence or {}):
+        accepted = _SLEEP_UPDATE_CARD
+    intro = (evidence or {}).get("chat_intro")
+    if intro and kind in ("morning_card", "activity_card"):
+        publish = accepted["publish"]
+        accepted = dict(accepted, publish=dict(publish, optional=[*publish["optional"], "skip_intro"],
+            rules=[*publish["rules"], f"Chat will introduce {intro} privately. Set skip_intro for illness, "
+                   "an already known goal on a goal invitation, an already introduced plan on a plan invitation, "
+                   "or feedback already given for this workout. Keep the invitation off the watch."]))
     by_decision = dict(accepted, delivered=_CONVERSATION_DELIVERED) if conversation else accepted
+    if intro and kind in CHAT_KINDS:
+        line = {
+            "goal": "Ask what they want to achieve, unless they already shared a goal.",
+            "plan": "Mention once that they can ask for a week around their free days. Do not draft it or "
+                    "ask for dates. Omit if already introduced.",
+            "workout": "Ask how this session felt (easy, just right or hard), unless already reported.",
+        }[intro]
+        delivered = by_decision["delivered"]
+        by_decision = dict(by_decision, delivered=dict(delivered, rules=[*delivered["rules"],
+            "End the same private message with one optional line after any review and daily questions. "
+            "With sequential buttons, include it in the first message. No extra journal item or reminder. "
+            "Omit for illness or troubleshooting. " + line]))
     fields = sorted({f for d in by_decision.values() for f in d["optional"] + d["required"] if f in _FIELDS})
     return {"schema": "schemas/submit_input.schema.json", "default_decision": default,
             "decisions": {d: by_decision[d] for d in decisions},
@@ -249,7 +262,7 @@ def run_result(command, steps, *, reason=None, retry_at=None, **extra):
         order = ["Send chat_mirror verbatim as one message, including every version line."]
         for task in tasks:
             if task["kind"] == "journal_chat":
-                parts = [key for key in ("weekly_review", "journal_ask") if key in task["evidence"]]
+                parts = [key for key in ("weekly_review", "journal_ask", "chat_intro") if key in task["evidence"]]
                 order.append(f"Then send a separate journal_chat message: {', '.join(parts)}.")
             else:
                 order.append(f"Then handle task {task['task_id']}.")

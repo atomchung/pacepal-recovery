@@ -363,6 +363,20 @@ class ReaderLimitTests(unittest.TestCase):
         self.assertTrue(short["valid"], short)
         self.assertLessEqual(len(short["sessions"][0]["watch_plan"]), 80)
 
+    def test_translations_keep_saved_plans_valid_and_steps_whole(self):
+        steps = [dict(name=k, duration_sec=d) for k, d in zip(
+            ["wu", "easy", "jog", "cd", "rest"], [30, 30, 5, 30, 5])]
+        self.assertTrue(coach.validate_plan({"sessions": [self.session(steps=steps)]})["valid"])
+        kana = self.session(watch_plan="ランニング" * 10)
+        self.assertTrue(coach.validate_plan({"sessions": [kana]})["valid"])
+        self.assertLessEqual(len(coach.render_session_watch_plan(kana, "ja")), 41)
+        japanese = coach.render_steps_watch_plan(steps, "ja")
+        self.assertLessEqual(len(japanese), 41)
+        self.assertTrue(japanese.endswith("30秒…"), japanese)
+        french = coach.render_steps_watch_plan([dict(name=k, duration_min=10) for k in
+                                               ["wu", "easy", "jog", "cd"]] + [dict(duration_min=1)], "fr")
+        self.assertTrue(french.endswith("retour au calme…"), french)
+
     def test_rendered_preview_is_shortened_when_not_validating(self):
         sess = self.session(watch_plan="字" * 60)
         self.assertLessEqual(len(coach.render_session_watch_plan(sess)), 41)

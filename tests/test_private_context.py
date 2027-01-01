@@ -335,7 +335,7 @@ class AskOnceTest(support.CliCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(out["chat_mirror"].startswith("今日建議"), out["chat_mirror"])
         self.assertTrue(out["chat_mirror"].endswith(
-            "你 1/3 說「右膝下坡會痛」，現在還是這樣嗎？沒回覆的話，1/17 起就不再參考。"), out["chat_mirror"])
+            "你 1/3 說「右膝下坡會痛」，現在還是這樣嗎？"), out["chat_mirror"])
         self.assertEqual(self.asked(), "2026-01-10")
 
     def test_a_chat_message_asks_and_delivering_it_marks_the_fact(self):
@@ -373,8 +373,7 @@ class AskOnceTest(support.CliCase):
         first = self.ok(*argv)
         self.assertIs(first["private_context"]["facts"][0]["review"], True)
         self.assertEqual(first["private_context"]["facts"][0]["question"],
-                         'On Jan 3 you said "右膝下坡會痛". Is that still so? Without a reply it stops counting '
-                         'from Jan 17.')
+                         'On Jan 3 you said "右膝下坡會痛". Is that still so?')
         self.assertEqual(self.asked(), "2026-01-10")
         self.assertNotIn("review", self.ok(*argv)["private_context"]["facts"][0])
 
@@ -394,8 +393,7 @@ class AskOnceTest(support.CliCase):
         import orchestrator
         facts = [{"said_on": "2026-01-03", "words": "knee hurts downhill", "expires_on": "2026-01-17"}]
         self.assertEqual(orchestrator.review_questions(facts, "en"),
-                         'On Jan 3 you said "knee hurts downhill". Is that still so? Without a reply it stops '
-                         'counting from Jan 17.')
+                         'On Jan 3 you said "knee hurts downhill". Is that still so?')
 
 
 class SetupKeepsTheFileTest(support.CliCase):

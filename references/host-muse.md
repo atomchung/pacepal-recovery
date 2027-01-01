@@ -1,33 +1,8 @@
-# Host differences
+# Meta Muse
 
-PacePal's first hosts are Grok Bot, OpenAI Dot and Meta Muse. They differ in where credentials live,
-how jobs start and what the user has to approve. Give the user only their own host's steps, and
-pass its kind to `pair --host KIND` and `setup`.
+Pass `--host muse` to `onboarding`, `pair` and `setup`.
 
-| | Grok Bot (`grok`) | OpenAI Dot (`dot`) | Meta Muse (`muse`) |
-| --- | --- | --- | --- |
-| Garmin key | Secrets: `GARMIN_PERSONAL_API_KEY` | Secrets: `GARMIN_PERSONAL_API_KEY` | A custom connector; `brief.py` gets a token instead (below) |
-| Bridge token | Secrets: `WRIST_BRIDGE_TOKEN` | Secrets: `WRIST_BRIDGE_TOKEN` | The file `pair --wait` writes |
-| Jobs | Routines | Scheduled tasks | Scheduled tasks and one hook |
-| Workout recap | A Routine started by the workout webhook | The next scheduled check; Dot has no webhook | The hook's wake (below) |
-| User approval | None beyond Secrets | None beyond Secrets | Each of three sites, once, in chat |
-| Daily questions | One question card holding every question | The options listed; a reply of numbers or words | One question per message with tappable options (below) |
-
-On Grok and Dot each run can start on a fresh machine, so issue the code with
-`pair --host KIND --print-token` and store its token in Secrets in that turn.
-
-## Grok webhook
-
-Register the Routine yourself (Grok Bot's account, 2026-12-15):
-
-```sh
-PACEPAL_WAKE_URL='URL' PACEPAL_WAKE_AUTHORIZATION="Bearer $ROUTINE_WEBHOOK_SECRET_AB12CD34EF56" python3 scripts/brief.py wake register
-```
-
-`AB12CD34EF56` stands for the first 12 characters of the Routine's ID, in capitals. Never print
-the key. Editing a Routine keeps its URL and key.
-
-## Meta Muse
+Jobs are scheduled tasks and one hook, whose wake brings the workout recap.
 
 These facts come from observing Muse, as of 2026-12-11; Meta's documentation does not describe
 them. When Muse's own card says otherwise, follow the card.
@@ -79,12 +54,14 @@ for example because Muse replaced the machine, pair again.
 **Approvals.** Muse holds a request to a site it has not been allowed to reach on a review card,
 which appears in the side panel's shield tab or above the message box as a task that needs review.
 Three sites need it: GitHub (cloning and `update`), Garmin (the card names `garmin.com`, which
-covers `personal.connectapi.garmin.com`) and `wrist-bridge-production.up.railway.app`. On each card the user picks the option
+covers `personal.connectapi.garmin.com`) and PacePal (`pacepal.paceandstaystrong.com`). Muse shows `paceandstaystrong.com`
+and covers all its subdomains. Existing pairings can still use `wrist-bridge-production.up.railway.app`.
+For unattended runs explain the scope before the user picks the option
 that always allows the site (Chinese interface: 「這個網站一律允許」), which covers the chat and scheduled
 jobs. The card highlights the option that allows it once, so before your first request to each site,
 tell the user a card is coming and which option to pick. The option for one scheduled task has to be
-picked again for each job and site, and a card left unanswered times out and skips that run, so do not
-suggest it. Get the three approvals during setup in chat, before any job is created.
+picked again for each job and site, and an unanswered card skips that run, so do not suggest it. Get
+the three approvals during setup in chat, before any job is created.
 A request still held for approval makes `brief.py` stop with exit `transient` after its timeout:
 tell the user where the card is, then run again.
 
@@ -93,7 +70,7 @@ tell the user where the card is, then run again.
 wakes you only when there is one. The hook contract (`$HATCH_HOOK_RUNTIME`, its `silent` and `wake`
 helpers, `hooks.add`, `hooks.dry_run`) comes from third-party descriptions
 ([muse-poller-sdk](https://github.com/jvall0228/muse-poller-sdk)), not from Meta's documentation, so
-test each step before the next:
+test each step:
 
 1. `hooks.dry_run` the script from the checkout. It has to end exactly `silent no_new_wake`. The
    script turns every failure into a `silent` code instead of an error: `no_token` (the hook cannot
@@ -106,7 +83,8 @@ test each step before the next:
 3. `hooks.dry_run` once more: it has to end `silent no_new_wake`, which shows the hook keeps its
    state between runs.
 4. Only then `hooks.add` the script with `interval_seconds` and a prompt that exchanges the Garmin
-   token as above, then runs the entry's `command` in the checkout with the hook's payload on stdin.
+   token as above, then runs the entry's `command` in the checkout with the hook's JSON on stdin. An
+   unfinished wake comes back once.
 
 If a step fails, delete the hook, run `wake remove` and `setup` again with `--trigger cron`, and tell
 the user the workout recap waits for a scheduled check.

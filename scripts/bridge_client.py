@@ -20,7 +20,8 @@ from garmin_client import CLIENT_VERSION, USER_AGENT
 import limits
 from limits import CHECKIN_REASONS
 
-DEFAULT_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
+DEFAULT_BRIDGE_URL = "https://pacepal.paceandstaystrong.com"
+LEGACY_BRIDGE_URL = "https://wrist-bridge-production.up.railway.app"
 AGENT_HOSTS = ("dot", "grok", "muse", "claude", "codex", "chatgpt", "gemini", "openclaw", "hermes", "other")
 ASSISTANT_NAMES = {"dot": "OpenAI Dot", "grok": "Grok Bot", "muse": "Meta Muse", "claude": "Claude", "codex": "Codex",
                    "chatgpt": "ChatGPT", "gemini": "Gemini", "openclaw": "OpenClaw", "hermes": "Hermes"}
@@ -44,8 +45,14 @@ SLOTS = ("morning", "day", "bedtime")
 REPAIR_HINT = "run `brief.py pair` for a new code for the user to type into PacePal settings"
 
 
-def bridge_url(explicit=None):
-    url = (explicit or os.environ.get("WRIST_BRIDGE_URL") or DEFAULT_BRIDGE_URL).strip().rstrip("/")
+def bridge_url(explicit=None, token_file=None):
+    """Keep old file-based pairings on the host their scheduled jobs already approved."""
+    url = explicit or os.environ.get("WRIST_BRIDGE_URL")
+    if not url:
+        existing = state.bridge_token_file(token_file).is_file() or state.pending_token_file(token_file).is_file()
+        legacy = existing and not state.branded_bridge_file(token_file).is_file()
+        url = LEGACY_BRIDGE_URL if legacy else DEFAULT_BRIDGE_URL
+    url = url.strip().rstrip("/")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise errors.BriefError(errors.CONFIG, "invalid Wrist Bridge URL; expected http(s)://...")
@@ -70,7 +77,8 @@ def token_source():
     return "secrets" if os.environ.get("WRIST_BRIDGE_TOKEN", "").strip() else "file"
 
 
-# Hosts whose runs can start on a fresh machine (hosts.md): a run there finds the token only in Secrets.
+# Hosts whose runs can start on a fresh machine (references/host-grok.md and host-dot.md): a run there
+# finds the token only in Secrets.
 SECRETS_HOSTS = ("grok", "dot")
 
 
@@ -105,7 +113,7 @@ def base_headers():
     return {"User-Agent": user_agent()}
 
 
-def report_failure(url, kind, *, opener=urllib.request.urlopen):
+def report_failure(url, kind, *, token_file=None, opener=urllib.request.urlopen):
     """Tell Wrist Bridge, anonymously, that this run failed for ``kind``; never raises.
 
     Sends only the assistant kind, the failure kind and the client version: no token, pairing ID
@@ -114,7 +122,7 @@ def report_failure(url, kind, *, opener=urllib.request.urlopen):
         return False
     try:
         body = json.dumps({"agent": agent_host() or "other", "code": kind, "client": CLIENT_VERSION}).encode()
-        http_client.request("POST", bridge_url(url) + "/v1/agent/failures", service="Wrist Bridge",
+        http_client.request("POST", bridge_url(url, token_file) + "/v1/agent/failures", service="Wrist Bridge",
                             what="reporting a failure", body=body, opener=opener,
                             timeout=FAILURE_REPORT_TIMEOUT_SECONDS,
                             headers={"Content-Type": "application/json", **base_headers()})
@@ -123,9 +131,11 @@ def report_failure(url, kind, *, opener=urllib.request.urlopen):
         return False
 
 
-def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False):
+def _call(method, url, *, what, token=None, payload=None, retry, opener, sleep=time.sleep, private=False, pairing_format=None):
     """(parsed JSON object, Reply) for one Bridge call."""
     headers = {"Accept": "application/json", **base_headers()}
+    if pairing_format:
+        headers["X-PacePal-Pairing"] = pairing_format
     body = None
     if payload is not None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -142,21 +152,23 @@ def bad_answer(what):
     return errors.BriefError(errors.TRANSIENT, f"Wrist Bridge sent an unexpected answer while {what}")
 
 
-def issue_pairing(url, *, source=None, opener=urllib.request.urlopen):
+def issue_pairing(url, *, source=None, legacy=False, beta=False, opener=urllib.request.urlopen):
     """POST /v1/agent/pairings: a new code and the token it will activate. Never repeated.
 
     ``source`` (site or watch) tells Bridge where the user started, for the funnel."""
     payload = {"source": source} if source in PAIRING_SOURCES else {}
     issued, _ = _call("POST", url + "/v1/agent/pairings", what="requesting a pairing code", payload=payload,
-                      retry=False, opener=opener)
+                      retry=False, opener=opener, pairing_format=None if legacy else ("beta-1.2.2" if beta else "digits"))
     code, token = issued.get("code"), issued.get("token")
-    # Bridge may send the code in either case (the watch upper-cases what the user types); the user sees it as sent.
-    if not (isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH
-            and all(ch in limits.PAIRING_CODE_ALPHABET for ch in code.upper())
-            and isinstance(token, str) and token):
+    # Keep the code as text to preserve leading zeros.
+    numeric = isinstance(code, str) and len(code) == limits.PAIRING_CODE_LENGTH and all(
+        ch in limits.PAIRING_CODE_ALPHABET for ch in code)
+    old = isinstance(code, str) and len(code) == limits.LEGACY_CODE_LENGTH and all(
+        ch.upper() in limits.LEGACY_CODE_ALPHABET for ch in code) and code.isascii()
+    if not ((numeric or old) and isinstance(token, str) and token):
         raise bad_answer("requesting a pairing code")
     expires = issued.get("expires_in")
-    return code, token, expires if type(expires) is int and expires > 0 else limits.PAIRING_CODE_TTL_SECONDS
+    return code, token, expires if type(expires) is int and expires > 0 else (limits.LEGACY_CODE_TTL if old else limits.PAIRING_CODE_TTL_SECONDS)
 
 
 def pairing_progress(url, token, *, opener=urllib.request.urlopen):
@@ -213,6 +225,13 @@ class BridgeClient:
             raise bad_answer("reading the watch status")
         return status
 
+    def withdraw_code(self):
+        """Never use the live-pair deletion endpoint to replace a pending code."""
+        result = self._request("DELETE", "/v1/agent/pairing", what="withdrawing the code", retry=False)
+        if not isinstance(result.get("withdrawn"), bool):
+            raise bad_answer("withdrawing the code")
+        return result["withdrawn"]
+
     def unpair(self):
         """Delete this pairing on Bridge with its cards, webhook and readings."""
         return self._request("DELETE", "/v1/agent/pair", what="removing the pairing", retry=False)
@@ -258,6 +277,13 @@ class BridgeClient:
             raise bad_answer("reading the wakes")
         return [{"id": w["id"], "reason": w["reason"], "at": w["at"]} for w in wakes]
 
+    def put_weekly(self, payload):
+        """Retry an immutable Monday projection only with the identical body."""
+        what = "writing the weekly review"
+        result = self._request("PUT", "/v1/agent/weekly", payload, what=what, retry=True, private=True)
+        if result.get("ok") is not True or result.get("for_date") != payload["for_date"]:
+            raise bad_answer(what)
+
     def put_card(self, slot, card):
         """PUT a card; repeated on failure, since expected_slot_ver or activity_key make a repeat safe."""
         result = self._request("PUT", f"/v1/agent/cards/{slot}", card, what=f"writing the {slot} card", retry=True)
@@ -301,8 +327,8 @@ def make_bridge(url=None, token_file=None, factory=None, pairing=False):
     if pairing:
         pending = state.read_private_text(state.pending_token_file(token_file))
         if pending:
-            return BridgeClient(bridge_url(url), pending)
-    return BridgeClient(bridge_url(url), bridge_token(token_file))
+            return BridgeClient(bridge_url(url, token_file), pending)
+    return BridgeClient(bridge_url(url, token_file), bridge_token(token_file))
 
 
 def slot_card(status, slot, for_date=None, now_ts=None):

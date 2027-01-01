@@ -221,6 +221,9 @@ class Garmin:
     def summary(self, day):
         return self.get("/usersummary-service/v2/dailysummaries", {"startDate": day, "endDate": day})
 
+    def summaries(self, start, end):
+        return self.get("/usersummary-service/v2/dailysummaries", {"startDate": start, "endDate": end})
+
     def activities(self, start_date, end_date, start=0, limit=ACTIVITY_PAGE_LIMIT):
         return self.get(
             "/activitylist-service/activities/search/activities",
@@ -273,6 +276,9 @@ class FixtureGarmin:
 
     def spo2(self, day):
         return self._count(self._by_day("spo2", day, direct_marker="avgSleepSpO2"))
+
+    def summaries(self, start, end):
+        return self._count(self._data.get("weekly_summaries", []))
 
     def summary(self, day):
         return self._count(self._by_day("summary", day, direct_marker="data"))

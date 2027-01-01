@@ -30,13 +30,14 @@ import state
 import submit
 import update
 from bridge_client import AGENT_HOSTS, DEFAULT_BRIDGE_URL, PAIRING_SOURCES, report_failure
-from commands import (check, restart_check, configure_wake, end_wake_poll_pause, poll_wake, run_apple_health,
-                      run_coach, run_context, run_journal, run_onboarding, run_setup, run_teardown, watch_status)
-from protocol import recovery_reply, run_result
+from commands import (local_delivery, check, restart_check, configure_wake, end_wake_poll_pause, finish_wake,
+                      finish_wake_task, poll_wake, run_apple_health, run_coach, run_context, run_journal, run_onboarding, run_setup,
+                      run_teardown, watch_status)
+from protocol import run_result
 
 
 TZ_HELP = "IANA timezone of the user, e.g. Asia/Taipei (default: the saved setup's, else GARMIN_BRIEF_TZ)"
-LANG_HELP = "card language: en, zht, zhs (default: the saved setup's, else GARMIN_BRIEF_LANG, else the watch's)"
+LANG_HELP = "card language: en, fr, ja, zht, zhs (default: the saved setup's, else GARMIN_BRIEF_LANG, else the watch's)"
 
 
 class Parser(argparse.ArgumentParser):
@@ -108,7 +109,7 @@ def parse_args(argv):
     setup.add_argument("--lead", type=int, help=f"reminder lead in minutes (default {services.DEFAULT_LEAD_MIN})")
     setup.add_argument("--evening-at", help=f"local HH:MM of the evening job (default {services.DEFAULT_EVENING_AT})")
     setup.add_argument("--lang", choices=(*services.CARD_LANGS, services.FOLLOW_WATCH),
-                       help="cards in en, zht or zhs instead of the watch's language; watch follows the watch again "
+                       help="cards in en, fr, ja, zht or zhs instead of the watch's language; watch follows the watch again "
                             "(default: keep the saved choice)")
     setup.add_argument("--plan", help="coach plan.json (or GARMIN_COACH_PLAN; default: the saved plan)")
     setup.add_argument("--no-plan", action="store_true", help="drop the saved plan: the jobs run without one")
@@ -230,6 +231,8 @@ def parse_args(argv):
     ob.add_argument("--jobs", metavar="FILE", help="the host's job listing in JSON, or -")
     ob.add_argument("--user-reports", choices=onboarding.USER_REPORTS, action="append", default=[],
                     help="what the user says they did")
+    ob.add_argument("--host", choices=AGENT_HOSTS, help="which assistant runs this copy: where the Garmin key goes "
+                                                         "depends on it")
     ob.add_argument("--tz", help=TZ_HELP)
     _garmin_options(ob)
     _bridge_options(ob)
@@ -240,6 +243,8 @@ def parse_args(argv):
                       help=f"follow the pairing up to SECONDS (default {pairing.WAIT_DEFAULT_SECONDS}) until its "
                            "stage moves; when the watch has shown the setup card, prepare today's first cards")
     mode.add_argument("--new", action="store_true", help="discard a code still waiting for the watch")
+    pair.add_argument("--beta", action="store_true", help="request six digits only for an explicit 1.2.2 Beta user")
+    mode.add_argument("--legacy", action="store_true", help="replace the current code for a face requiring eight characters")
     pair.add_argument("--print-token", action="store_true",
                       help="also return the token, for a host without files to keep in its Secrets as "
                            "WRIST_BRIDGE_TOKEN (never show it in chat)")
@@ -266,7 +271,7 @@ def parse_args(argv):
     journal_cmd = sub.add_parser("journal")
     j_sub = journal_cmd.add_subparsers(dest="journal_command", required=True, parser_class=Parser)
     j_lib = j_sub.add_parser("library")
-    j_lib.add_argument("--lang", help="zht, zhs or en (default zht)")
+    j_lib.add_argument("--lang", help="zht, zhs, fr, ja or en (default zht)")
     for name in ("validate", "today", "record", "review", "change", "scores"):
         jc = j_sub.add_parser(name)
         jc.add_argument("--journal", help="personal journal.json (or GARMIN_BRIEF_JOURNAL; default: library defaults)")
@@ -310,7 +315,7 @@ def parse_args(argv):
                         help=f"what the user said, in their words, up to {private_context.MAX_WORDS} characters")
         kc.add_argument("--said-on", help="YYYY-MM-DD the user said it (default today)")
         kc.add_argument("--starts", help="YYYY-MM-DD it begins, for a trip or race still ahead")
-        kc.add_argument("--until", help="YYYY-MM-DD the last day it applies, when the user gave one; a race "
+        kc.add_argument("--until", help="YYYY-MM-DD last applicable day from a date or duration the user gave; a race "
                                         "ends on its day")
     k_rm = k_sub.add_parser("remove", help="drop facts the user no longer wants kept")
     k_rm.add_argument("fact_ids", metavar="ID", nargs="*")
@@ -337,6 +342,8 @@ def parse_args(argv):
     # A job an older setup made may carry flags this version dropped; they are ignored.
     if unknown and not (args.command == "run" and services.job_mismatch(args)):
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if args.command == "pair" and args.beta and (args.wait is not None or args.legacy):
+        parser.error("--beta cannot be used with --wait or --legacy")
     return args
 
 
@@ -390,12 +397,31 @@ def single(command, step):
     return run_result(command, [step])
 
 
+# The reason scripts/muse_hook.sh gives Muse; Bridge's own reason is in the payload.
+HOOK_WAKE_REASON = "bridge_wake"
+
+
 def read_event(stdin):
-    """Bridge's webhook event from stdin: a JSON object with a reason."""
+    """Bridge's webhook event from stdin: a JSON object with a reason.
+
+    A host hook can hand over its own record with Bridge's event inside `payload`, as an object or as
+    text: Muse sends {"decision": "wake", "reason": "bridge_wake", "payload": {...}}. The event inside
+    is the one that counts, so a run works whichever of the two the assistant pipes in."""
     try:
         event = json.loads(stdin.read() or "null")
     except ValueError as err:
         raise errors.BriefError(errors.CONFIG, f"the webhook event on stdin is not JSON: {err}") from None
+    if isinstance(event, dict) and event.get("reason") in (None, HOOK_WAKE_REASON):
+        inner = event.get("payload")
+        if isinstance(inner, str):
+            try:
+                inner = json.loads(inner)
+            except ValueError:
+                inner = None
+        if not isinstance(inner, dict) or not isinstance(inner.get("reason"), str) or not inner["reason"].strip():
+            raise errors.BriefError(errors.CONFIG, "the event on stdin has no Wrist Bridge event: pipe in the JSON "
+                                    "object the hook's payload holds, with its reason, at and id")
+        event = inner
     if not isinstance(event, dict) or not isinstance(event.get("reason"), str) or not event["reason"].strip():
         raise errors.BriefError(errors.CONFIG, "the webhook event on stdin must be a JSON object with a reason")
     return dict(event, reason=event["reason"].strip())
@@ -416,8 +442,7 @@ def run_morning(args, ctx):
         external_records.enrich(facts, ctx.now)
         orch.context_evidence(ctx, facts, claim=True)  # the agent's reply asks the day-7 question
         state.mark_onboarding(first_summary_at=int(time.time()))
-        facts["reply_guide"] = recovery_reply(facts)
-        return facts
+        return dict(facts, delivery=local_delivery())
     if args.refresh:
         return single("morning --refresh", orch.refresh(ctx, first_card=True, on_face=True))
     if args.withdraw:
@@ -496,6 +521,11 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             except (OSError, ValueError) as err:
                 raise errors.BriefError(errors.CONFIG, f"invalid --host-jobs listing: {err}") from None
         event = read_event(args.stdin) if args.slot == "webhook" else None
+        if getattr(args, "channel", None) == "watch" and bridge_factory is None:
+            try:  # a code the watch claimed while nobody followed it becomes this run's pairing
+                pairing.adopt_claimed_code(pairing.connection(args.bridge_url, args.token_file, opener))
+            except Exception:
+                pass  # the run itself reports a token it cannot find
         ctx = orch.Context(options(args), args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
         try:
             result = orch.run_job(ctx, args.slot, event, host_jobs, outdated)
@@ -504,13 +534,17 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
             if replaced is None:
                 raise
             return orch.pairing_replaced(args.slot, replaced, options(args), now=args.now)
+        if event is not None:
+            finish_wake(event, result)
         # A completed host job proves the schedule runs on its own.
         state.mark_onboarding(auto_run_at=int(time.time()))
         orch.forget_blocked_notice(ctx)
         return result
     if command == "submit":
-        return submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
-                          bridge_factory=bridge_factory)
+        result = submit.run(args.task, args.stdin.read(), now=args.now, garmin_factory=garmin_factory,
+                            bridge_factory=bridge_factory)
+        finish_wake_task(args.task, result)
+        return result
     if command == "teardown":
         return run_teardown(args, bridge_factory=bridge_factory)
     if command == "services":
@@ -530,7 +564,8 @@ def dispatch(args, *, garmin_factory=None, bridge_factory=None, opener=None, std
         end_wake_poll_pause()  # the hook asks with the new token as soon as the watch claims it
         conn = pairing.connection(args.bridge_url, args.token_file, opener)
         if args.wait is None:
-            return pairing.issue(conn, host=args.host, source=args.source, new=args.new,
+            return pairing.issue(conn, host=args.host, source=args.source, new=args.new or args.legacy, legacy=args.legacy,
+                                 beta=args.beta,
                                  print_token=args.print_token, lang=args.lang, bridge_factory=bridge_factory,
                                  now=args.now, tz_name=args.tz, plan=args.plan, key_file=args.key_file,
                                  garmin_factory=garmin_factory)
@@ -617,7 +652,7 @@ def main(argv=None, garmin_factory=None, bridge_factory=None, opener=None, stdin
                           stdin=stdin)
     except errors.BriefError as err:
         if err.report and report:
-            report_failure(getattr(args, "bridge_url", None), err.report)
+            report_failure(getattr(args, "bridge_url", None), err.report, token_file=getattr(args, "token_file", None))
         result = blocked_run(args, err)
         if result is None:
             print(json.dumps(err.payload(), ensure_ascii=False), file=out)

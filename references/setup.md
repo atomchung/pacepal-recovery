@@ -2,67 +2,68 @@
 
 ## What the host needs
 
-PacePal needs a personal assistant with Python 3.9+, Git, outbound HTTPS and private credential
-storage. If one is missing, say which before you ask for any key.
+Check for Python 3.9+, Git, outbound HTTPS and private credential storage before asking for a key. Report any gaps.
 
 Clone https://github.com/atomchung/pacepal-recovery into the user's private workspace, or run
-`python3 scripts/brief.py update` in an existing checkout; it follows the newest release.
+`python3 scripts/brief.py update` in an existing checkout.
 
 ## Progress
 
-Run `onboarding` before your first setup reply and after each step, with the flags from the user's
-answers, `--source` as for `pair` below, and `--jobs FILE` when you can list the host's jobs.
+Run `onboarding --host KIND` before replying and after each step. Include answered flags,
+`--source` as for `pair`, and `--jobs FILE` if available.
 
-Tell the user where they are and what comes next, in their language: the current stage's steps as a
-numbered list, each other stage in one line. Name stages as PacePal's, such as "PacePal × Garmin
-API", not as Garmin features.
+Read `host_guide` if provided. For hosts missing from `--help`, use KIND `other`.
+
+Keep stages private. Explain the next step in the user's language.
 
 - `next_by: assistant`: do that step in the same turn, then run `onboarding` again.
 - `next_by: user`: end the reply with that one request and its `reply_options`.
 - `next_by: watch`: say when to look, from `wait_min`; meanwhile do the steps in `while_waiting`.
 
-**Reply options.** Offer them as the host's tappable choices ([hosts.md](hosts.md)), else as short
+**Reply options.** Offer them as the host's tappable choices, else as short
 replies, each label in the user's language. Match the answer to an option: run its `command`, or
 `onboarding` with its `flags` from then on; with neither, help with that step and ask again. A tap
 only answers: `check` and `pair --wait` still decide whether a step worked. Skip what the user's
 messages already answered.
 
-Mark a stage done only when `onboarding` says `done`, not on memory or the user's word.
+Mark a stage done only when `onboarding` says `done`.
 
-After each step, update the private setup note with the next step, the user's flags and verified
-host job IDs. Keep credentials, codes and health readings out.
+Keep the private setup note current with next step, flags and verified job IDs.
+Exclude credentials, codes and readings.
 
 ## Connect PacePal to the Garmin API
 
 1. Set the user's IANA timezone as `GARMIN_BRIEF_TZ`.
-2. The user creates a key and saves it as the `onboarding` steps say. Muse: [hosts.md](hosts.md).
-3. Run `check` (Muse: after the token exchange). The key works when it returns `key_verified: true`.
+2. The user creates a key and saves it as the `onboarding` steps say.
+3. Run `check`. Tell the user the key works on `key_verified: true`.
 
-Then give the first reading in chat from `morning --preview` in SKILL.md's reply shape (watch
-path: while the watch pairs). A user who wanted one reading is done.
+Give one practical suggestion from `pair`'s `first_reading` or, without pairing, from
+`morning --preview`. Explain what matters in plain language. A single reading ends here.
 
 ## Pair the watch
 
-The watch path needs the PacePal face with AI Assistant Mode. Without it, offer the chat path.
+If installation fails, pause watch setup. With Garmin data, give today's advice in chat
+from `morning --preview` first. Then help with the reported issue or ask where they got stuck.
+Keep the watch preference. A preview needs no code, schedule or channel switch.
 
-1. **Get a code.** Run `pair --host KIND` (KIND from its help) with `--source`:
+1. **Get a code.** Run `pair --host KIND`. Add `--beta` only if they say 1.2.2 Beta.
+   Skip version questions. Use `--source`:
    `site` if the link has `from=site`; `watch` for PacePal's settings message; else none.
-   `next.say` says where to type it.
-2. **Follow the pairing.** Run `pair --wait`. It waits up to 90 seconds, so allow it two
-   minutes. Each result's `next` gives what to tell the user and the command to run next: now, or
-   after the user answers its `reply_options`. Repeat until `stage` is `test_card_seen`. Say pairing
-   is done only then. When the user lost the code, or it expired, run `pair --new`.
-3. **Publish the first cards.** `first_cards` comes with the code, `test_card_seen` or `setup`. Handle its
-   tasks as in SKILL.md. Write no onboarding text on cards.
+   Retry truncated output with the same flags. Publish `first_cards` and set
+   up daily service now. Give the reading, schedule and any storage issues first. Finish with
+   `next.say`'s steps, the code and a request to confirm Save.
+2. **Follow pairing.** Run `pair --wait` (allow two minutes). Follow `next` and its `reply_options`.
+   When still waiting after a recheck, send the entire `reply` verbatim, with no commentary.
+   Recheck even after “I see it”. Confirm only at `test_card_seen`. On expiry repeat the request. For a lost code repeat with `--new`.
+3. **The first cards.** Handle `first_cards` tasks as in SKILL.md. No onboarding text on cards.
 
-**Keep the token.** `brief.py` keeps the Bridge token in `~/.config/garmin/`. Where runs can start
-on a fresh machine, store it in Secrets when you issue the code ([hosts.md](hosts.md)); the first
-scheduled run shows whether a later run finds it.
+**Keep the token.** A private file shared with future jobs suffices. Only fresh machines need
+Secrets at code issue. Pending means awaiting the watch. The first job checks access.
 
 ## Daily service
 
-For ongoing use, create the jobs as part of setup without asking whether the user wants a schedule
-or waiting for their wake time (`setup` then uses Garmin's median). A single reading creates no jobs.
+For ongoing use, create the jobs in setup without asking whether the user wants a schedule or for
+their wake time (`setup` uses Garmin's median). A single reading creates no jobs.
 The morning job brings the daily questions: create no journal, question or reminder jobs.
 
 1. **Pick the highest trigger tier this host supports:**
@@ -72,21 +73,22 @@ The morning job brings the daily questions: create no journal, question or remin
    - `cron`: jobs run only at fixed daily times.
    - `none`: the host cannot run jobs on its own.
 2. Run `setup --channel watch|chat --trigger TIER --tz TZ --host KIND --note FILE` with the
-   private workspace's `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
+   private `setup-note.md` outside version control. Add `--wake HH:MM` when the user gave a time. If
    `setup_note_saved` is false, verify the private path before retrying.
 3. Pass only `required_triggers` to job creation. Keep setup output in memory.
-   Create one job per entry; copy its `job_text` as the whole text. [Muse adds to it](hosts.md).
+   Save each `job_text` intact as one job. Registration does not run updates. Muse adds to it.
    - A `schedule` entry runs daily at `time_local`.
    - The `webhook` entry: create the job, then run its `register_command` yourself as
-     [hosts.md](hosts.md#grok-webhook) says. It works when `webhook_working` is true; until then
+     `host-grok.md` says. It works when `webhook_working` is true; until then
      follow the result's `next` or error message.
-   - The `hook` entry: [hosts.md](hosts.md).
+   - The `hook` entry: as `host-muse.md` says.
 4. Pipe the host job rows to `services status --jobs -`. Jobs are in place once `gaps` and each
    `job_check` list are empty.
 
-Say what you created, each first run in local time, the wake time used and how to change or stop it.
-Tell the user they can ask about recovery any time. On the watch path, say you'll report the first
-run. Ask only what the result's `next` asks, including confirmation of an inferred wake time.
+Call `wake_reference` the wake time. Verify `first_planned_check` against jobs.
+Close with any remaining action and what the user will see next. A check time cannot
+guarantee delivery. Keep the closing reply to the services requested. Save planning
+invitations for the first-week prompts. Ask only what `next` asks.
 
 If the host cannot create jobs, say nothing arrives on its own; give them a sentence to send each
 morning.
@@ -105,10 +107,9 @@ morning.
 
 ## Set up again after an update
 
-A `setup_outdated` task comes with a run of a job an older setup made. If the chat shows
-this notice, submit `delivered` without repeating it. Otherwise tell the user, in their language,
-that PacePal was updated and cards keep coming: what each of the evidence's `changes` does, how
-to turn it off. Offer to set the jobs up again. When they agree:
+For `setup_outdated`, submit `delivered` if the chat already shows the notice. Otherwise
+explain why the update matters, that cards continue, and any change to user controls.
+Offer to update the jobs. If they agree, follow these steps.
 
 1. Run `setup` with the task's `job_choices` and the setup note; ask only for the rest.
 2. Pair each PacePal job (its command runs `scripts/brief.py`) with the entry of the same `id`, else
@@ -117,23 +118,27 @@ to turn it off. Offer to set the jobs up again. When they agree:
    never worked. Create unpaired entries, delete unpaired jobs.
 3. A job the host cannot edit is deleted and created anew; a new webhook job or hook needs its
    steps in Daily service.
-4. Check the jobs with `services status --jobs FILE`.
+4. Verify with `services status --jobs FILE`. Confirm only observed job changes. A scheduled
+   time proves neither delivery nor which card first used an update.
 
 ## Status
 
-Read the host's PacePal jobs (Grok Routines, Dot Scheduled and Activity). Pass their real values to
-`services status --jobs -` as a JSON array.
+Pass actual host job rows to `services status --jobs -` as JSON.
 
 ```json
 [{"id": "pacepal-morning", "service": "morning", "channel": "watch", "trigger": "schedule",
   "enabled": true, "next_run": "2030-01-02T07:15:00+08:00"}]
 ```
 
-- The evening job gives one row for each enabled service among `bedtime` and `activity`.
-- The webhook job or hook gives one row for each enabled service among `morning` and `activity`,
-  with its `trigger` (`webhook` or `hook`) and no `next_run`.
-- `jobs_version`: the number after `--jobs-version` in its command, else 0.
-- A host that cannot list its jobs: omit `--jobs`; they are reported as unknown.
+- Split evening by enabled service (`bedtime`, `activity`).
+- Split `webhook` or `hook` by enabled service (`morning`, `activity`), without `next_run`.
+- `jobs_version` is the command's `--jobs-version` or 0.
+- No listing available? Omit `--jobs`. Status is unknown.
 
-Report what's enabled and when it next runs locally. Name and offer to fix each `gaps` and
-`job_check` entry. `watch-status --receipts` adds card versions, views and the last sync.
+Use saved settings and host jobs to answer what is running and what needs attention. Give
+the next check from `next_run_local` when relevant. When `journal_with_morning` is true, explain
+that questions come in chat with morning checks and have no separate job.
+A paused evening job skips that update. Morning checks can still produce the bedtime card and catch up on workouts.
+Explain `gaps` and `job_check`. Offer fixes only for broken jobs. Keep working checks. For watches use
+`watch-status --receipts` for versions and views. Call it connected only for
+`connection.state` of `recent` and follow its `note`.

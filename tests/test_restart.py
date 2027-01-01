@@ -90,6 +90,23 @@ class RestartTest(support.CliCase):
                 self.assertEqual(out["problems"], ["bridge"])
                 self.assertTrue(any("Garmin Connect app" in step and "`pair`" in step for step in out["next_steps"]))
 
+    def test_an_old_sync_leaves_the_link_unconfirmed_without_asking_to_pair_again(self):
+        jobs = self.setup_jobs("watch", "webhook")
+        now = support.epoch("2026-01-10T10:00:00")
+        for minutes, state in ((5, "recent"), (35, "recent"), (60, "recent"), (61, "unconfirmed"), (60 * 30, "unconfirmed")):
+            with self.subTest(minutes=minutes):
+                bridge = support.FakeBridge(paired_at=1767000000, last_sync_at=now - minutes * 60)
+                out = self.restart(self.rows(jobs, "watch"), bridge=bridge)
+                found = self.check(out, "bridge")
+                self.assertEqual(found["connection"]["state"], state)
+                self.assertEqual(found["ok"], True if state == "recent" else None)
+                steps = " ".join(out["next_steps"])
+                self.assertIn("not confirmed", steps)
+                # A recent sync says nothing about an installation made after it.
+                self.assertEqual("If the user reinstalled PacePal or changed watches after" in steps, state == "recent")
+                self.assertNotIn("`pair`", steps)
+                self.assertEqual("say PacePal is running" in steps, state == "recent")
+
     def test_each_bridge_failure_names_its_own_fix(self):
         jobs = self.setup_jobs("watch", "webhook")
         cases = {

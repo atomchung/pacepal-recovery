@@ -521,6 +521,13 @@ def should_prompt(host_status, today, *, is_weekly_review=False, record=None):
 
 def prompt_copy(lang):
     """Short, non-intrusive opt-in invitation for the end of the first weekly review."""
+    if lang == "ja":
+        return ("今週は時計の同期が安定していました。体組成計の測定や時計を外した筋トレの記録も、"
+                "毎日のアドバイスと週の振り返りに活用できます。Appleヘルスケアと連携しますか？")
+    if lang == "fr":
+        return ("La synchronisation de votre montre a été régulière cette semaine. Pour inclure les mesures "
+                "de votre balance ou vos séances sans Garmin dans vos conseils et bilans hebdomadaires, "
+                "voulez-vous connecter Apple Santé ?")
     if lang == "zhs":
         return ("这周手表同步都很稳定了。如果你有用体脂秤，或在健身房没戴表做力量训练，"
                 "可以把 Apple Health 连给助理，之后的建议和每周回顾就能一起算进去——要现在连吗？")

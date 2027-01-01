@@ -104,13 +104,11 @@ class ActivityNamesOnChineseCardsTest(Case):
     def test_rewrites_inside_a_workout_answer_are_named_too(self):
         task = {"snapshot": {"card_lang": "zht"}, "evidence": {"activity": {"type": "running"}}}
         named = submit.in_card_language({"detail": "running 40分鐘完成。",
-                                         "today": {"sub": "walking 20分鐘", "detail": "晚上 yoga。"},
                                          "bedtime": {"detail": "今晚早睡。", "sub": "hiking 後早睡"}}, task)
-        self.assertEqual((named["detail"], named["today"]["sub"], named["today"]["detail"], named["bedtime"]["sub"]),
-                         ("跑步 40分鐘完成。", "步行 20分鐘", "晚上瑜珈。", "健行後早睡"))
+        self.assertEqual((named["detail"], named["bedtime"]["sub"]), ("跑步 40分鐘完成。", "健行後早睡"))
         with self.assertRaises(errors.BriefError) as caught:
-            submit.in_card_language({"today": {"sub": "indoor_climbing 20分鐘"}}, task)
-        self.assertEqual(caught.exception.field, "today.sub")
+            submit.in_card_language({"bedtime": {"sub": "indoor_climbing 20分鐘"}}, task)
+        self.assertEqual(caught.exception.field, "bedtime.sub")
 
     def test_every_type_key_coach_knows_has_a_name_in_both_scripts(self):
         known = coach._RUN_TYPES | coach._STRENGTH_TYPES | coach._CROSS_TYPES
@@ -134,9 +132,42 @@ class CardLanguageTest(Case):
         return self.ok("setup", "--channel", "watch", "--trigger", "cron", "--tz", TZ, "--wake", "07:00", *extra)
 
     def test_cards_follow_the_watch_without_a_choice(self):
-        for watch, lang in (("zht", "zht"), ("zhs", "zhs"), ("eng", "en"), ("other", "en"), (None, "en")):
+        for watch, lang in (("zht", "zht"), ("zhs", "zhs"), ("eng", "en"), ("fre", "fr"), ("jpn", "ja"), ("other", "en"), (None, "en")):
             with self.subTest(watch=watch):
                 self.assertEqual(self.card_lang(watch=watch), lang)
+
+    def test_french_setup_activity_and_mirror(self):
+        self.assertEqual(self.setup("--lang", "fr")["config"]["lang"], "fr")
+        self.assertEqual(self.card_lang(watch="eng"), "fr")
+        self.assertEqual(coach.truncate_watch_text("Votre récupération est bonne", 11), "Votre")
+        self.assertEqual(coach.truncate_watch_text("Le cœur au repos", 6), "Le")
+        self.assertEqual(cards.setup_card_headline("fre"), "CONNECTÉ")
+        card = cards.build_activity_card({"date": DAY, "activity": {"type": "cycling", "minutes": 42}}, lang="fre")
+        self.assertEqual(card["sub"], "Vélo 42 min")
+        self.assertIn("Bilan de séance", orch.mirror_text("day", card, 3, "fr"))
+        self.assertEqual(cards.name_activities("20 min de strength_training", "fr"), "20 min de musculation")
+        self.assertEqual(cards.bedtime_now_copy("fr", 10)[0], "AU LIT")
+
+    def test_japanese_planned_workout_fits_the_whole_sub_line(self):
+        plan = {"sessions": [{"date": DAY, "sport": "run", "duration_min": 120}]}
+        facts = {"date": DAY, "activity": {"type": "running", "minutes": 120}}
+        card = coach.build_planned_activity_card(facts, plan, lang="ja")
+        self.assertEqual(card["sub"], "120分／予定 120分")
+        self.assertLessEqual(len(card["sub"]), coach.FACE_SUB_CHINESE)
+
+    def test_japanese_setup_activity_and_mirror(self):
+        self.assertEqual(self.setup("--lang", "ja")["config"]["lang"], "ja")
+        self.assertEqual(self.card_lang(watch="eng"), "ja")
+        self.assertEqual(cards.default_morning_headline("push", "ja", 100), "回復 100点")
+        self.assertEqual(cards.setup_card_headline("jpn"), "接続完了")
+        card = cards.build_activity_card({"date": DAY, "activity": {"type": "cycling", "minutes": 42}}, lang="jpn")
+        self.assertEqual(card["sub"], "自転車 42分")
+        self.assertIn("運動の振り返り", orch.mirror_text("day", card, 3, "ja"))
+        self.assertEqual(cards.name_activities("strength_training をします", "ja"), "筋トレをします")
+        self.assertEqual(cards.bedtime_now_copy("ja", 10)[0], "今すぐ就寝")
+        self.assertEqual(coach.reader_limit("ランニング"), 41)
+        self.assertEqual(coach.face_limit("ゆっくり", 18), 9)
+        self.assertEqual(coach.watch_duration(435, "ja"), "7時間15分")
 
     def test_the_users_choice_wins_over_the_watch(self):
         self.assertEqual(self.card_lang("--lang", "zht", watch="eng"), "zht")

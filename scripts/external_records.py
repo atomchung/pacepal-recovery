@@ -171,7 +171,7 @@ def strength(row):
             groups[name] = None
         else:
             groups[name] = ([s["weight_kg"] for s in sets], [s["reps"] for s in sets])
-    return {k: v for k, v in groups.items() if v}
+    return groups
 
 
 def overlapping(rows):
@@ -206,18 +206,19 @@ def compare(rows, now):
                    and r.get("sport") == last.get("sport")]
         old = earlier[0] if earlier and id(earlier[0]) not in conflicts else None
         if kind == "strength":
-            working = strength(last)
+            working = {name: sets for name, sets in strength(last).items() if sets}
             # A leg day between two upper-body sessions is not a new baseline for a press.
             prior = {}
             for previous in earlier:
                 if id(previous) in conflicts:
                     continue
+                # A missing load on the last attempt rules out a comparison with an older one.
                 for name, sets in strength(previous).items():
                     prior.setdefault(name, sets)
                 if working.keys() <= prior.keys():
                     break
             deltas = [sum(reps) - sum(prior[name][1]) for name, (loads, reps) in working.items()
-                      if name in prior and loads == prior[name][0]]
+                      if prior.get(name) and loads == prior[name][0]]
             if deltas:
                 result["comparable_rep_deltas"] = deltas
             uniform = [reps for loads, reps in working.values() if len(loads) > 1 and len(set(loads)) == 1]
@@ -225,7 +226,7 @@ def compare(rows, now):
                 result["same_load_end_drop"] = any(reps[-1] < reps[0] for reps in uniform)
         elif kind == "activity":
             result["sport"] = last["sport"]
-            if old:
+            if old and last["sport"] != "other":
                 def elapsed(r):
                     return (stamp(r["end_time"]) - stamp(r["start_time"])).total_seconds()
                 result["elapsed_delta_s"] = elapsed(last) - elapsed(old)

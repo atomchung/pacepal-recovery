@@ -38,7 +38,7 @@ def invalid(field, message):
     return errors.BriefError(errors.CONFIG, message, field=field, details={"field": field})
 
 
-def parse_input(raw, kind, conversation=False):
+def parse_input(raw, kind, conversation=False, intro=None):
     """The submitted JSON object, checked against the schema and the task kind's decisions.
 
     conversation: a chat task a conversation handed out (protocol.in_conversation)."""
@@ -56,7 +56,7 @@ def parse_input(raw, kind, conversation=False):
         raise invalid("decision", f"a {kind} task accepts decision {', '.join(decisions)}")
     allowed = set()
     if kind == "activity_card":
-        allowed = {"today", "bedtime"} | ({"detail", "plan", "night_action"} if decision == "publish" else set())
+        allowed = {"bedtime"} | ({"detail", "plan", "night_action"} if decision == "publish" else set())
     elif kind == "bedtime_card" and decision == "publish":
         allowed = {"detail", "headline", "sub"}
     elif decision == "publish":
@@ -64,6 +64,8 @@ def parse_input(raw, kind, conversation=False):
         allowed = {"detail", "headline", "recovery_score", "sub", "suggest", "state", "plan"}
     elif conversation and decision == "delivered":
         allowed = {"message"}
+    if intro and decision == "publish" and kind in ("morning_card", "activity_card"):
+        allowed.add("skip_intro")
     extra = sorted(set(data) - allowed - {"decision"})
     if extra:
         raise invalid(extra[0], f"{', '.join(extra)} not used with decision {decision} on a {kind} task")
@@ -81,7 +83,7 @@ def in_card_language(data, task, prefix=""):
     in the card language, before any length check (cards.name_activities); a type key with no name
     is refused. Chat tasks and English cards pass unchanged."""
     lang = (task.get("snapshot") or {}).get("card_lang")
-    if lang not in ("zht", "zhs"):
+    if lang not in ("zht", "zhs", "fr", "ja"):
         return data
     codes = activity_codes(task.get("evidence"))
     named = dict(data)
@@ -94,7 +96,7 @@ def in_card_language(data, task, prefix=""):
         except ValueError as err:
             raise invalid(prefix + field, f"{prefix + field} has {err}: name the activity in the card's language "
                                           f"({lang}), such as 輕鬆跑 for running") from None
-        if field in ("today", "bedtime") and isinstance(value, dict):
+        if field == "bedtime" and isinstance(value, dict):
             named[field] = in_card_language(value, task, prefix=f"{field}.")
     return named
 
@@ -203,6 +205,10 @@ def morning_input(data, lang, sessions, current=None, unworn=False, score=None):
 
 def morning_card(ctx, task, decision, data):
     snap, today = task["snapshot"], task["for_date"]
+    update = orch.SLEEP_UPDATE in task["evidence"]
+    if decision == "skip" and update:
+        state.record_chat(today, orch.SLEEP_UPDATE)
+        return Step([action("morning", "unchanged")])
     if decision == "skip":
         ctx.bridge.check_in("morning", today, "quiet", "skipped")
         return Step([action("morning", "skipped")])
@@ -216,10 +222,25 @@ def morning_card(ctx, task, decision, data):
     numbers = None if unworn else morning_recovery_data(task["evidence"], fields["recovery_score"])
     card, plan_fit = build_morning_card(fields, lang, ctx.tz, ctx.now, today, numbers=numbers)
     payload = dict(card, expected_slot_ver=snap["expected_slot_ver"], **({"replace": True} if snap.get("replace") else {}))
+    looks = ev.late_sleep_times(ctx.now, ctx.tz) if unworn else []
+    sleep = task["evidence"].get("sleep") or {}
+    arrived = sleep.get("minutes") is not None or sleep.get("end") is not None
+    # Wrist Bridge wakes the host at these. None ends the earlier card's, so it goes only with the sleep.
+    if snap.get("rechecks") and (looks or (snap.get("replace") and arrived)):
+        payload["recheck_at"] = looks
     outcome, ver = orch.publish(ctx.bridge, "morning", payload)
     if isinstance(outcome, errors.Stop):
-        return Step.stopped("morning", outcome)
-    return Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card)])
+        step = Step.stopped("morning", outcome)
+        step.retry_at = orch.next_late_look(ctx)
+        return step
+    # A host with no schedule of its own looks again only when Wrist Bridge wakes it.
+    looked_for = looks and (snap.get("rechecks") or ctx.options.trigger in ("timer", "cron"))
+    late_sleep = "arrived" if update else "pending" if looked_for else None
+    step = Step([action("morning", outcome, ver=ver, state=card["state"], plan_fit=plan_fit, card=card,
+                        late_sleep=late_sleep)])
+    if looks and ctx.options.trigger == "timer":
+        step.retry_at = ctx.local(looks[0])
+    return step
 
 
 def published_score(task, step):
@@ -237,16 +258,12 @@ def published_score(task, step):
 
 
 def morning_refresh(ctx, task, decision, data):
-    snap = task["snapshot"]
+    """Replace today's morning card: quietly (long-press only) when another card carries it,
+    otherwise as a card the face shows."""
+    snap, today = task["snapshot"], task["for_date"]
     if decision == "skip":
         return Step([action("morning_refresh", "unchanged")])
-    return rewrite_today(ctx, task["for_date"], data, snap, quiet=snap.get("quiet", True),
-                         sessions=task["evidence"].get("planned_sessions"))
-
-
-def rewrite_today(ctx, today, data, snap, *, quiet, sessions):
-    """Replace today's morning card: quietly (long-press only) when another card carries it,
-    otherwise as a card the face shows. snap holds card_lang, current and expected_slot_ver."""
+    quiet, sessions = snap.get("quiet", True), task["evidence"].get("planned_sessions")
     if ctx.today != today:
         return Step.stopped("morning_refresh", done("expired", f"the morning card for {today} has ended"))
     lang, current = snap["card_lang"], snap["current"]
@@ -311,27 +328,16 @@ def bedtime_card(ctx, task, decision, data):
 
 
 def activity_card(ctx, task, decision, data):
-    """The workout review, then today's advice and tonight's bedtime card when the answer rewrites
-    them. Today goes quietly to the long-press when the review is on the watch, else on the face."""
-    snap, facts, today = task["snapshot"], task["evidence"], task["for_date"]
-    if "today" in data and snap.get("current") is None:
-        raise invalid("today", "today needs today's morning card on Wrist Bridge (morning_context)")
+    """The workout review, then tonight's bedtime card when the answer rewrites it."""
+    snap = task["snapshot"]
     if "bedtime" in data and snap.get("bedtime_card") is None:
         raise invalid("bedtime", "bedtime needs tonight's bedtime card on Wrist Bridge (bedtime_context)")
-    # Check every rewrite before the review is written, so a wrong answer leaves nothing half done.
-    if "today" in data:
-        fields = morning_input(data["today"], snap["card_lang"], facts.get("planned_sessions"), current=snap["current"])
-        build_morning_card(fields, snap["card_lang"], ctx.tz, ctx.now, today, current=snap["current"], quiet=True)
+    # Check the rewrite before the review is written, so a wrong answer leaves nothing half done.
     if "bedtime" in data:
         night = snap["bedtime_card"]
         bedtime_rewrite(night["for_date"], data["bedtime"], night)
     review = activity_review(ctx, task, decision, data)
     actions = list(review.actions)
-    # A review on the watch, from this answer or an earlier attempt of it, carries Today.
-    on_watch = decision == "publish" and actions[-1]["result"] in ("published", "already_sent")
-    if "today" in data:
-        actions += rewrite_today(ctx, today, data["today"], snap, quiet=on_watch,
-                                 sessions=facts.get("planned_sessions")).actions
     if "bedtime" in data:
         night = snap["bedtime_card"]
         actions += rewrite_bedtime(ctx, night["for_date"], data["bedtime"],
@@ -416,8 +422,18 @@ def chat(ctx, task, decision):
     else:
         state.record_chat(task["for_date"], "activities", facts["activity"]["id"])
     step = kind.split("_")[0]
-    return Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
-                                          if kind == "activity_chat" else {}))])
+    done_step = Step([action(step, decision, **({"activity_id": str(facts["activity"]["id"])}
+                                               if kind == "activity_chat" else {}))])
+    if (kind == "morning_chat" and facts.get("no_overnight_data") and decision == "delivered"
+            and task["for_date"] == ctx.today):
+        # Today's summary went out without last night's sleep: keep the times to look for it again.
+        state.save_late_sleep(ctx.today, ev.late_sleep_times(ctx.now, ctx.tz))
+        done_step.retry_at = orch.next_late_look(ctx)
+    elif kind == "morning_chat":
+        state.clear_late_sleep(task["for_date"])
+    elif kind == "journal_chat":  # a timer host schedules from the run's last result, which this may be
+        done_step.retry_at = orch.next_late_look(ctx)
+    return done_step
 
 
 # A conversation's submits are minutes apart; a message older than this belongs to one that ended
@@ -466,7 +482,9 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
                     previous=task.get("result"))
     kind = task["kind"]
     conversation = in_conversation(kind, task.get("options"))
-    decision, data = parse_input(raw, kind, conversation)
+    offered = task["evidence"].get("chat_intro")
+    decision, data = parse_input(raw, kind, conversation, offered)
+    skip_intro = data.pop("skip_intro", False)
     data = in_card_language(data, task)
     if kind == orch.REPLACED:
         # Unpairing the replaced token tells Wrist Bridge the user was told, so later runs stay quiet;
@@ -523,14 +541,28 @@ def run(task_id, raw, *, now=None, garmin_factory=None, bridge_factory=None):
     state.save_task(record)
     if kind in ("morning_card", "morning_chat"):
         ev.record_morning_readings(task["for_date"], task["evidence"], score=published_score(task, primary))
+    intro = None
+    if (kind in ("morning_card", "morning_chat", "activity_card", "activity_chat")
+            and not task["snapshot"].get("first_card") and task["for_date"] == ctx.today):
+        workout = kind.startswith("activity")
+        completed = (kind.endswith("_chat") and (decision == "delivered" or workout)) or any(
+            a["step"] == ("activity" if workout else "morning") and
+            a["result"] in (("published", "recorded") if workout else ("published",)) for a in primary.actions)
+        if completed:
+            stage = orch.discovery(ctx, task["evidence"], workout=workout, commit=True)
+            if primary.mirror and stage == offered and not skip_intro and decision == "publish":
+                intro = stage
     followups = []
     if kind == "morning_card":
-        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None)
+        followups = orch.after_morning_card(ctx, task, stopped=primary.stop is not None, intro=intro)
     elif kind in ("activity_card", "activity_chat"):
-        followups = orch.after_activity_card(ctx)
+        followups = orch.after_activity_card(ctx, task)
     steps = [primary, *followups]
     if question:
         steps.append(Step([], mirror=question))  # last, after every card copy, for the user to answer
+    if intro and not any(t["kind"] == "journal_chat" for s in followups for t in s.tasks):
+        lang = task["snapshot"].get("card_lang")
+        steps.append(Step([], mirror=orch.intro_line(intro, lang)))
     # The reply waits for the last task, so the final reply carries every message of the conversation.
     reply = owed_replies(task["for_date"]) if conversation and not any(s.tasks for s in steps) else None
     result = run_result("submit", steps, task_id=task_id, **({"reply": reply} if reply else {}))

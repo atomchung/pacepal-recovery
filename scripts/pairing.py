@@ -1,6 +1,6 @@
 """Watch pairing: the code, the stages a pairing moves through, the setup card and the first cards.
 
-`pair` gets an 8-character code from Wrist Bridge for the user to type into PacePal settings.
+`pair` gets a 6-digit code from Wrist Bridge for the user to type into PacePal settings.
 `pair --wait` follows the watch through code_issued, watch_claimed, watch_synced and
 test_card_seen, and says in ``next`` what to tell the user and what to run. At test_card_seen
 it runs the first cards (orchestrator.first_cards) and returns them as ``first_cards``; `setup`
@@ -8,12 +8,16 @@ runs them too while first_cards_due says so.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 import urllib.request
 
+import bridge_client
+import coach
 import errors
 import evidence as ev
+import limits
 import face_update
 import onboarding
 import orchestrator as orch
@@ -26,7 +30,7 @@ from protocol import SETUP_GUIDE, run_result
 
 WAIT_DEFAULT_SECONDS = 90
 POLL_SECONDS = 30
-WAIT_MAX_SECONDS = 900
+WAIT_MAX_SECONDS = limits.PAIRING_CODE_TTL_SECONDS
 PAIR_COMMAND = "python3 scripts/brief.py pair"
 WAIT_COMMAND = "python3 scripts/brief.py pair --wait"
 
@@ -38,8 +42,9 @@ TOKEN_PERSISTENCE = (
 SHOW_CODE = (
     "Show the user the code {code} and these steps, in their language: on the phone open the Connect IQ app "
     "(not Garmin Connect) → the watch → My Watch Faces → PacePal → Settings; "
-    "turn on step 2, type the 8 characters into the pairing code field and tap Save. PacePal must be the "
-    "current watch face. The code works once and expires in {minutes} minutes. After Save the watch takes the "
+    "turn on step 2 (AI Assistant Mode), enter the code exactly as shown in the pairing field and tap Save. "
+    "PacePal must be the current watch face. The code works once and expires in {minutes} minutes. After Save "
+    "the watch takes the "
     "code within about 5 minutes; until then the face shows its pairing screen. A watch pairs with one assistant "
     "at a time: once it takes this code, an assistant it was paired with before stops sending it cards. Ask them "
     "to keep the code to themselves: the first watch that enters it receives their cards."
@@ -48,27 +53,35 @@ CODE_PENDING = (
     "A code from an earlier `pair` is still waiting for the watch; it was not replaced, because the user may "
     "already have typed it in. Run `pair --new` only if the user never saved that code or no longer has it."
 )
+CODE_PENDING_KNOWN = (
+    "The code {code} from an earlier `pair` still waits for the watch; it was not replaced, because the user may "
+    "already have typed it in. If they have not seen it yet, show it now. " + SHOW_CODE + " Run `pair --new` only "
+    "if the user never saved that code or no longer has it."
+)
+FIRST_READING_SAY = ("Use first_reading for one practical suggestion before the code. "
+                     "Explain what matters in plain words.")
 WATCH_SYNC_MINUTES = onboarding.WATCH_SYNC_MINUTES
+# PhonePairConnected in the face settings is independent of the title on the setup card.
+PHONE_CONNECTED = {"en": "Connected", "zht": "連線成功", "zhs": "连接成功", "ja": "接続済み", "fr": "Connecté"}
 STAGE_SAY = {
     "code_issued": "The watch has not taken the code yet. After the user taps Save it does within about "
                    "{wait} minutes, while the face shows its pairing screen. Check the user saved the code in "
                    "PacePal settings and that PacePal is the current face.",
     "expired": "The code expired before the watch claimed it.",
-    "watch_claimed": "The watch took the code: it showed Paired for a few seconds and is back on its usual "
-                     "face. Its first sync with Wrist Bridge comes in about {wait} minutes (a watch face goes "
-                     "online at most once every 5 minutes). PacePal settings on the phone show Paired only after "
-                     "that sync. Give the user these steps: keep the phone near the watch; once that time has "
-                     "passed, hold the center of the PacePal face; tell you when {headline} appears. Before that "
-                     "sync the watch has no card, so if the user says they see it now, give the steps again.",
+    "watch_claimed": "Some watches sync immediately: if the user already sees it, run `pair --wait` again at once. "
+                     "If that still says watch_claimed, the watch has not synced. "
+                     "Send only the complete reply once, in the user's language. Keep the minutes and exact title.",
     "watch_synced": "The watch has synced. Ask the user to check that PacePal settings on their phone now read "
-                    "Paired, hold the center of the PacePal face and tell you when {headline} appears.",
+                    "{connected}, hold the center of the PacePal face and tell you when {headline} appears.",
     "test_card_seen": "The watch has shown {headline}. Pairing is done.",
 }
 REPLACED_ANOTHER = (" In the same reply, tell the user this watch was paired with {assistant} before: {assistant} "
                     "no longer sends it cards and says so on its next scheduled run.")
 REPLACED_SAME = (" In the same reply, tell the user this replaced the watch's earlier pairing, also with {assistant}: "
                  "if another copy of PacePal ran there, it no longer sends cards.")
-SETUP_CARD_ON_WATCH = " {headline} is already on the watch."
+SETUP_CARD_ON_WATCH = (" {headline} is already on the watch. If the user already said they see it, do not ask again: "
+                       "that the watch showed it reaches Wrist Bridge with a later sync. Say the watch is connected, "
+                       "go on with the next setup step, and run `pair --wait` again after it.")
 SETUP_CARD_NEXT_SYNC = (" If it is not there yet, holding the center asks the watch to fetch it within about "
                         "{wait} minutes; then the user holds the center again.")
 SETUP_CARD_FAILED = ("The watch has synced, but the {headline} card was not sent, so there is nothing to look at "
@@ -78,6 +91,28 @@ SYNC_OVERDUE = (
     "through the phone: ask the user to open the Garmin Connect app with Bluetooth on, keep PacePal as the "
     "current face and update PacePal in Connect IQ if an update is offered."
 )
+
+
+CLAIM_REPLY = {
+    "zht": ("手錶已收到配對碼，還在等首次同步。請把手機放在手錶附近，等約 {wait} 分鐘，"
+            "再長按 PacePal 錶面中央找「{title}」。如果沒看到，請開啟藍牙和 Garmin Connect，"
+            "保持 PacePal 為目前錶面，再告訴我，我會重新檢查。"),
+    "zhs": ("手表已收到配对码，正在等待首次同步。请把手机放在手表附近，等约 {wait} 分钟，"
+            "再长按 PacePal 表盘中央找“{title}”。如果没看到，请打开蓝牙和 Garmin Connect，"
+            "保持 PacePal 为当前表盘，再告诉我，我会重新检查。"),
+    "en": ("Your watch accepted the code and is waiting for its first sync. Keep your phone nearby "
+           "for about {wait} minutes, then hold the center of the PacePal face and look for “{title}”. "
+           "If it is missing, turn on Bluetooth, open Garmin Connect with PacePal as the current face "
+           "and let me know so I can check again."),
+    "fr": ("La montre a accepté le code et attend la première synchronisation. Gardez le téléphone à proximité "
+           "pendant environ {wait} minutes, puis appuyez longuement au centre du cadran PacePal pour voir "
+           "« {title} ». Si rien ne s’affiche, activez le Bluetooth, ouvrez Garmin Connect, gardez PacePal "
+           "comme cadran actif et dites-le-moi pour que je vérifie à nouveau."),
+    "ja": ("時計がコードを受け取り、初回の同期を待っています。スマホを近くに置いて約{wait}分待ち、"
+           "PacePal の文字盤の中央を長押しして「{title}」を確認してください。表示されない場合は、"
+           "PacePal の文字盤のまま Bluetooth をオンにして Garmin Connect を開いてください。"
+           "もう一度確認するので、お知らせください。"),
+}
 
 
 def expected_wait(stage, details, now):
@@ -91,22 +126,27 @@ def expected_wait(stage, details, now):
         return (0 if details.get("setup_card_on_watch") else WATCH_SYNC_MINUTES), None
     return None, None
 FIRST_CARDS_SAY = "Handle the tasks in first_cards; each names its guide and submit command."
-FIRST_CARDS_WITH_CODE = ("While the user enters the code, handle the tasks in first_cards; each names its guide "
-                         "and submit command. Wrist Bridge holds those cards and the watch brings them back when it "
-                         "takes the code.")
+FIRST_CARDS_WITH_CODE = ("Submit the first_cards tasks in this turn before showing the code so the first sync "
+                         "can fetch today's card. The card is queued until the watch syncs. Never claim it reached the face at code issue. "
+                         "Put any caveats before the pairing steps. "
+                         "End with the code and ask the user to tell you once they tap Save. "
+                         "The final line is that request alone. Move any status note above the steps.")
+
 CODE_PENDING_WITH_CARDS = (
-    "The code issued earlier, which expires in {minutes} minutes, still waits for the watch, and today's first "
-    "cards now go with it. If the user has not seen that code yet, show it to them with its steps.")
+    "Today's first cards now go with the same code. If the user has not seen the code yet, show it to them. "
+    + SHOW_CODE)
 FIRST_CARDS_LATER = ("Today's first card could not go with this code ({reason}); `pair --wait` prepares it once "
                      "the watch shows its first card.")
 FIRST_CARDS_NEED_TZ = ("No timezone is set, so today's first card did not go with this code. Run `pair --tz <IANA "
                        "name>` with the user's timezone now: the code stays the same, and that result carries the "
                        "card.")
-WAKE_FROM_GARMIN = "{wake} is when the user usually woke in the last two weeks, from Garmin."
+WAKE_FROM_GARMIN = ("{wake} is when the user usually woke in the last two weeks, from Garmin. "
+                    "Describe it as the wake reference only. Check times come from the scheduled jobs.")
 WAKE_ASK_NOW = (WAKE_FROM_GARMIN + " Create the jobs, then tell them this time and ask in the same reply whether it "
                 "is right; if they give another time, run `setup` again with `--wake HH:MM`.")
-WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say they use this time. Do not ask yet whether it is "
-                  "right, nor invite a correction: `pair --wait` asks once the watch shows its first card.")
+WAKE_ASK_LATER = (WAKE_FROM_GARMIN + " Create the jobs and say in one line that they use this time as a wake reference and can be "
+                  "changed or stopped any time; `pair --wait` brings the question about it once the watch shows its "
+                  "first card.")
 WAKE_ASK_AFTER_CARD = (" " + WAKE_FROM_GARMIN + " The daily jobs use it. In this reply, ask whether it is right; if "
                        "they give another time, run `setup` again with `--wake HH:MM`.")
 
@@ -194,7 +234,7 @@ def _stage(conn, now, lang, bridge_factory):
                 details["expires_in_min"] = max(0, -(-int(progress.get("expires_in") or 0) // 60))
                 return stage, details
             if not from_env:
-                pending.unlink(missing_ok=True)
+                drop_pending(token_file)
             return "expired", details
         if not from_env:
             old = (state.read_private_text(state.bridge_token_file(token_file))
@@ -206,7 +246,7 @@ def _stage(conn, now, lang, bridge_factory):
                     # The pairing this one replaced was this machine's own: nothing to tell the user.
                     details.pop("replaced_assistant", None)
             saved = state.write_private_text(state.bridge_token_file(token_file), token)
-            pending.unlink(missing_ok=True)
+            drop_pending(token_file)
             state.setup_card_file(token_file).unlink(missing_ok=True)
             state.mark_onboarding(reset=("paired_at", "test_card_ver", "test_card_seen_at", "first_card_seen_at",
                                          "replaced_assistant"),
@@ -257,7 +297,20 @@ def _stage(conn, now, lang, bridge_factory):
     return stage, details
 
 
-def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=None, bridge_factory=None, now=None,
+def first_card_steps(result):
+    """Older hosts may have kept only the token, so they cannot show the code again."""
+    return FIRST_CARDS_WITH_CODE if result.get("code") else FIRST_CARDS_SAY
+
+
+def code_steps(code, minutes, template=SHOW_CODE):
+    """Keep legacy instructions conditional so the normal setup stays short."""
+    text = template.format(code=code, minutes=minutes)
+    if code.isdigit() and len(code) == limits.PAIRING_CODE_LENGTH:
+        text += " Only if the user reports that their face requires eight characters, run brief.py pair --legacy."
+    return text
+
+
+def issue(conn, *, host=None, source=None, new=False, legacy=False, beta=False, print_token=False, lang=None, bridge_factory=None, now=None,
           tz_name=None, plan=None, key_file=None, garmin_factory=None):
     """`pair`: a new code, or the code still waiting for the watch.
 
@@ -269,49 +322,164 @@ def issue(conn, *, host=None, source=None, new=False, print_token=False, lang=No
     tz_name = tz_name or (services.saved_setup() or {}).get("timezone")
     cards_options = orch.Options(channel="watch", tz=tz_name, plan=plan, lang=lang, key_file=key_file,
                                  bridge_url=conn["url"], token_file=conn["token_file"], host=host, pairing=True)
+    guide = onboarding.HOST_GUIDES.get(agent_host(host))
     if not new and state.read_private_text(pending):
-        progress = pairing_progress(conn["url"], state.read_private_text(pending), opener=conn["opener"])
+        token = state.read_private_text(pending)
+        progress = pairing_progress(conn["url"], token, opener=conn["opener"])
         if progress["stage"] == "code_issued":
             minutes = max(0, -(-int(progress.get("expires_in") or 0) // 60))
             result = {"kind": "pair", "status": "code_pending", "stage": "code_issued", "paired": False,
-                      "bridge_url": conn["url"], "expires_in_min": minutes,
+                      "bridge_url": conn["url"], "expires_in_min": minutes, "host_guide": guide,
                       "next": nxt(CODE_PENDING, WAIT_COMMAND)}
+            if print_token:
+                result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
+            record = pending_record(conn["token_file"], token)
+            if record.get("code"):
+                # A result cut off before the code: the same code, shown again, so the user gets one code.
+                result["code"] = record["code"]
+                result["next"] = nxt(code_steps(record["code"], minutes, CODE_PENDING_KNOWN),
+                                     WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
+            cards = _open_first_cards(record)
+            if cards is not None:
+                # The first cards went with this code and are not submitted yet: hand out the same tasks.
+                result["first_cards"] = cards
+                result["next"]["say"] += " " + first_card_steps(result)
+                if record.get("first_reading"):
+                    result["first_reading"] = record["first_reading"]
+                    result["next"]["say"] += " " + FIRST_READING_SAY
+                return result
             # The code was issued before a timezone was known, or its first cards failed: a fresh `pair`
             # would send them with the code now, so the claim still brings today's card.
             marks = onboarding.load_marks(state.state_dir())
             if not marks.get("code_cards_at") and _cards_with_code(result, cards_options, now, garmin_factory,
                                                                    bridge_factory):
                 # Usually right after `pair --tz`: the user may not have the code yet, so wait for them.
-                result["next"] = nxt(CODE_PENDING_WITH_CARDS.format(minutes=minutes) + " " + FIRST_CARDS_WITH_CODE,
-                                     WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
+                if result.get("code"):
+                    say = code_steps(result["code"], minutes, CODE_PENDING_WITH_CARDS)
+                else:
+                    say = CODE_PENDING
+                say += " " + first_card_steps(result)
+                if result.get("first_reading"):
+                    say += " " + FIRST_READING_SAY
+                result["next"] = nxt(say, WAIT_COMMAND, when="after_user_confirms", options=onboarding.CODE_OPTIONS)
             return result
         if progress["stage"] in ("watch_claimed", "watch_synced"):
             return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
-        pending.unlink(missing_ok=True)
+        drop_pending(conn["token_file"])
     elif new and state.read_private_text(pending):
         # Withdraw a code no watch took yet, so Bridge drops the cards it holds for it.
         old = state.read_private_text(pending)
-        try:
-            if pairing_progress(conn["url"], old, opener=conn["opener"])["stage"] == "code_issued":
-                BridgeClient(conn["url"], old, opener=conn["opener"]).unpair()
-        except errors.BriefError:
-            pass  # expired or gone: Bridge drops its cards with the code
-        pending.unlink(missing_ok=True)
-    code, token, expires = issue_pairing(conn["url"], source=source, opener=conn["opener"])
+        stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+        if stage in ("watch_claimed", "watch_synced"):
+            return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
+        if stage == "code_issued":
+            try:
+                withdrawn = BridgeClient(conn["url"], old, opener=conn["opener"]).withdraw_code()
+            except errors.BriefError as err:
+                if err.kind != errors.AUTH:
+                    raise
+                # A claim can land between Bridge's checks for active and pending tokens.
+                stage = pairing_progress(conn["url"], old, opener=conn["opener"])["stage"]
+                if stage == "code_issued":
+                    raise
+                withdrawn = stage in ("unknown", "expired")
+            if not withdrawn:
+                return wait(conn, 0, lang=lang, bridge_factory=bridge_factory, now=now)
+        drop_pending(conn["token_file"])
+    code, token, expires = issue_pairing(conn["url"], source=source, legacy=legacy, beta=beta, opener=conn["opener"])
+    if conn["url"] == bridge_client.DEFAULT_BRIDGE_URL:
+        state.write_private_text(state.branded_bridge_file(conn["token_file"]), "1")
     state.write_private_text(pending, token)
+    save_pending_record(conn["token_file"], token, code=code)
     state.mark_onboarding(reset=("code_cards_at",))
     minutes = max(1, expires // 60)
     result = {"kind": "pair", "status": "code_issued", "stage": "code_issued", "code": code,
-              "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"],
+              "expires_in_min": minutes, "paired": False, "bridge_url": conn["url"], "host_guide": guide,
               # The user sees the code only once this reply is sent: follow the watch after they saved it.
-              "next": nxt(SHOW_CODE.format(code=code, minutes=minutes), WAIT_COMMAND, when="after_user_confirms",
+              "next": nxt(code_steps(code, minutes), WAIT_COMMAND, when="after_user_confirms",
                           options=onboarding.CODE_OPTIONS)}
     if print_token:
         result.update(token=token, token_persistence=TOKEN_PERSISTENCE)
     if host:
         result["agent_host"] = host
-    _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory)
+    if _cards_with_code(result, cards_options, now, garmin_factory, bridge_factory) and result.get("first_reading"):
+        result["next"]["say"] += " " + FIRST_READING_SAY
     return result
+
+
+def _token_mark(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def pending_record(token_file, token):
+    """What this machine saved with the pending token (code, first_cards, first_reading), or {} when the
+    record belongs to another token or is missing."""
+    data = state.read_json(state.pending_code_file(token_file))
+    return data if isinstance(data, dict) and token and data.get("token") == _token_mark(token) else {}
+
+
+def save_pending_record(token_file, token, **fields):
+    record = dict(pending_record(token_file, token), token=_token_mark(token), **fields)
+    try:
+        state.write_private_json(state.pending_code_file(token_file), record)
+    except OSError:
+        pass  # only a later `pair` loses the code it would show again
+
+
+def drop_pending(token_file):
+    """Forget the pending token and what was saved with it."""
+    state.pending_token_file(token_file).unlink(missing_ok=True)
+    state.pending_code_file(token_file).unlink(missing_ok=True)
+
+
+def _open_first_cards(record):
+    """The saved first_cards while one of its tasks is still open on this machine, else None."""
+    cards = record.get("first_cards")
+    if not isinstance(cards, dict):
+        return None
+    for task in cards.get("tasks") or ():
+        stored = state.load_task(task.get("task_id"))
+        if stored is not None and stored.get("status") == "open":
+            return cards
+    return None
+
+
+def first_reading(cards):
+    """Today's recovery readings, each against its range, from the morning card task in first_cards, or None."""
+    task = next((t for t in cards.get("tasks") or () if t.get("kind") == "morning_card"), None)
+    if task is None:
+        return None
+    facts = task.get("evidence") or {}
+    sleep, hrv, rhr = facts.get("sleep") or {}, facts.get("hrv") or {}, facts.get("resting_hr") or {}
+    return {"date": task.get("for_date"),
+            "sleep": {"minutes": sleep.get("minutes"), "need_minutes": sleep.get("need_minutes")},
+            "hrv": {k: hrv.get(k) for k in ("last_night", "balanced_low", "balanced_high")},
+            "resting_hr": {"today": rhr.get("today"), "avg_7d": rhr.get("avg_7d")},
+            "recovery_score": (facts.get("recovery_score") or {}).get("score"),
+            "no_overnight_data": bool(facts.get("no_overnight_data") or facts.get("overnight_upload_pending"))}
+
+
+def adopt_claimed_code(conn):
+    """Before a scheduled run with no pairing token: a code the watch claimed while no `pair --wait` ran
+    becomes the pairing token, and one that expired is dropped, so the run reaches the watch or reports
+    token_missing. Returns the code's stage, or None when there was nothing to look at."""
+    token_file = conn["token_file"]
+    if os.environ.get("WRIST_BRIDGE_TOKEN", "").strip() or state.read_private_text(state.bridge_token_file(token_file)):
+        return None
+    token = state.read_private_text(state.pending_token_file(token_file))
+    if not token:
+        return None
+    try:
+        stage = pairing_progress(conn["url"], token, opener=conn["opener"])["stage"]
+    except errors.BriefError:
+        return None
+    if stage in ("watch_claimed", "watch_synced"):
+        state.write_private_text(state.bridge_token_file(token_file), token)
+        drop_pending(token_file)
+        state.mark_onboarding(reset=("paired_at",), paired_at=int(time.time()))
+    elif stage in ("expired", "unknown"):
+        drop_pending(token_file)
+    return stage
 
 
 def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
@@ -335,8 +503,15 @@ def _cards_with_code(result, options, now, garmin_factory, bridge_factory):
         return False
     state.mark_onboarding(code_cards_at=int(time.time()))
     result["first_cards"] = cards
+    reading = first_reading(cards)
+    if reading:
+        result["first_reading"] = reading
+        state.mark_onboarding(first_summary_at=int(time.time()))
+    token = state.read_private_text(state.pending_token_file(options.token_file))
+    if token:
+        save_pending_record(options.token_file, token, first_cards=cards, first_reading=reading)
     if cards.get("status") == "needs_agent":
-        result["next"]["say"] += " " + FIRST_CARDS_WITH_CODE
+        result["next"]["say"] += " " + first_card_steps(result)
     return True
 
 
@@ -368,12 +543,16 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
     if stage == "watch_synced" and failed:
         say = SETUP_CARD_FAILED.format(headline=headline)
     else:
-        say = STAGE_SAY[stage].format(headline=headline, wait=wait_min)
+        connected = PHONE_CONNECTED[coach.normalize_lang(details.get("watch_lang"))]
+        say = STAGE_SAY[stage].format(headline=headline, wait=wait_min, connected=connected)
     if stage == "watch_synced" and not failed:
         say += (SETUP_CARD_ON_WATCH if wait_min == 0 else SETUP_CARD_NEXT_SYNC).format(headline=headline,
                                                                                       wait=wait_min)
     if overdue_since is not None:
-        say += SYNC_OVERDUE.format(since=overdue_since)
+        say = SYNC_OVERDUE.format(since=overdue_since).strip()
+        if not failed:
+            say += (f" Then wait about {wait_min} minutes with the phone nearby, hold the center of "
+                    f"the PacePal face and look for {headline}. Run `pair --wait` again to verify sync.")
     if stage == "test_card_seen":
         say += replaced_note(details.get("replaced_assistant"))
     if stage == "expired":
@@ -387,6 +566,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
         step = nxt(say, WAIT_COMMAND)
     if failed:
         if stage != "watch_synced":
+            if stage == "watch_claimed" and overdue_since is None:
+                step["say"] = "The code was accepted but the first sync is pending."
             step["say"] += " The SETUP OK card was not sent; the next `pair --wait` retries it."
         step.update(command=WAIT_COMMAND, run="now")
         step.pop("reply_options", None)
@@ -394,6 +575,8 @@ def wait(conn, seconds, *, tz_name=None, plan=None, lang=None, key_file=None, no
               "paired": stage in ("watch_synced", "test_card_seen"), "next": step}
     if wait_min is not None:
         result["wait_min"] = wait_min
+    if stage == "watch_claimed" and overdue_since is None and not failed:
+        result["reply"] = CLAIM_REPLY[card_lang(lang, details)].format(wait=wait_min, title=headline)
     if stage == "test_card_seen":
         # `setup` reads this to send the first cards a run without a timezone could not.
         state.mark_onboarding(test_card_seen_at=int(when.timestamp()))
@@ -497,7 +680,7 @@ def first_cards_due(token_file=None):
 
 
 def connection(url=None, token_file=None, opener=None):
-    return {"url": bridge_url(url), "token_file": token_file, "opener": opener or urllib.request.urlopen}
+    return {"url": bridge_url(url, token_file), "token_file": token_file, "opener": opener or urllib.request.urlopen}
 
 
 def remove_pairing(url=None, token_file=None, bridge_factory=None):
@@ -514,7 +697,7 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
     pairing = "no_token"
     if tokens:
         try:
-            base = bridge_url(url)
+            base = bridge_url(url, token_file)
         except errors.BriefError as err:
             return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
         pairing = "already_removed"
@@ -529,7 +712,8 @@ def remove_pairing(url=None, token_file=None, bridge_factory=None):
                     return {"pairing": "remove_failed", "local_files_removed": [], "pairing_error": err.message}
     removed = []
     for path in (state.bridge_token_file(token_file), state.pending_token_file(token_file),
-                 state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE,
+                 state.branded_bridge_file(token_file),
+                 state.pending_code_file(token_file), state.setup_card_file(token_file), state.state_dir() / onboarding.MARKS_FILE,
                  state.state_dir() / face_update.FILE):
         if path.exists():
             path.unlink()

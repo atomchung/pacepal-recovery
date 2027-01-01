@@ -1,14 +1,13 @@
 """The weekly review: Monday morning in chat, after today's advice and before the day's questions.
 
-It covers last week, Monday to Sunday, and goes out only when at least MIN_SLEEP_NIGHTS of those
-nights have sleep. Its four sections come in this order, and a section without data is left out:
+It covers last week, Monday to Sunday, and includes Sunday night through Monday morning. Its four sections come in this order, and a section without data is left out:
 
 1. conclusion: one sentence the assistant writes from the others;
 2. body: sleep, HRV and resting heart rate against the user's own range and the week before, and
    whether the user still trained hard on days of low recovery (from the recovery scores the watch
    cards carried; the review says when a score was still calibrating);
 3. journal: days with symptoms, and one result for each question that can be compared;
-4. next_week: one sentence on next week; with a plan, last week's completed and missed sessions.
+4. next_week: one sentence on next week; with a plan, last week's recorded and missed sessions.
 
 It is recomputed from Garmin and the journal every time; nothing here is stored.
 """
@@ -20,8 +19,8 @@ import statistics
 
 import journal
 import recovery_score
+import weekly_report
 
-MIN_SLEEP_NIGHTS = 4
 # The user's own range: mean +/- one standard deviation of the nights before last week.
 RANGE_NIGHTS = 28
 RANGE_MIN_NIGHTS = 10
@@ -187,7 +186,7 @@ def journal_section(week, questions, by_date, link_entries=None, nights=None):
 
 
 def plan_week(week, sessions):
-    """Last week's planned sessions that were completed and missed; None without a plan."""
+    """A match establishes the sport and date, not the prescribed effort or intervals."""
     if not sessions:
         return None
     in_week = [s for s in sessions if s.get("date") in week and s.get("sport") != "rest"]
@@ -195,30 +194,38 @@ def plan_week(week, sessions):
         return None
     pick = lambda statuses: [{"date": s["date"], "title": s.get("title") or s.get("sport")}
                              for s in in_week if s.get("status") in statuses]
-    return {"completed": pick(("completed", "completed_different_sport")), "missed": pick(("missed",))}
+    matched = [{"date": s["date"], "sport": s["sport"], "actual_minutes": s.get("actual_minutes")}
+               for s in in_week if s.get("status") == "completed" and s.get("sport")]
+    return {"recorded": matched, "missed": pick(("missed",)),
+            "different_sport": pick(("completed_different_sport",))}
 
 
 def review(today, nights, questions=(), by_date=None, *, link_entries=None, hrv_range=None,
            loads=None, typical_load=None, plan_sessions=None):
-    """The weekly review sent on `today`, or None when last week has fewer than MIN_SLEEP_NIGHTS
-    nights of sleep (then nothing is sent and nothing is said).
+    """The weekly review sent on `today`, even when sleep is missing.
 
     nights: readings.read() rows by morning date, covering last week and, for the user's range, up
     to RANGE_NIGHTS before it. loads: {date: training load} for last week. link_entries: journal.links()
     up to last Sunday. plan_sessions: coach.reconcile_plan()'s sessions."""
     week = last_week(today)
-    slept = len(_values(nights, week, "sleep_minutes"))
-    if slept < MIN_SLEEP_NIGHTS:
-        return None
+    sleep_week = weekly_report.sleep_dates(week)
+    slept = len(_values(nights, sleep_week, "sleep_minutes"))
     body = {"name": "body"}
     for measure, given in (("sleep_minutes", None), ("hrv", hrv_range), ("resting_hr", None)):
-        summary = metric_summary(nights, measure, week, given)
+        dates = sleep_week if measure == "sleep_minutes" else week
+        summary = metric_summary(nights, measure, dates, given)
+        if summary and measure == "sleep_minutes":
+            previous = _values(nights, _days_before(dates[0], 7), measure)
+            if min(slept, len(previous)) < weekly_report.MIN_COMPARABLE_NIGHTS:
+                summary.update(previous_week_avg=None, change=None)
         if summary is not None:
             body[measure] = summary
     effort = hard_on_low_recovery(week, nights, loads, typical_load)
     if effort is not None:
         body["recovery"] = effort
-    sections = [{"name": "conclusion"}, body]
+    sections = [{"name": "conclusion"}]
+    if len(body) > 1:
+        sections.append(body)
     journal_part = journal_section(week, list(questions), by_date or {}, link_entries, nights)
     if journal_part is not None:
         sections.append(journal_part)

@@ -1,6 +1,7 @@
 """Setup, teardown, onboarding, check, watch status, wake, coach and journal commands."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -32,7 +33,7 @@ from errors import done
 from evidence import (hhmm, journal_answers_path, journal_saved_path, journal_set_lock, load_journal_set, parse_hhmm, parse_now,
                       sleep_history, timezone, timezone_or_utc, usual_wake_at)
 from garmin_client import Garmin, credentials, fetch_activities_range, fixture_path, make_garmin
-from pairing import (FIRST_CARDS_SAY, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
+from pairing import (FIRST_CARDS_SAY, awaiting_first_card, first_cards, first_cards_due, nxt, remove_pairing, send_setup_card,
                      test_card_ref, wake_question)
 
 
@@ -131,6 +132,23 @@ def run_apple_health(args):
     raise config_error(f"unknown apple-health command: {cmd}")
 
 
+def local_delivery():
+    """Describe the saved service without guessing whether a watch is paired."""
+    saved = services.saved_setup()
+    channel = saved["channel"] if saved else None
+    guide = {
+        "chat": "Chat only. This succeeded locally. No delivery was requested or attempted. Answer only the training question or note.",
+        "watch": ("For current symptoms, run python3 scripts/brief.py morning --refresh now, even before today's "
+                  "first card. Submit rest without training or private symptom details. If blocked, warn that the "
+                  "watch may still show old advice. A successful submit confirms publication, not watch receipt."),
+    }
+    return {
+        "selected_channel": channel,
+        "watch_update_attempted": False,
+        "guide": guide.get(channel, "Check the selected service before taking watch actions. This is a local result."),
+    }
+
+
 def run_context(args):
     """The user's private notes: list, add, replace, remove (private_context)."""
     now = parse_now(args.now, timezone_or_utc(args.tz))
@@ -142,8 +160,10 @@ def run_context(args):
         return private_context.remove(now, args.fact_ids, remove_all=args.remove_all)
     fields = {"words": args.words, "said_on": args.said_on, "starts": args.starts, "until": args.until}
     if args.context_command == "add":
-        return private_context.add(now, kind=args.kind, **fields)
-    return private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+        result = private_context.add(now, kind=args.kind, **fields)
+    else:
+        result = private_context.replace(now, args.fact_id, kind=args.kind, **fields)
+    return dict(result, delivery=local_delivery())
 
 
 def run_journal(args):
@@ -201,7 +221,7 @@ def run_journal(args):
         day = journal.asked_set(journal.asked_path(log_path), for_date)
         if day is not None:
             questions, digest = day["questions"], day["set_digest"]
-        pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force)
+        pending = journal.open_questions(questions, by_date, for_date, include_answered=args.force, today=now.date())
         if not pending:
             return done("already_answered", f"answers for {for_date} are already recorded")
         return {
@@ -417,6 +437,7 @@ def watch_receipts(status):
                     or card["ver"] < 1 or type(card.get("views")) is not int or card["views"] < 0):
                 raise errors.BriefError(errors.TRANSIENT, "invalid card receipt from Wrist Bridge")
             versions[slot] = {key: card.get(key) for key in ("for_date", "ver", "views")}
+            versions[slot]["watch_receipt"] = "view_reported" if card["views"] else "unconfirmed"
     receipts = status.get("activity_receipts")
     counts = None
     if receipts is not None:
@@ -428,7 +449,9 @@ def watch_receipts(status):
                 raise errors.BriefError(errors.TRANSIENT, "invalid workout receipt from Wrist Bridge")
             day = receipt["for_date"]
             counts[day] = counts.get(day, 0) + 1
-    return {"card_receipts": versions, "activity_receipts_by_date": counts}
+    return {"card_receipts": versions, "activity_receipts_by_date": counts,
+            "receipt_note": ("Card versions identify publications on Bridge. A recent connection or sync time "
+                             "cannot confirm a matching card sync. With zero views, receipt remains unknown.")}
 
 PUSH_TEST_RESULTS = ("http_accepted", "http_error", "network_error", "blocked", "internal_error")
 
@@ -534,6 +557,10 @@ WAKE_POLL_LOCK = "wake-poll.lock"
 # again) or a wake registration ends the pause.
 WAKE_POLL_REFUSED_PAUSE_SECONDS = 3600
 WAKE_POLL_IDS_KEPT = 32
+# A wake whose card did not go out is handed over once more after this many hook intervals (15 minutes), from
+# this machine's own record, as Bridge may no longer keep it; not once this many hours have passed.
+WAKE_POLL_RETRY_SECONDS = 3 * services.HOOK_INTERVAL_SECONDS
+WAKE_POLL_RETRY_WITHIN_SECONDS = 6 * 3600
 _SILENT_CODES = {errors.RATE_LIMIT: "rate_limited", errors.TRANSIENT: "bridge_unreachable",
                  errors.CONFIG: "config", errors.INTERNAL: "internal"}
 
@@ -548,26 +575,113 @@ def _poll_state():
     saved = saved if isinstance(saved, dict) else {}
     handed = [i for i in saved.get("handed") or [] if isinstance(i, str)]
     refused = saved.get("refused") if isinstance(saved.get("refused"), dict) else None
-    return handed, refused
+    running = saved.get("running") if isinstance(saved.get("running"), dict) else {}
+    running = {i: w for i, w in running.items() if isinstance(w, dict) and type(w.get("at")) is int}
+    return handed, refused, running
+
+
+def _save_poll_state(handed, running, refused=None):
+    """handed: the wake ids given to the hook. running: those not finished yet, by id, with when they were
+    handed over, their reason, Bridge's time, the token they belong to and the card tasks still to submit. refused: the pause a refused token started."""
+    state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {
+        "handed": handed[-WAKE_POLL_IDS_KEPT:], **({"running": running} if running else {}),
+        **({"refused": refused} if refused is not None else {})})
+
+
+@contextlib.contextmanager
+def _poll_lock(wait=0):
+    """Hold the poll state for one change; yields False when another run holds it past `wait` seconds."""
+    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+        yield True
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def _card_tasks(result):
+    """The card tasks a result hands out: until they are submitted, the wake has put nothing on the watch."""
+    tasks = result.get("tasks") if isinstance(result, dict) else None
+    return [t["task_id"] for t in tasks or [] if t["kind"].endswith(("_card", "_refresh"))]
+
+
+def _change_running(change):
+    """Apply change(running) to the open wakes. Never raises: the worst case is one repeated wake, whose run
+    finds nothing new."""
+    if not (state.state_dir() / WAKE_POLL_STATE).exists():
+        return
+    try:
+        with _poll_lock(wait=5) as held:
+            if not held:
+                return
+            handed, refused, running = _poll_state()
+            changed = change(running)
+            if changed != running:
+                _save_poll_state(handed, changed, refused)
+    except OSError:
+        pass
+
+
+def finish_wake(event, result):
+    """A `run webhook` for this event answered: its wake is finished, or, with card tasks to submit, once
+    those are (finish_wake_task). An event without an id may belong to an older wake, so it ends none."""
+    tasks = _card_tasks(result)
+
+    def change(running):
+        mine = event.get("id")
+        return {i: dict(w, tasks=tasks) if i == mine else w for i, w in running.items() if tasks or i != mine}
+
+    _change_running(change)
+
+
+def finish_wake_task(task_id, result):
+    """A card task was submitted: the wake that led to it is finished unless it has card tasks left. A second
+    submit of the same task changes nothing: the first may still be about to hand out the next task."""
+    if getattr(result, "status", None) == "already_submitted":
+        return
+
+    def change(running):
+        out = {}
+        for wake_id, wake in running.items():
+            tasks = wake.get("tasks") or []
+            if task_id in tasks:
+                tasks = [t for t in tasks if t != task_id] + _card_tasks(result)
+                if not tasks:
+                    continue
+                wake = dict(wake, tasks=tasks)
+            out[wake_id] = wake
+        return out
+
+    _change_running(change)
 
 
 def end_wake_poll_pause():
     """Pairing again or registering the wake gives the hook a token worth asking with: drop the
     pause a refused token started. The handed-over wake ids stay."""
     try:
-        handed, refused = _poll_state()
+        handed, refused, running = _poll_state()
         if refused is not None:
-            state.write_private_json(state.state_dir() / WAKE_POLL_STATE, {"handed": handed})
+            _save_poll_state(handed, running)
     except OSError:
         pass  # no state to change: the pause also ends on its own, or with a new token
 
 
 def poll_wake(args, bridge_factory=None, now=None):
     """`wake poll`, the host hook's check: one line, `wake <event JSON>` for the oldest wake Bridge
-    keeps that no earlier poll handed over, else `silent <code>`.
+    keeps that no earlier poll handed over, else one whose card did not go out within
+    WAKE_POLL_RETRY_SECONDS (once), else `silent <code>`.
 
-    Reads only the Bridge token and its own state file: no `update`, Garmin read or card write. The
-    event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
+    Reads only the Bridge token and this machine's state: no `update`, Garmin read or card
+    write. The event JSON holds identifiers only (reason, at, id), never the token. Runs hold an exclusive
     lock while they read Bridge and record what they hand over, so two overlapping runs (a dry run
     and the scheduled hook) never hand over the same wake; the second prints `silent busy`."""
     now = int(time.time()) if now is None else now
@@ -575,43 +689,45 @@ def poll_wake(args, bridge_factory=None, now=None):
              or state.read_private_text(state.bridge_token_file(args.token_file)))
     if not token:
         return "silent no_token"
-    fd = os.open(state.state_dir() / WAKE_POLL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return "silent busy"
-        return _poll_locked(args, token, bridge_factory, now)
-    finally:
-        os.close(fd)  # releases the lock
+    with _poll_lock() as held:
+        return _poll_locked(args, token, bridge_factory, now) if held else "silent busy"
 
 
 def _poll_locked(args, token, bridge_factory, now):
-    path = state.state_dir() / WAKE_POLL_STATE
-    handed, refused = _poll_state()
+    handed, refused, running = _poll_state()
     mark = _token_mark(token)
     if (refused is not None and refused.get("token") == mark and type(refused.get("at")) is int
             and 0 <= now - refused["at"] < WAKE_POLL_REFUSED_PAUSE_SECONDS):
         return "silent token_refused"
     try:
-        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url), token)
+        client = bridge_factory() if bridge_factory is not None else BridgeClient(bridge_url(args.bridge_url, args.token_file), token)
         wakes = client.wakes()
     except errors.BriefError as err:
         if err.kind == errors.AUTH:
-            state.write_private_json(path, {"handed": handed, "refused": {"at": now, "token": mark}})
+            _save_poll_state(handed, running, {"at": now, "token": mark})
             return "silent token_refused"
         return "silent " + _SILENT_CODES.get(err.kind, "error")
     fresh = sorted((w for w in wakes if w["id"] not in handed), key=lambda w: (w["at"], w["reason"]))
-    if not fresh:
-        if refused is not None:
-            state.write_private_json(path, {"handed": handed})
+    # A newer wake of the same reason does the work of an older one; a new pairing starts clean.
+    newest = {reason: max(w["at"] for w in wakes if w["reason"] == reason) for reason in {w["reason"] for w in wakes}}
+    open_wakes = {i: w for i, w in running.items()
+                  if w.get("token") == mark and 0 <= now - w["at"] <= WAKE_POLL_RETRY_WITHIN_SECONDS
+                  and type(w.get("wake_at")) is int and w["wake_at"] >= newest.get(w.get("reason"), 0)}
+    unfinished = [{"id": i, "reason": w["reason"], "at": w["wake_at"]} for i, w in open_wakes.items()
+                  if now - w["at"] >= WAKE_POLL_RETRY_SECONDS]
+    if not fresh and not unfinished:
+        if refused is not None or open_wakes != running:
+            _save_poll_state(handed, open_wakes)
         return "silent no_new_wake"
-    wake = fresh[0]
+    wake = (fresh or unfinished)[0]
+    if wake["id"] in open_wakes:
+        del open_wakes[wake["id"]]  # the one repeat
+    elif wake["reason"] != "ping":  # the test wake: setup dry-runs the hook, and no run follows
+        open_wakes[wake["id"]] = {"at": now, "reason": wake["reason"], "wake_at": wake["at"], "token": mark}
     # Recorded before it is handed over: a wake that cannot be recorded would be handed over again
     # at every run.
-    state.write_private_json(path, {"handed": (handed + [wake["id"]])[-WAKE_POLL_IDS_KEPT:]})
-    return "wake " + json.dumps({"reason": wake["reason"], "at": wake["at"], "id": wake["id"]},
-                                separators=(",", ":"))
+    _save_poll_state([i for i in handed if i != wake["id"]] + [wake["id"]], open_wakes)
+    return "wake " + json.dumps({k: wake[k] for k in ("reason", "at", "id")}, separators=(",", ":"))
 
 
 def watch_status(args, bridge_factory=None):
@@ -622,7 +738,10 @@ def watch_status(args, bridge_factory=None):
     synced = status.get("last_sync_at")
     return {"kind": "watch_status", "paired": True, "watch_linked": onboarding.watch_linked(status),
             "setup_verified": type(status.get("setup_verified_at")) is int,
+            **({"setup_next": "For a first-card reply run pair --wait now and follow next, including any wake question."}
+               if awaiting_first_card(args.token_file) else {}),
             **wake_status_fields(status), **(watch_receipts(status) if args.receipts else {}),
+            "connection": onboarding.watch_connection(status, parse_now(None, tz)),
             "app_version": status.get("app_version"), "last_sync_at": synced,
             "last_sync_local": dt.datetime.fromtimestamp(synced, tz).isoformat() if synced is not None else None}
 
@@ -697,7 +816,7 @@ def onboarding_pairing(args, opener=None):
     if not token:
         return None
     try:
-        progress = pairing_progress(bridge_url(args.bridge_url), token,
+        progress = pairing_progress(bridge_url(args.bridge_url, args.token_file), token,
                                     **({"opener": opener} if opener else {}))
     except errors.BriefError:
         return {"stage": "unreachable"}
@@ -725,13 +844,16 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
     selection = services.saved_setup()
     tz = timezone_or_utc(args.tz)
     now = parse_now(args.now, tz)
+    if args.host:
+        state.write_private_text(state.DEFAULT_AGENT_HOST_FILE, args.host)
     marks = onboarding.load_marks(state.state_dir())
     pairing = onboarding_pairing(args, opener)
     channel = args.channel or (selection or {}).get("channel") or ("watch" if source == "watch" or origin == "store" else None)
     has_token = bool(os.environ.get("WRIST_BRIDGE_TOKEN", "").strip()
                      or state.bridge_token_file(args.token_file).exists() or pairing or marks.get("paired_at"))
+    host = agent_host(args.host) or (selection or {}).get("host")
     if channel is None and not has_token and not args.once:
-        return onboarding.choose_path()
+        return onboarding.choose_path(host)
     channel = channel or ("watch" if has_token else "chat")
     bridge = onboarding_bridge(args, bridge_factory) if channel == "watch" else (None, None)
     jobs = None
@@ -750,8 +872,13 @@ def run_onboarding(args, garmin_factory=None, bridge_factory=None, opener=None):
         marks=marks, pairing=pairing, bridge=bridge, setup_card_ver=test_card_ref(ver)[1],
         selection=selection, jobs=jobs,
         gaps=services.service_gaps(selection, jobs) if jobs is not None else None,
-        now_ts=int(now.timestamp()), fmt_time=fmt_time,
+        now_ts=int(now.timestamp()), fmt_time=fmt_time, host=host,
     )
+    if source == "watch" and "install" in result["unconfirmed"]:
+        result["install_note"] = (
+            "The user started from PacePal settings. Skip installation questions and checks. "
+            "The watch confirms installation automatically on its first sync."
+        )
     # Remember what the watch showed, so a card that later expires from Bridge still counts.
     if channel == "watch" and bridge[0] is not None and pairing is None:
         seen = any(s["key"] == "pair" and (s["state"] == "done" or any(
@@ -773,6 +900,9 @@ def save_setup_note(filename, config, triggers):
         f"- Trigger tier: {config['trigger_tier']}",
         f"- Wake time: {config['schedule']['wake']} ({config['timezone']})",
     ]
+    first = services.morning_timing(config, triggers)["first_planned_check"]
+    if first:
+        lines.append(f"- First planned morning check: {first} ({config['timezone']})")
     if triggers:
         lines.extend(["- Next step: check these jobs in the host.",
                       f"- Required jobs: {', '.join(job['id'] for job in triggers)}"])
@@ -866,6 +996,7 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
               **({"plan_path": plan_path} if plan_path else {}), **({"host": host} if host else {}),
               **({"lang": lang} if lang else {}), **({"mirror_chat": mirror} if args.channel == "watch" else {})}
     local_fs_ok = True
+    fresh = not services.has_setup_file()
     try:
         services.save_setup(config)
     except OSError:
@@ -877,12 +1008,19 @@ def run_setup(args, garmin_factory=None, bridge_factory=None):
     triggers = services.build_trigger_plan(args.channel, enabled, args.trigger, wake=wake, evening_at=evening_at,
                                            timezone=str(tz), buffer_min=buffer_min, lead_min=lead_min,
                                            plan=plan_path, host=host, lang=lang, mirror_chat=mirror)
-    state.mark_onboarding(setup_saved_on=now.date().isoformat())
+    # Only new installations enter discovery. Reconfiguring an existing service never enrolls it.
+    start = None
+    if fresh and local_fs_ok:
+        marks = onboarding.load_marks(state.state_dir())
+        if not any(key in marks for key in ("setup_saved_on", "auto_run_at", "setup_verified_at")):
+            start = int(now.timestamp())
+    state.mark_onboarding(setup_saved_on=now.date().isoformat(), discovery_start=start)
     if args.channel == "watch":
         restart_setup_check(args, bridge_factory)
     result = {"kind": "setup_jobs", "status": "ok",
               "capabilities": {"trigger_tier": args.trigger, "local_fs_ok": local_fs_ok},
-              "config": config, "required_triggers": triggers}
+              "morning_timing": services.morning_timing(config, triggers),
+              "config": config, "required_triggers": triggers, "host_guide": onboarding.HOST_GUIDES.get(host)}
     if args.note:
         result["setup_note_saved"] = local_fs_ok and save_setup_note(args.note, config, triggers)
     # Inferred, not asked: the jobs are set, and the user confirms or corrects the time.
@@ -988,6 +1126,7 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         if found["outdated"]:
             steps.append("The jobs in `outdated` run commands from an older setup: set them up again "
                          "(references/setup.md, Set up again after an update).")
+    unconfirmed = False
     ctx = orch.Context(options, args.now, garmin_factory=garmin_factory, bridge_factory=bridge_factory)
     try:
         ctx.garmin.heart_rate(ctx.today)
@@ -1002,8 +1141,19 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
             synced = status.get("last_sync_at")
             linked = onboarding.watch_linked(status)
             # Cards reach the watch only once it syncs after this pairing; None: Bridge cannot tell.
-            checks.append({"check": "bridge", "ok": linked is not False, "watch_linked": linked,
+            # A sync long ago proves the watch was linked then, not that it still is: neither ok nor a problem.
+            connection = onboarding.watch_connection(status, ctx.now)
+            ok = {"recent": True, "never_synced": False}.get(connection["state"])
+            unconfirmed = ok is None
+            checks.append({"check": "bridge", "ok": ok, "watch_linked": linked, "connection": connection,
+                           "app_version": status.get("app_version"),
                            "last_sync_local": ctx.local(synced) if type(synced) is int else None})
+            if unconfirmed:
+                steps.append(onboarding.UNCONFIRMED_SAY)
+            elif ok:
+                steps.append("If the user reinstalled PacePal or changed watches after last_sync_local, that sync is "
+                             "the old installation's and PacePal is not known to be running: "
+                             + onboarding.UNCONFIRMED_SAY)
             if linked is False:
                 steps.append("The watch has not synced with Wrist Bridge since it was paired. It reaches the "
                              "internet through the phone: ask the user to open the Garmin Connect app with "
@@ -1012,10 +1162,12 @@ def restart_check(args, options, *, garmin_factory=None, bridge_factory=None):
         except errors.BriefError as err:
             checks.append({"check": "bridge", "ok": False, "error": err.kind, "message": str(err)})
             # A lost token is fixed by pairing again; a CONFIG error otherwise is an old checkout.
-            steps.append("Pair the watch again with `pair`." if err.kind == errors.AUTH or err.report == "token_missing"
+            steps.append("Pair the watch again with `pair` if the user agrees."
+                         if err.kind == errors.AUTH or err.report == "token_missing"
                          else "Run `update`, then `restart` again." if err.kind == errors.CONFIG
                          else "Tell the user Wrist Bridge could not be reached now; the next run tries again.")
-    steps.append("Tell the user, in their language, what you checked, what was wrong and what you fixed, and when "
-                 "the next card or summary comes; with nothing wrong, say PacePal is running.")
+    steps.append("Explain the impact, verified fixes and any remaining action in plain language. "
+                 "Give a next check time only from a verified schedule" + ("." if unconfirmed else "; with nothing wrong, and no reinstall "
+                                                     "or change of watch since its last sync, say PacePal is running."))
     return {"kind": "restart_check", "selection": selected, "host_jobs": jobs, "checks": checks,
             "problems": [c["check"] for c in checks if c["ok"] is False], "next_steps": steps}

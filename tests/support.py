@@ -42,6 +42,7 @@ UNREACHABLE_BRIDGE_URL = "http://127.0.0.1:9"
 # No test reaches the production Bridge, even one that clears the environment: the default address
 # becomes a closed local port for the whole test run.
 bridge_client.DEFAULT_BRIDGE_URL = UNREACHABLE_BRIDGE_URL
+bridge_client.LEGACY_BRIDGE_URL = UNREACHABLE_BRIDGE_URL
 ENV_UNSET = ("GARMIN_BRIEF_TZ", "GARMIN_PERSONAL_API_KEY", "GARMIN_ACCESS_TOKEN", "GARMIN_BRIEF_FIXTURE", "GARMIN_COACH_PLAN",
              "GARMIN_BRIEF_LANG", "GARMIN_BRIEF_JOURNAL", "WRIST_BRIDGE_URL", "WRIST_BRIDGE_TOKEN",
              "PACEPAL_AGENT_HOST", "PACEPAL_WAKE_URL", "PACEPAL_WAKE_AUTHORIZATION",
@@ -151,6 +152,7 @@ class FakeBridge:
         self.latest_face_version = "1.1.14"
         self.morning_wait = morning_wait
         self.status_calls = 0
+        self.weekly_calls = []
         self.put_calls = []
         self.checkin_calls = []
         self.clear_calls = []
@@ -184,6 +186,9 @@ class FakeBridge:
         out["setup_verified_at"] = self.setup_verified_at
         return out
 
+    def put_weekly(self, payload):
+        self.weekly_calls.append(payload)
+
     def set_setup(self, verified):
         self.setup_calls.append(verified)
         if not verified:
@@ -212,7 +217,7 @@ class FakeBridge:
         return {"ver": self.ver}
 
     def check_in(self, slot, for_date, result, reason=None, *, until=None, recheck_at=None, host_next_run_at=None):
-        entry = {"slot": slot, "for_date": for_date, "result": result, "reason": reason}
+        entry = {"slot": slot, "for_date": for_date, "result": result, "reason": reason, "at": self.now()}
         if until is not None:
             entry.update(until=until, recheck_at=list(recheck_at or []))
         if host_next_run_at is not None:

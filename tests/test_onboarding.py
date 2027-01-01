@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -54,6 +55,9 @@ class OnboardingTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.token_file = self.root / "bridge-token"
+        host = patch.object(state, "DEFAULT_AGENT_HOST_FILE", self.root / "agent-host")  # never the developer's own
+        host.start()
+        self.addCleanup(host.stop)
 
     def progress(self, *extra, bridge=None, garmin=True, jobs=None, opener=None):
         argv = ["onboarding", "--now", NOW, "--token-file", str(self.token_file),
@@ -87,6 +91,72 @@ class OnboardingTest(unittest.TestCase):
         self.token_file.write_text("fixture", encoding="utf-8")
         self.run_cmd(["setup", "--channel", "watch", "--trigger", "cron", "--wake", "07:00",
                       "--now", "2026-12-08T21:00"])
+
+    def test_the_key_step_names_the_place_the_host_has(self):
+        for flags, secrets, card in (((), True, True), (("--host", "grok"), True, False), (("--host", "dot"), True, False),
+                                     (("--host", "muse"), False, True)):
+            with self.subTest(flags=flags):
+                step = self.steps(self.progress("--channel", "chat", *flags, garmin=False))["save_secret"]
+                self.assertEqual("GARMIN_PERSONAL_API_KEY" in json.dumps(step), secrets)
+                self.assertEqual("secure card" in step["how"], card)
+                self.assertRegex(step["how"], "Never (paste it|ask for the key) in chat")
+                (self.root / "agent-host").unlink(missing_ok=True)
+        # A later step without the flag still knows the host: setup resumes in a new conversation.
+        self.progress("--channel", "chat", "--host", "muse", garmin=False)
+        step = self.steps(self.progress("--channel", "chat", garmin=False))["save_secret"]
+        self.assertNotIn("secret", step)
+
+    def test_onboarding_names_the_one_guide_of_the_host_and_both_agree_on_the_key(self):
+        root = Path(onboarding.__file__).resolve().parent.parent
+        self.assertEqual({p.name for p in (root / "references").glob("host-*.md")},
+                         {Path(guide).name for guide in onboarding.HOST_GUIDES.values()})
+        for host, secrets in (("grok", True), ("dot", True), ("muse", False)):
+            for flags in ((), ("--channel", "chat")):  # before and after the user picked a path
+                with self.subTest(host=host, flags=flags):
+                    result = self.progress(*flags, "--host", host, garmin=False)
+                    self.assertEqual(result["host_guide"], f"references/host-{host}.md")
+                    named = set(re.findall(r"references/host-\w+\.md", json.dumps(result)))
+                    self.assertEqual(named, {result["host_guide"]})
+            guide = (root / result["host_guide"]).read_text(encoding="utf-8")
+            how = self.steps(result)["save_secret"]["how"]
+            for text in (guide, how):
+                with self.subTest(host=host, text=text[:40]):
+                    self.assertEqual("GARMIN_PERSONAL_API_KEY" in text, secrets)
+                    self.assertEqual("secure card" in text and "`ApiKey`, one space, then the" in re.sub(r"\s+", " ", text),
+                                     not secrets)
+            self.assertEqual("--print-token` and store" in guide, secrets)
+            self.assertEqual("~/.config/garmin/wrist-bridge-token" in guide, not secrets)
+        for flags in (("--host", "claude"), ("--host", "other")):
+            with self.subTest(flags=flags):
+                self.assertIsNone(self.progress("--channel", "chat", *flags, garmin=False)["host_guide"])
+
+    def test_an_old_sync_is_history_not_a_link_that_works_now(self):
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        at = lambda clock: dt.datetime.fromisoformat(f"2026-12-09T{clock}").replace(tzinfo=ZoneInfo(TZ))
+        status = lambda **kw: {"paired_at": NOW_TS - 10 * 86400, **kw}
+        day, night = at("12:00"), at("04:30")
+        before = lambda now, minutes: int(now.timestamp()) - minutes * 60
+        cases = {
+            "within the usual interval": (status(last_sync_at=before(day, 30)), day, "recent"),
+            "quiet window at night": (status(last_sync_at=before(night, 120)), night, "recent"),
+            "same gap by day": (status(last_sync_at=before(day, 120)), day, "unconfirmed"),
+            # Reinstalled since, also with the same version: the old sync is all Bridge has.
+            "history before a reinstall": (status(last_sync_at=before(day, 600), app_version="1.1.17"), day, "unconfirmed"),
+            "a card just written changes nothing": (status(last_sync_at=before(day, 600), cards={
+                "day": card("REVIEW", before(day, 1))}), day, "unconfirmed"),
+            "never synced": (status(last_sync_at=None), day, "never_synced"),
+            "synced only under an earlier pairing": (status(last_sync_at=NOW_TS - 20 * 86400), day, "never_synced"),
+            "first sync after pairing again": ({"paired_at": before(day, 6), "last_sync_at": before(day, 2)}, day, "recent"),
+            "Bridge could not be read": (None, day, "unconfirmed"),
+        }
+        for name, (given, now, expected) in cases.items():
+            with self.subTest(name):
+                found = onboarding.watch_connection(given, now)
+                self.assertEqual(found["state"], expected)
+                self.assertIn("reinstall", found["note"])
+                self.assertEqual("First sync pending" in found["note"], expected == "never_synced")
+                self.assertEqual("pair --wait" in found["note"], expected == "never_synced")
 
     def test_chat_path_without_key_starts_at_garmin_with_full_steps(self):
         result = self.progress("--channel", "chat", garmin=False)
@@ -129,6 +199,8 @@ class OnboardingTest(unittest.TestCase):
         result = self.progress("--source", "watch", garmin=False)
         self.assertEqual(result["channel"], "watch")
         self.assertEqual(self.stages(result)["install"], "unconfirmed")
+        self.assertIn("Skip installation questions", result["install_note"])
+        self.assertNotIn("install_note", self.progress("--channel", "watch", garmin=False))
         self.assertEqual(result["current_stage"], "garmin_api")
         self.assertEqual([o["id"] for o in result["reply_options"]], ["saved", "stuck"])
 
@@ -140,12 +212,23 @@ class OnboardingTest(unittest.TestCase):
         "送到我的 PacePal 錶面。\nhttps://github.com/atomchung/pacepal-recovery",
         "我在 Connect IQ 商店看到 PacePal 表盘但还没安装，请按这份指南带我装好、连上我的 Garmin，并每天把今日建议"
         "发到我的 PacePal 表盘。\nhttps://github.com/atomchung/pacepal-recovery",
+        "I saw the PacePal watch face in the Connect IQ Store and have not installed it yet. Use Git to download "
+        "PacePal Recovery and follow its SKILL.md to help me install the face, connect my Garmin and send Today's "
+        "advice to my PacePal watch face every day.\nhttps://github.com/atomchung/pacepal-recovery",
+        "我在 Connect IQ 商店看到 PacePal 錶面但還沒安裝。請用 Git 下載 PacePal 恢復助理，照裡面的 SKILL.md 帶我裝好錶面、"
+        "連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。\nhttps://github.com/atomchung/pacepal-recovery",
     )
     SETTINGS_MESSAGES = (
         "Follow this guide to connect my Garmin and send Today's advice to my PacePal watch face every day. "
         "https://github.com/atomchung/pacepal-recovery",
         "請依這份指南連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。https://github.com/atomchung/pacepal-recovery",
         "请按这份指南连上我的 Garmin，并每天把今日建议发到我的 PacePal 表盘。https://github.com/atomchung/pacepal-recovery",
+        "Use Git to download PacePal Recovery, follow its SKILL.md to connect my Garmin, and send Today's advice to my "
+        "PacePal watch face every day. https://github.com/atomchung/pacepal-recovery",
+        "請用 Git 下載 PacePal 恢復助理，照裡面的 SKILL.md 連上我的 Garmin，並每天把今日建議送到我的 PacePal 錶面。 "
+        "https://github.com/atomchung/pacepal-recovery",
+        "请用 Git 下载 PacePal 恢复助理，按里面的 SKILL.md 连上我的 Garmin，并每天把今日建议发到我的 PacePal 表盘。 "
+        "https://github.com/atomchung/pacepal-recovery",
     )
 
     def test_start_origin_tells_the_store_message_from_the_settings_message(self):
@@ -155,7 +238,9 @@ class OnboardingTest(unittest.TestCase):
         for message in self.SETTINGS_MESSAGES:
             with self.subTest(message=message[:20]):
                 self.assertEqual(onboarding.start_origin(message), "settings")
-        self.assertEqual(onboarding.start_origin("see https://github.com/atomchung/pacepal-recovery?from=site"), "site")
+        for message in self.SETTINGS_MESSAGES:
+            with self.subTest(site=message[:20]):
+                self.assertEqual(onboarding.start_origin(message + "?from=site"), "site")
         self.assertIsNone(onboarding.start_origin("hello"))
         for message in ("Can you guide me through installing PacePal?", "能帶我用指南安裝 PacePal 嗎？"):
             with self.subTest(message=message[:20]):
@@ -356,6 +441,7 @@ class OnboardingTest(unittest.TestCase):
         steps = self.steps(listed)
         self.assertEqual((steps["schedule"]["state"], steps["first_auto_run"]["state"]), ("done", "waiting"))
         self.assertEqual(steps["first_auto_run"]["when"], "2026-12-10T07:15+08:00")
+        self.assertIn("services the user requested", steps["first_auto_run"]["how"])
         self.assertEqual((listed["done"], listed["total"]), (3, 4))
 
         # A scheduled run's card is not enough: the stage is done once the user heard how the first run went.

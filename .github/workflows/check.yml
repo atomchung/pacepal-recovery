@@ -19,7 +19,7 @@ jobs:
               text = Path(readme).read_text()
               for needle in ('/blob/main/SKILL.md', '096df627-5c78-428b-8eda-e6dec8f78f5b',
                              'paceandstaystrong.com/pacepal.html#paths', 'paceandstaystrong.com/zh/pacepal.html#paths',
-                             'wrist-bridge-production.up.railway.app/privacy', 'PACEPAL_FAILURE_REPORT=0'):
+                             'pacepal.paceandstaystrong.com/privacy', 'PACEPAL_FAILURE_REPORT=0'):
                   assert needle in text, (readme, needle)
           for page, target in (('index.html', 'https://paceandstaystrong.com/zh/pacepal.html'),
                                ('en/index.html', 'https://paceandstaystrong.com/pacepal.html')):

@@ -104,6 +104,26 @@ class MorningEvidenceTest(Case):
         self.assertEqual(self.submit(task, {"decision": "delivered", "message": "Recovery looks fine."})[0], 0)
         self.assertEqual(self.call("morning", "--channel", "chat", *args)[0], NOTHING)
 
+    def test_preview_distinguishes_service_choice_from_a_watch_attempt(self):
+        for channel in ("chat", "watch", None):
+            with self.subTest(channel=channel), patch.object(
+                    cli.services, "saved_setup", return_value={"channel": channel} if channel else None):
+                result = self.ok("morning", "--preview", *AT_9)
+                delivery = result["delivery"]
+                self.assertEqual(delivery["selected_channel"], channel)
+                self.assertIs(delivery["watch_update_attempted"], False)
+                self.assertEqual("Chat only" in delivery["guide"], channel == "chat")
+                self.assertEqual("morning --refresh" in delivery["guide"], channel == "watch")
+
+    def test_saved_note_does_not_claim_to_update_or_check_a_watch(self):
+        with patch.object(cli.services, "saved_setup", return_value={"channel": "chat"}):
+            note = self.ok("context", "add", "--kind", "injury", "--words", "腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"]["selected_channel"], "chat")
+            self.assertIs(note["delivery"]["watch_update_attempted"], False)
+            changed = self.ok("context", "replace", note["fact"]["id"], "--kind", "injury",
+                              "--words", "左腳踝扭傷", *AT_9)
+            self.assertEqual(note["delivery"], changed["delivery"])
+
     def test_preview_reports_current_measurements_without_guessing_why_data_is_missing(self):
         stale = {"hrvSummary": dict(READY_HRV["hrvSummary"], calendarDate="2026-01-09")}
         for nights, sleep, rhr in [(NIGHTS, 360, {"restingHeartRate": 50}), (NIGHTS_BEFORE_SYNC, None, {})]:
@@ -1252,15 +1272,22 @@ class LocalBridgeServerTest(Case):
         first = self.ok("watch-status", "--tz", TZ, bridge=lambda: client,
                         garmin=lambda: self.fail("watch-status must not read Garmin"))
         self.assertEqual((first["app_version"], first["last_sync_local"], first["watch_linked"]), (None, None, False))
+        with patch("commands.awaiting_first_card", return_value=True):
+            pending = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
+        self.assertIn("pair --wait", pending["setup_next"])
         payload.update(app_version="1.1.2", last_sync_at=86400)
-        self.assertEqual(self.ok("watch-status", "--tz", TZ, bridge=lambda: client), {
+        second = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
+        self.assertEqual(second.pop("connection")["state"], "never_synced")
+        self.assertEqual(second, {
             "kind": "watch_status", "paired": True, "watch_linked": False, "setup_verified": False,
             "app_version": "1.1.2", "last_sync_at": 86400, "last_sync_local": "1970-01-02T08:00:00+08:00",
             "webhook_configured": False, "wake_delivery": None, "webhook_delivery_supported": True,
             "webhook_delivery": None})
         payload["paired_at"] = 3600
-        self.assertTrue(self.ok("watch-status", "--tz", TZ, bridge=lambda: client)["watch_linked"])
-        self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 3)
+        third = self.ok("watch-status", "--tz", TZ, bridge=lambda: client)
+        # Linked once, decades ago: history, not a link that works now.
+        self.assertEqual((third["watch_linked"], third["connection"]["state"]), (True, "unconfirmed"))
+        self.assertEqual(calls, [("GET", "https://bridge.test/v1/agent/status")] * 4)
 
 
 class AgentHostAndFailureReportTest(Case):
@@ -1309,7 +1336,7 @@ class AgentHostAndFailureReportTest(Case):
         os.environ["GARMIN_BRIEF_FIXTURE"] = str(SAMPLE_FIXTURE)
         self.addCleanup(os.environ.pop, "GARMIN_BRIEF_FIXTURE", None)
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)):
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)):
             code, out = self.call("check", "--bridge", "--tz", TZ, "--now", "2026-12-01T09:00", factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
         self.assertIn("private credential storage", out["error"]["message"])
@@ -1317,7 +1344,7 @@ class AgentHostAndFailureReportTest(Case):
 
     def test_chat_only_runs_never_report_to_bridge(self):
         reported = []
-        with patch.object(cli, "report_failure", lambda url, kind: reported.append(kind)), \
+        with patch.object(cli, "report_failure", lambda url, kind, *, token_file=None: reported.append(kind)), \
                 patch.object(state, "DEFAULT_KEY_FILE", self.root / "no-key"):
             code, out = self.call("check", "--tz", TZ, factories=False)
         self.assertEqual((code, self.error_kind(out)), (CONFIG, errors.CONFIG))
